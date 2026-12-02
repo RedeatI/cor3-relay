@@ -8,19 +8,19 @@ function costContext(){const c=vm.createContext({});vm.runInContext(src('expedit
 test('explicit nested totals beat root initial hire fees; numeric zero is valid',()=>{const cost=costContext().Cor3ExpeditionCost;assert.deepEqual(JSON.parse(JSON.stringify(cost.totalCostInfo({cost:3000,selection:{totalCost:'5179'}}))),{total:5179,explicit:true});assert.equal(cost.totalCostInfo({total_cost:0}).total,0);assert.equal(cost.withinLimit({price:3000},4000),false);assert.equal(cost.withinLimit({totalPrice:5179},5000),false);assert.equal(cost.withinLimit({totalPrice:5179},6000),true);});
 test('cyclic, malformed and negative costs cannot grant a valid budget',()=>{const cost=costContext().Cor3ExpeditionCost,x={totalCost:-1};x.self=x;assert.equal(cost.withinLimit(x,10000),false);for(const raw of ['',null,true,'not-a-number',Infinity])assert.equal(cost.withinLimit({totalCost:raw},10000),false);});
 test('mercenary ranking and limit both use configured totals',()=>{const c=costContext(),mercs=[{id:'low-fee',status:'AVAILABLE'},{id:'real-cheap',status:'AVAILABLE'}],quotes={'low-fee':{cost:100,selection:{totalCost:6000}},'real-cheap':{cost:200,selection:{totalCost:4000}}};assert.equal(c.Cor3ExpeditionPriority.selectMercenary(mercs,quotes,{autoChooseMerc:true,applyMercCostLimiter:true,maxMercCost:5000}).id,'real-cheap');assert.equal(c.Cor3ExpeditionPriority.selectMercenary(mercs,quotes,{autoChooseMerc:true}).id,'real-cheap');});
-function launchFixture(queueLaunch=false){let permitted=true,generation=1,seq=0;const timers=new Map(),listeners=new Set(),sent=[],messages=[],queued=[];const w={__cor3MasterGate:{snapshot:()=>({generation})},__cor3PendingMercConfigures:[],addEventListener:(_n,fn)=>listeners.add(fn),removeEventListener:(_n,fn)=>listeners.delete(fn),postMessage:m=>messages.push(m)};
+function launchFixture(queueLaunch=false){let permitted=true,generation=1,seq=0,quoteClock=1000;const timers=new Map(),listeners=new Set(),sent=[],messages=[],queued=[];const w={__cor3MasterGate:{snapshot:()=>({generation})},__cor3PendingMercConfigures:[],addEventListener:(_n,fn)=>listeners.add(fn),removeEventListener:(_n,fn)=>listeners.delete(fn),postMessage:m=>messages.push(m)};
  const wsSend=(msg,onNotSent,_onUnconfirmed,_observer,beforeSend)=>{
   const packet=JSON.parse(msg.slice(2))[1];
   function send(){if(beforeSend&&!beforeSend()){onNotSent?.();return false;}sent.push(packet);return true;}
   if(queueLaunch&&packet.event.action==='launch'){queued.push(send);return true;}
   return send();
  };
- const c=vm.createContext({window:w,location:{origin:'https://cor3.gg'},console:{log(){}},cor3AutomationAllowed:()=>permitted,USOL_MARKET_ID:'usol',USOL_SERVER_ID:'usol-server',humanDelay:()=>0,wsSend,setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)});vm.runInContext(src('expedition-cost.js'),c);w.Cor3ExpeditionCost=c.Cor3ExpeditionCost;const body=src('content-early.js'),a=body.indexOf('  var expeditionLaunchPending=false'),b=body.indexOf('  window.__cor3OpenContainer',a);assert.ok(a>0&&b>a);vm.runInContext(body.slice(a,b),c);
+ const c=vm.createContext({window:w,location:{origin:'https://cor3.gg'},console:{log(){}},cor3AutomationAllowed:()=>permitted,USOL_MARKET_ID:'usol',USOL_SERVER_ID:'usol-server',humanDelay:()=>0,wsSend,Date:{now:()=>quoteClock},setTimeout:(fn,ms)=>{const id=++seq;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id)});vm.runInContext(src('expedition-cost.js'),c);w.Cor3ExpeditionCost=c.Cor3ExpeditionCost;const body=src('content-early.js'),a=body.indexOf('  var expeditionLaunchPending=false'),b=body.indexOf('  window.__cor3OpenContainer',a);assert.ok(a>0&&b>a);vm.runInContext(body.slice(a,b),c);
  const config={mercenaryId:'merc',marketId:'home',locationConfigId:'loc',zoneConfigId:'zone',goalId:'goal',hasInsurance:true,maxTotalCost:5000};
  const emit=data=>{for(const fn of [...listeners])fn({source:w,origin:'https://cor3.gg',data});};
- const reply=(cost={},extra={})=>{const pending=w.__cor3PendingMercConfigures.shift();emit({type:'COR3_WS_MERC_CONFIGURE',mercenaryId:pending?.mercenaryId,launchTicket:pending?.launchTicket,data:cost,...extra});};
+ const reply=(cost={},extra={},deliveryWait=0)=>{const pending=w.__cor3PendingMercConfigures.shift();if(pending)pending.receivedAt=quoteClock;quoteClock+=deliveryWait;emit({type:'COR3_WS_MERC_CONFIGURE',mercenaryId:pending?.mercenaryId,launchTicket:pending?.launchTicket,data:cost,...extra});};
  const fire=ms=>{for(const[id,t]of [...timers])if(t.ms===ms){timers.delete(id);t.fn();}};
- return {w,c,config,sent,messages,timers,queued,emit,reply,fire,stop:()=>{permitted=false;generation++;}};
+ return {w,c,config,sent,messages,timers,queued,emit,reply,fire,advanceQuoteClock:ms=>quoteClock+=ms,stop:()=>{permitted=false;generation++;}};
 }
 test('production expedition launch waits for the exact configure reply and checks final total',()=>{const f=launchFixture();f.w.__cor3LaunchExpedition(f.config);assert.deepEqual(f.sent.map(x=>x.event.action),['configure']);assert.equal(f.sent[0].data.maxTotalCost,undefined);f.emit({type:'COR3_WS_MERC_CONFIGURE',mercenaryId:'merc',launchTicket:'other',data:{totalCost:1}});f.fire(500);assert.equal(f.sent.length,1);f.reply({cost:1000,selection:{totalCost:4900}});f.fire(500);assert.deepEqual(f.sent.map(x=>x.event.action),['configure','launch']);});
 test('over-limit, estimated-only and rejected configurations never launch',()=>{for(const mode of ['over','estimated','error']){const f=launchFixture();f.w.__cor3LaunchExpedition(f.config);f.reply(mode==='over'?{totalCost:5001}:{cost:100},mode==='error'?{error:{message:'rejected'}}:{});f.fire(500);assert.equal(f.sent.length,1,mode);assert.match(f.messages.at(-1).error,/EXPEDITION_/);}});
@@ -46,6 +46,33 @@ test('smart dispatch requires a current balance and rejects inconsistent quotes'
   f.reply({totalCost:2800,hasInsurance:condition!=='insurance-mismatch'});f.fire(500);
   assert.equal(f.sent.some(packet=>packet.event.action==='launch'),condition==='healthy');
   if(condition!=='healthy')assert.match(f.messages.at(-1).error,/UNCONFIRMED/);
+ }
+});
+
+test('expired or clock-reversed final expedition quotes cannot pay after transport waits', () => {
+ for (const age of [0, -1, 5001]) {
+  const f=launchFixture(true);
+  f.w.__cor3LaunchExpedition(f.config,'ready:1');
+  f.reply({totalCost:2500});
+  assert.equal(f.queued.length,1);
+  f.advanceQuoteClock(age);
+  assert.equal(f.queued[0](),age===0);
+  assert.deepEqual(f.sent.map(packet=>packet.event.action),age===0?['configure','launch']:['configure']);
+  if(age!==0)assert.deepEqual({...f.messages.at(-1)},{
+   type:'COR3_WS_EXPEDITION_LAUNCH_ERROR',error:'EXPEDITION_QUOTE_EXPIRED',
+   mercDispatchId:'ready:1',confirmedNotSent:true
+  });
+ }
+});
+
+test('automatic expedition launches do not depend on a page timer and reject quotes delayed in delivery', () => {
+ for (const deliveryWait of [1000, 60000]) {
+  const f=launchFixture();
+  f.w.__cor3LaunchExpedition(f.config,'ready:1');
+  f.reply({totalCost:2500},{},deliveryWait);
+  assert.equal(f.timers.size,0);
+  assert.deepEqual(f.sent.map(packet=>packet.event.action),deliveryWait===1000?['configure','launch']:['configure']);
+  if(deliveryWait>1000)assert.equal(f.messages.at(-1).error,'EXPEDITION_QUOTE_EXPIRED');
  }
 });
 

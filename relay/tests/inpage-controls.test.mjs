@@ -538,6 +538,27 @@ test('drone route preferences validate the mission in its chosen destination and
  assert.equal(f.requests.length,0);
 });
 
+test('C3 saves the sprint goal for each account feature without changing switches or balances',async()=>{
+ const f=fixture(),scope=f.scope();
+ Object.assign(f.data.autoSendMerc,{maxMercCost:2000,minCredits:10000});
+ Object.assign(f.data.autoDrone,{fullChargeOnly:true,paused:true});
+ await f.client.saveMerc({goal:'sprint'},scope);
+ await f.client.saveDrone({goal:'sprint'},scope);
+ assert.deepEqual(f.writes,[{key:'autoSendMerc',patch:{goal:'sprint'}},{key:'autoDrone',patch:{goal:'sprint'}}]);
+ const view=await f.client.read(scope);
+ assert.equal(view.merc.goal,'sprint');
+ assert.equal(view.drone.goal,'sprint');
+ assert.equal(view.merc.enabled,false);
+ assert.equal(view.merc.maxMercCost,2000);
+ assert.equal(view.merc.minCredits,10000);
+ assert.equal(view.drone.enabled,false);
+ assert.equal(view.drone.fullChargeOnly,true);
+ assert.equal(view.drone.paused,true);
+ f.changeScope();
+ await assert.rejects(f.client.saveMerc({goal:'default'},scope),/PAGE_CHANGED/);
+ assert.equal(f.writes.length,2);
+});
+
 test('smart mercenary budget saves one boolean and preserves all existing budget and goal settings',async()=>{
  const f=fixture();
  const prior={enabled:true,goal:'low-risk',applyMercCostLimiter:true,maxMercCost:900,pauseBelowCredits:true,minCredits:10000};

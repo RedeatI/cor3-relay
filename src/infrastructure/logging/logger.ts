@@ -15,15 +15,18 @@ export interface Logger {
     error(scope: string, message: string, data?: unknown): void;
 }
 
-const SENSITIVE_FIELD = /authorization|proxy-authorization|cookie|set-cookie|token|access[_-]?token|refresh[_-]?token|id[_-]?token|jwt[_-]?token|jwt|session(?:[_-]?id)?|password|secret|client[_-]?secret|api[_-]?key|bearer(?:[_-]?token)?/i;
+const SENSITIVE_FIELD = /authorization|proxy-authorization|cookie|set-cookie|token|access[_-]?token|refresh[_-]?token|id[_-]?token|jwt[_-]?token|jwt|session(?:[_-]?id)?|password|secret|client[_-]?secret|api[_-]?key|bearer(?:[_-]?token)?|sid|x-(?:api-key|csrf-token|xsrf-token)/i;
 const SENSITIVE_KEY = new RegExp('^(?:' + SENSITIVE_FIELD.source + ')$', 'i');
 const JSON_CREDENTIAL = new RegExp('("(?:' + SENSITIVE_FIELD.source + ')"[ \\t]*:[ \\t]*)"(?:[^"\\\\]|\\\\.)*"', 'gi');
-const CREDENTIAL_HEADER = /((?:^|[^\w"-])(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:)[ \t]*[^\r\n]*/gim;
+const CREDENTIAL_HEADER = /((?:^|[^\w"-])(?:(?:proxy-)?authorization|set-cookie|cookie|x-(?:api-key|csrf-token|xsrf-token))[ \t]*:)[ \t]*[^\r\n]*/gim;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 
+const URL_USERINFO = /\b((?:https?|wss?):\/\/)[^\s/?#@:]+:[^\s/?#@]*@/gi;
+
 export function redactText(input: string): string {
     return input
+        .replace(URL_USERINFO, '$1[REDACTED]@')
         .replace(JSON_CREDENTIAL, '$1"[REDACTED]"')
         .replace(CREDENTIAL_HEADER, '$1 [REDACTED]')
         .replace(BEARER, 'Bearer [REDACTED]')
@@ -39,7 +42,12 @@ export function redact(input: unknown): unknown {
         if (value === null || typeof value !== 'object') return value;
         if (seen.has(value)) return '[Circular]';
         seen.add(value);
-        if (Array.isArray(value)) return value.map((entry) => visit(entry));
+        if (Array.isArray(value)) {
+            if (value.length === 2 && typeof value[0] === 'string' && SENSITIVE_KEY.test(value[0])) {
+                return [value[0], '[REDACTED]'];
+            }
+            return value.map((entry) => visit(entry));
+        }
         if (value instanceof Error) {
             return { name: redactText(value.name), message: redactText(value.message), stack: value.stack ? redactText(value.stack) : undefined };
         }

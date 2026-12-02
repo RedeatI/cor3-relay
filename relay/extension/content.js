@@ -204,7 +204,7 @@
   }
   function deferMercConnectionRetry(data,attempted){
     if(attempted || data.confirmedNotSent!==true ||
-        !['EXPEDITION_CONFIGURE_UNCONFIRMED','EXPEDITION_ENDPOINT_UNCONFIRMED'].includes(data.error)) return;
+        !['EXPEDITION_CONFIGURE_UNCONFIRMED','EXPEDITION_ENDPOINT_UNCONFIRMED','EXPEDITION_QUOTE_EXPIRED'].includes(data.error)) return;
     const scope=networkScope();
     if(!scope || currentMercConnectionRetry(scope)) return;
     const earlyAt=Date.now()+MERC_CONNECTION_RECHECK_MS;
@@ -776,10 +776,10 @@
       if (choice.warning) Cor3CenterStore.set({mercWarning:choice.warning});
       else Cor3CenterStore.remove('mercWarning');
       clearMercQuoteRound();
-      proceedWithMerc(choice.merc,settings,selections.get(choice.merc._quoteKey));
+      proceedWithMerc(choice.merc,settings,selections.get(choice.merc._quoteKey),choice.quotedTotal);
     });
   }
-  function proceedWithMerc(merc, settings, selection) {
+  function proceedWithMerc(merc, settings, selection, quotedTotal) {
     const ticket = getAutomationActive();
     if (!currentMercDispatch(ticket)) return;
     if (!selection || !settings.autoSendMerc?.enabled || creditFloorBlocks(settings.autoSendMerc)) {
@@ -796,6 +796,9 @@
       hasInsurance: selection.hasInsurance,
       ...(settings.autoSendMerc.applyMercCostLimiter?{maxTotalCost:Number(settings.autoSendMerc.maxMercCost)}:{})
     };
+    if (Number.isFinite(quotedTotal) && quotedTotal >= 0) {
+      launchConfig.maxTotalCost = Math.min(launchConfig.maxTotalCost ?? Infinity, quotedTotal);
+    }
     console.log("[COR3 Helper] Auto-send: launching expedition with mercenary:", merc.callsign, "(" + merc._market + ")");
     setTimeout(async () => {
       if (!currentMercDispatch(ticket)) return;
@@ -814,7 +817,7 @@
       }
       if (chosenBudget) {
         const currentBudget = expeditionRules.mercLaunchBudget(autoSendMerc, observedCredits);
-        launchConfig.maxTotalCost = Math.min(chosenBudget.maxTotalCost,currentBudget.maxTotalCost);
+        launchConfig.maxTotalCost = Math.min(launchConfig.maxTotalCost ?? Infinity,chosenBudget.maxTotalCost,currentBudget.maxTotalCost);
         launchConfig.minCreditsAfterLaunch = currentBudget.reserve;
         if (autoSendMerc.smartBudgetEnabled !== true) launchConfig.reserveBudgetMode = 'fixed';
       }
@@ -1329,7 +1332,7 @@
           ...loc,
           missions: Array.isArray(loc.missions) ? loc.missions.filter((mission) => droneAmount(mission?.batteryCost) !== null) : []
         })) : options.locations;
-        const mission = expeditionRules.pickDroneMission({ ...options, battery, locations }, cfg);
+        const mission = expeditionRules.pickDroneMission({ ...options, battery: {...battery,restoreSeconds:options.battery?.restoreSeconds}, locations }, cfg);
         if (!mission) {
           expeditionLog("drone-destination");
           return;
@@ -1589,6 +1592,12 @@
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.autoDrone) return;
     const { oldValue, newValue } = changes.autoDrone;
+    autoDroneInProgress = false;
+    const pending = _dronePendingAction;
+    if (pending && !pending.confirmed && currentDroneScope(pending.scope)) {
+      // The transport, not the settings listener, can prove that a queued action never left.
+      window.postMessage({ type: "COR3_CANCEL_UNSENT_DRONE_MUTATION", requestId: pending.requestId }, location.origin);
+    }
     if (!newValue?.enabled || newValue.paused) return;
     if (!oldValue?.enabled || oldValue.paused) pollDroneOptions(true);
     else checkAutoDrone();

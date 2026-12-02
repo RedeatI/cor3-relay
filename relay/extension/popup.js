@@ -687,6 +687,7 @@
   // src/popup/pinned-timers.js
   var pinnedTimersSection = document.getElementById("pinnedTimersSection");
   var pinnedTimersContainer = document.getElementById("pinnedTimersContainer");
+  let pinnedTimerRevision = 0;
   var pinDailyBtn = document.getElementById("pinDailyBtn");
   var pinCoreMarketBtn = document.getElementById("pinCoreMarketBtn");
   var pinDarkMarketBtn = document.getElementById("pinDarkMarketBtn");
@@ -700,6 +701,7 @@
     renderPinnedTimers();
   }
   async function savePinnedState() {
+    pinnedTimerRevision++;
     await Cor3CenterStore.set({ pinnedTimers: state.pinnedTimers, autoRefresh: state.autoRefresh });
   }
   function updatePinButtons() {
@@ -710,6 +712,7 @@
     pinUsolMarketBtn.classList.toggle("pinned", !!state.pinnedTimers.usol_jobs);
   }
   function renderPinnedTimers() {
+    const revision = ++pinnedTimerRevision;
     let anyPinned = state.pinnedTimers.daily || state.pinnedTimers.home_jobs || state.pinnedTimers.dark_jobs || state.pinnedTimers.soyuz_jobs || state.pinnedTimers.usol_jobs;
     if (!anyPinned) {
       for (const key of Object.keys(state.pinnedTimers)) {
@@ -757,57 +760,62 @@
     if (state.pinnedTimers.dark_jobs) _buildJobRow("dark_jobs", "pinned-timer-symbol-dark", "\u{1F311}", state.darkMarketName || "Market-2", "pinnedDarkJobsValue", "autoRefreshDark");
     if (state.pinnedTimers.soyuz_jobs) _buildJobRow("soyuz_jobs", "pinned-timer-symbol-soyuz", "\u262D", state.soyuzMarketName || "Market-3", "pinnedSoyuzJobsValue", "autoRefreshSoyuz");
     if (state.pinnedTimers.usol_jobs) _buildJobRow("usol_jobs", "pinned-timer-symbol-usol", "\u262E", state.usolMarketName || "Market-4", "pinnedUsolJobsValue", "autoRefreshUsol");
+    const expeditionLabels = new Map();
     for (const key of Object.keys(state.pinnedTimers)) {
       if (!key.startsWith("exp_") || !state.pinnedTimers[key]) continue;
       const expId = key.substring(4);
       const endTime = state.expeditionEndTimes[expId];
+      const label = _h("span", { "data-i18n-key": "popup.pinnedExpedition" }, popupMessage("popup.pinnedExpedition", undefined, "Expedition"));
+      expeditionLabels.set(expId, label);
       const row = _h(
         "div",
         { className: "pinned-timer-row" },
-        _h("span", { className: "pinned-timer-label" }, "\u{1F3AF} ", _h("span", { className: "pinned-exp-label", dataset: { expId }, "data-i18n-key": "popup.pinnedExpedition" }, popupMessage("popup.pinnedExpedition", undefined, "Expedition"))),
+        _h("span", { className: "pinned-timer-label" }, "\u{1F3AF} ", label),
         _h("span", { className: "pinned-timer-value pinned-exp-timer", dataset: { expId } }, endTime ? formatTimeRemaining(endTime) : "--:--:--")
       );
       pinnedTimersContainer.appendChild(row);
     }
-    Cor3CenterStore.get(["expeditionsData", "droneMissionData"], async (result) => {
-      const exps = result.expeditionsData || [];
-      const droneMission = result.droneMissionData || null;
-      const activeExpIds = new Set(exps.map((e) => e.id));
-      const activeDroneId = droneMission && droneMission.status === "RUNNING" ? droneMission.id : null;
-      if (activeDroneId) activeExpIds.add(activeDroneId);
-      let staleRemoved = false;
-      for (const key of Object.keys(state.pinnedTimers)) {
-        if (key.startsWith("exp_") && state.pinnedTimers[key]) {
-          const expId = key.substring(4);
-          if (!activeExpIds.has(expId)) {
-            delete state.pinnedTimers[key];
-            delete state.expeditionEndTimes[expId];
-            staleRemoved = true;
-          }
+    if (expeditionLabels.size === 0) return;
+    observeCenterRead(Cor3CenterStore.get(["expeditionsData", "droneData", "droneMissionData"]).then(async result => {
+      if (revision !== pinnedTimerRevision) return;
+      const { expeditionsData, droneData, droneMissionData } = result;
+      const activeDroneId = readActiveDroneMissionId(droneData);
+      const hasExpeditionRoster = Array.isArray(expeditionsData) && expeditionsData.every(row => typeof row?.id === "string" && row.id);
+      const exps = hasExpeditionRoster ? expeditionsData : [];
+      if (hasExpeditionRoster && activeDroneId !== undefined) {
+        const activeExpIds = new Set(exps.map(expedition => expedition.id));
+        if (activeDroneId) activeExpIds.add(activeDroneId);
+        let staleRemoved = false;
+        for (const expId of expeditionLabels.keys()) {
+          if (activeExpIds.has(expId)) continue;
+          delete state.pinnedTimers["exp_" + expId];
+          delete state.expeditionEndTimes[expId];
+          staleRemoved = true;
         }
-      }
-      if (staleRemoved) {
-        await savePinnedState();
-        renderPinnedTimers();
-        return;
+        if (staleRemoved) {
+          await Cor3CenterStore.set({ pinnedTimers: state.pinnedTimers });
+          if (revision === pinnedTimerRevision) renderPinnedTimers();
+          return;
+        }
       }
       for (const exp of exps) {
         if (exp.endTime) state.expeditionEndTimes[exp.id] = exp.endTime;
-        const labelEl = pinnedTimersContainer.querySelector(`.pinned-exp-label[data-exp-id="${exp.id}"]`);
+        const labelEl = expeditionLabels.get(exp.id);
         if (!labelEl) continue;
         if (exp.locationName) setClockText(labelEl, [exp.locationName, exp.zoneName].filter(Boolean).join(" — "));
         else if (exp.zoneName) setPopupMessage(labelEl, "popup.pinnedExpeditionZone", { zone: exp.zoneName }, `Expedition — ${exp.zoneName}`);
       }
-      if (activeDroneId) {
+      const droneMission = matchingDroneMission(activeDroneId, droneMissionData);
+      if (droneMission) {
         if (droneMission.endTime) state.expeditionEndTimes[activeDroneId] = droneMission.endTime;
-        const labelEl = pinnedTimersContainer.querySelector(`.pinned-exp-label[data-exp-id="${activeDroneId}"]`);
+        const labelEl = expeditionLabels.get(activeDroneId);
         if (labelEl) {
           const loc = droneMission.location && droneMission.location.name || "";
           const mis = droneMission.mission && droneMission.mission.name || "";
           if (loc || mis) setClockText(labelEl, [loc, mis].filter(Boolean).join(" — "));
         }
       }
-    });
+    }));
   }
   function updatePinnedTimerValues(now, remaining) {
     setClockText(document.getElementById("pinnedDailyValue"), formatDailyCountdown(now));
@@ -1183,6 +1191,7 @@
   var droneExpActiveBody = document.getElementById("droneExpActiveBody");
   var _droneData = null;
   var _droneMissionData = null;
+  let droneViewRevision = 0;
   var _droneArchivedLoaded = false;
   var _droneSettings = { enabled: false, paused: false, repairEnabled: false };
   var _localWarning = "";
@@ -1224,6 +1233,19 @@
     if (autoDroneRepairToggle) autoDroneRepairToggle.checked = _droneSettings.repairEnabled;
     renderDroneWarning(_droneSettings);
   }
+  function readActiveDroneMissionId(options) {
+    const flatId = options?.activeMissionId;
+    const nestedId = options?.activeMission?.id;
+    if (typeof flatId === "string" && flatId) {
+      return typeof nestedId === "string" && nestedId && nestedId !== flatId ? undefined : flatId;
+    }
+    if (typeof nestedId === "string" && nestedId) return nestedId;
+    if (flatId === null || options?.activeMission === null) return null;
+    return undefined;
+  }
+  function matchingDroneMission(activeId, mission) {
+    return activeId && mission?.id === activeId && mission.status === "RUNNING" ? mission : null;
+  }
   function renderDrone() {
     if (!personalDroneContainer) return;
     if (!_droneData || !_droneData.drone) {
@@ -1236,6 +1258,7 @@
     const battPct = battery.max ? Math.max(0, Math.min(100, Math.round(battery.current / battery.max * 100))) : 0;
     const durColor = durPct > 60 ? "var(--accent-green)" : durPct > 30 ? "var(--accent-orange)" : "var(--accent-red,#ff4444)";
     const battColor = battPct > 40 ? "var(--accent-green)" : battPct > 15 ? "var(--accent-orange)" : "var(--accent-red,#ff4444)";
+    const activeId = readActiveDroneMissionId(_droneData);
     let statusText = popupMessage("popup.idle", undefined, "Idle"), statusColor = "var(--accent-green)";
     if (drone.isDestroyed) {
       statusText = popupMessage("popup.destroyed", undefined, "DESTROYED");
@@ -1243,9 +1266,12 @@
     } else if (drone.isRepairing) {
       statusText = popupMessage("popup.repairing", undefined, "Repairing…");
       statusColor = "var(--accent-orange)";
-    } else if (_droneData.activeMissionId) {
+    } else if (activeId) {
       statusText = popupMessage("popup.onMission", undefined, "On mission");
       statusColor = "var(--accent-blue)";
+    } else if (activeId === undefined) {
+      statusText = popupMessage("popup.unknown2", undefined, "Unknown");
+      statusColor = "var(--text-muted)";
     }
     const card = _h("div", { className: "expedition-card" });
     const bar = (label, pct, color, right) => _h(
@@ -1282,10 +1308,12 @@
   }
   function renderDroneActive() {
     if (!droneActiveContainer) return;
-    const mission = _droneMissionData;
-    const isRunning = mission && _droneData && _droneData.activeMissionId && mission.status === "RUNNING";
-    if (!isRunning) {
-      droneActiveContainer.replaceChildren(_noData(["popup.noActiveDroneMission", "No active drone mission."]));
+    const activeId = readActiveDroneMissionId(_droneData);
+    const mission = matchingDroneMission(activeId, _droneMissionData);
+    if (!mission) {
+      droneActiveContainer.replaceChildren(_noData(activeId === null
+        ? ["popup.noActiveDroneMission", "No active drone mission."]
+        : ["popup.droneMissionUnconfirmed", "Current drone mission details are unconfirmed."]));
       return;
     }
     const loc = mission.location && mission.location.name || "";
@@ -1300,7 +1328,7 @@
         "div",
         { className: "exp-header" },
         _h("span", { className: "exp-title" }, `\u{1F4CD} ${loc} \u2014 ${mis}`),
-        _h("span", { className: "exp-status running" }, mission.status || popupMessage("popup.running", undefined, "RUNNING"))
+        _h("span", { className: "exp-status running", "data-i18n-key": "popup.running" }, popupMessage("popup.running", undefined, "RUNNING"))
       ),
       _h("div", { className: "detail-row" }, _h("span", { className: "label" , "data-i18n-key": "popup.risk"}, popupMessage("popup.risk", undefined, "Risk:")), ` ${mission.finalRisk ?? "--"}`),
       _h("div", { className: "detail-row" }, _h("span", { className: "label" , "data-i18n-key": "popup.batteryCost"}, popupMessage("popup.batteryCost", undefined, "Battery Cost:")), ` ${mission.batteryCost ?? "--"}`),
@@ -1414,15 +1442,18 @@
     });
   }
   async function loadDrone() {
+    const revision = ++droneViewRevision;
     const { droneData, droneMissionData, droneDataUpdatedAt, droneMissionUpdatedAt } = await Cor3CenterStore.get([
       "droneData", "droneMissionData", "droneDataUpdatedAt", "droneMissionUpdatedAt"
     ]);
+    if (revision !== droneViewRevision) return;
     _droneData = droneData || null;
     _droneMissionData = droneMissionData || null;
     renderDrone();
     renderDroneActive();
     renderLastUpdated(personalDroneLastUpdated2, droneDataUpdatedAt);
-    renderLastUpdated(droneActiveLastUpdated, droneMissionUpdatedAt);
+    const confirmedMission = matchingDroneMission(readActiveDroneMissionId(_droneData), _droneMissionData);
+    renderLastUpdated(droneActiveLastUpdated, confirmedMission ? droneMissionUpdatedAt : null);
   }
   async function requestDrone() {
     if (personalDroneContainer) personalDroneContainer.replaceChildren(_noData(["popup.requestingDroneData", "Requesting drone data..."]));
@@ -1503,7 +1534,7 @@
   });
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes.droneData || changes.droneMissionData) loadDrone();
+    if (changes.droneData || changes.droneMissionData) observeCenterRead(loadDrone());
     if (changes.droneArchivedData) loadDroneArchived();
     if (changes.droneWarning) {
       _localWarning = changes.droneWarning.newValue || "";
@@ -4063,6 +4094,7 @@
   var loadoutSwSort = document.getElementById("loadoutSwSort");
   var loadoutSwSearch = document.getElementById("loadoutSwSearch");
   var cachedLoadoutData = null;
+  let loadoutDataRevision = 0, loadoutErrorRevision = 0, loadoutErrorTimer = null;
   loadoutHwToggle.addEventListener("click", () => {
     loadoutHwToggle.classList.toggle("open");
     loadoutHwBody.classList.toggle("open");
@@ -4608,32 +4640,41 @@
     });
   }
   function showLoadoutError(msg) {
+    ++loadoutErrorRevision;
+    clearTimeout(loadoutErrorTimer);
     loadoutError.textContent = translateErrorText(msg);
     loadoutError.style.display = "block";
-    setTimeout(() => {
-      loadoutError.style.display = "none";
-    }, 1e4);
+    loadoutErrorTimer = setTimeout(clearLoadoutError, 1e4);
   }
   function clearLoadoutError() {
+    ++loadoutErrorRevision;
+    clearTimeout(loadoutErrorTimer);
+    loadoutErrorTimer = null;
     loadoutError.textContent = "";
     loadoutError.style.display = "none";
   }
+  function renderCachedLoadoutError(error) {
+    if (error) showLoadoutError(error.message || JSON.stringify(error));
+    else clearLoadoutError();
+  }
   function renderLoadout(data) {
+    cachedLoadoutData = data || null;
     if (!data) {
+      loadoutSwCount.textContent = "";
       loadoutHwContainer.replaceChildren(_noData(["popup.noLoadoutDataYet", "No loadout data yet"]));
       loadoutOverviewContainer.replaceChildren(_noData(["popup.noLoadoutDataYet", "No loadout data yet"]));
       loadoutSwContainer.replaceChildren(_noData(["popup.noLoadoutDataYet", "No loadout data yet"]));
       return;
     }
-    cachedLoadoutData = data;
     renderLoadoutHardware(data);
     renderLoadoutOverview(data);
     renderLoadoutSoftware(data);
   }
   async function loadLoadout() {
+    const dataRevision = ++loadoutDataRevision, errorRevision = ++loadoutErrorRevision;
     const { loadoutData, loadoutError: storedError } = await Cor3CenterStore.get(["loadoutData", "loadoutError"]);
-    if (storedError) showLoadoutError(storedError.message || JSON.stringify(storedError));
-    renderLoadout(loadoutData || null);
+    if (dataRevision === loadoutDataRevision) renderLoadout(loadoutData);
+    if (errorRevision === loadoutErrorRevision) renderCachedLoadoutError(storedError);
   }
   async function refreshLoadout() {
     try {
@@ -4665,12 +4706,11 @@
     Cor3CenterStore.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       if (changes.loadoutData) {
+        ++loadoutDataRevision;
         renderLoadout(changes.loadoutData.newValue);
         refreshAllTimestamps();
       }
-      if (changes.loadoutError && changes.loadoutError.newValue) {
-        showLoadoutError(changes.loadoutError.newValue.message || JSON.stringify(changes.loadoutError.newValue));
-      }
+      if (changes.loadoutError) renderCachedLoadoutError(changes.loadoutError.newValue);
     });
   }
   observeCenterRead(loadLoadout());

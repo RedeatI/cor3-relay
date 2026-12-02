@@ -643,15 +643,27 @@
   };
   function sendDroneMutation(action, message, requestId) {
     if (!Number.isSafeInteger(requestId) || requestId < 1) return wsSend(message);
+    const pending = { requestId };
+    droneMutationAwaitingTransport = pending;
     let outcomeReported = false;
+    const beforeSend = () => {
+      if (droneMutationAwaitingTransport !== pending) return false;
+      droneMutationAwaitingTransport = null;
+      return true;
+    };
     const notSent = () => {
+      if (droneMutationAwaitingTransport === pending) droneMutationAwaitingTransport = null;
       if (outcomeReported) return;
       outcomeReported = true;
       window.postMessage({ type: "COR3_WS_DRONE_NOT_SENT", action, requestId }, location.origin);
     };
-    const accepted = wsSend(message, notSent, () => { outcomeReported = true; });
+    const accepted = wsSend(message, notSent, () => { outcomeReported = true; }, undefined, beforeSend);
     if (!accepted) notSent();
     return accepted;
+  }
+  let droneMutationAwaitingTransport = null;
+  function cancelUnsentDroneMutation(requestId) {
+    if (droneMutationAwaitingTransport?.requestId === requestId) droneMutationAwaitingTransport = null;
   }
   window.__cor3LaunchDrone = function(locationConfigId, missionConfigId, requestId) {
     console.log("[COR3 Helper] Launching drone mission:", locationConfigId, missionConfigId);
@@ -685,6 +697,7 @@
     var t = event.data.type;
     if (t === "COR3_REQUEST_DRONE_OPTIONS") window.__cor3RequestDroneOptions();
     else if (t === "COR3_LAUNCH_DRONE") window.__cor3LaunchDrone(event.data.locationConfigId, event.data.missionConfigId, event.data.requestId);
+    else if (t === "COR3_CANCEL_UNSENT_DRONE_MUTATION" && event.origin === location.origin) cancelUnsentDroneMutation(event.data.requestId);
     else if (t === "COR3_RESOLVE_DRONE_EVENT") window.__cor3ResolveDroneEvent(event.data.missionId, event.data.eventId, event.data.optionId);
     else if (t === "COR3_REPAIR_DRONE") window.__cor3RepairDrone(event.data.targetDurability, event.data.requestId);
     else if (t === "COR3_REQUEST_DRONE_ARCHIVED") window.__cor3RequestDroneArchived(event.data.cursor, event.data.limit);
@@ -744,6 +757,7 @@
       pending.length===1&&eligible(pending[0])&&matches(pending[0])?0:-1;
     if(index<0)return;
     const [entry]=pending.splice(index,1);
+    if(entry.launchTicket)entry.receivedAt=Date.now();
     const error=payload.error||(matches(entry)?null:{code:'MERC_QUOTE_CONTEXT_MISMATCH'});
     window.postMessage({
       type:'COR3_WS_MERC_CONFIGURE',launchTicket:entry.launchTicket??null,
@@ -2519,7 +2533,8 @@
     if (requireSnapshot) return wsSend('42["event",{"event":{"name":"expeditions","action":"get.active"}}]');
     var gotData = false;
     var onExpData = function(evt) {
-      if (evt.data && evt.data.type === "COR3_WS_EXPEDITIONS") {
+      if (evt.source === window && evt.origin === location.origin &&
+          evt.data?.type === "COR3_WS_EXPEDITIONS" && evt.data.partial !== true && Array.isArray(evt.data.expeditions)) {
         gotData = true;
         window.removeEventListener("message", onExpData);
       }
@@ -2600,6 +2615,7 @@
   };
   window.__cor3RequestUsolMercenaries = (callback,rosterOnly=false,mercQuote=null)=>stableReads.mercenaries({rosterOnly,mercQuote,...stableMarketSpecs.usol,mercType:'COR3_WS_USOL_MERCENARIES',configType:'COR3_WS_USOL_EXPEDITION_CONFIG'},callback);
   var expeditionLaunchPending=false,expeditionLaunchSerial=0;
+  const MERC_LAUNCH_QUOTE_MAX_AGE_MS=5000;
   let mercBalance=null, pendingMercLaunch=null;
   function cancelAutomaticMercLaunch(dispatchId) {
     if (typeof dispatchId === 'string' && pendingMercLaunch?.dispatchId === dispatchId)
@@ -2666,6 +2682,11 @@
         cleanup();if(!valid()){release();return;}
         if(evt.data.error){refused('EXPEDITION_CONFIGURE_FAILED');return;}
         const quote=evt.data.data;
+        const quoteFresh=()=>{
+          const age=Date.now()-pending.receivedAt;
+          return age>=0&&age<=MERC_LAUNCH_QUOTE_MAX_AGE_MS;
+        };
+        if(!quoteFresh()){refused('EXPEDITION_QUOTE_EXPIRED');return;}
         const cost=window.Cor3ExpeditionCost.totalCostInfo(quote);
         if(maxTotalCost!==undefined&&(!cost.explicit||!Number.isFinite(maxTotalCost)||maxTotalCost<0||cost.total>maxTotalCost)){
           refused(cost.explicit?'EXPEDITION_TOTAL_OVER_LIMIT':'EXPEDITION_TOTAL_UNCONFIRMED');return;
@@ -2685,7 +2706,7 @@
         }
         const initialFailure=reserveFailure();
         if(initialFailure){refused(initialFailure);return;}
-        setTimeout(()=>{if(!valid()){release();return;}
+        const sendLaunch=()=>{if(!valid()){release();return;}
           const envelope={event:{name:'expeditions',action:'launch'},data:configData};
           if(scopedId)envelope.requestId='relay-merc-'+scopedId;
           const launchMsg='42'+JSON.stringify(['event',envelope]);
@@ -2699,7 +2720,7 @@
           };
           const beforeSend=()=>{
             if(!valid())return false;
-            sendFailure=reserveFailure();
+            sendFailure=quoteFresh()?reserveFailure():'EXPEDITION_QUOTE_EXPIRED';
             if(sendFailure===null){
               if(scopedId)window.postMessage({type:'COR3_AUTO_MERC_LAUNCH_ATTEMPTED',mercDispatchId:scopedId},location.origin);
               attempted=true;
@@ -2709,7 +2730,10 @@
             return sendFailure===null;
           };
           if(!wsSend(launchMsg,reportSendFailure,reportSendFailure,undefined,beforeSend))reportSendFailure();
-        },humanDelay()+500);
+        };
+        // Automatic launches already have a transport throttle. Waiting again can age the quote in a hidden tab.
+        if(scopedId)sendLaunch();
+        else setTimeout(sendLaunch,humanDelay()+500);
       };
       window.addEventListener('message',configured);
       timer=setTimeout(()=>{cleanup();refused('EXPEDITION_CONFIGURE_UNCONFIRMED');},10000);

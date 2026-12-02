@@ -157,28 +157,34 @@
       const config = quotes[quoteKey(merc)];
       if (!config || typeof config !== "object") continue;
       const candidate = { merc, config };
-      if (maxTotalCost !== null) {
+      if (maxTotalCost !== null || p.goal === "sprint") {
         const cost = quote(candidate);
-        if (!cost.explicit || cost.total > maxTotalCost) continue;
+        if (!cost.explicit || (maxTotalCost !== null && cost.total > maxTotalCost)) continue;
       }
-      if (merc.id === p.mercenaryId) return { id: merc.id, merc, reason: "manual", warning: "" };
+      if (merc.id === p.mercenaryId) return { id: merc.id, merc, reason: "manual", warning: "",
+        ...(p.goal === "sprint" ? {quotedTotal: quote(candidate).total} : {}) };
       available.push(candidate);
     }
     const warning = p.mercenaryId ? MANUAL_FALLBACK_WARNING : "";
     if (available.length === 0) return { id: null, merc: null, reason: "no-candidate", warning };
     const compare = (a, b) => compareMerc(a, b, p, quote);
     const preferred = goals?.select(p.goal, available, candidate => {
+      if (p.goal === "sprint") {
+        const duration = own(candidate.config, "durationSeconds");
+        return { risk: own(candidate.config, "riskScore"), duration, cycle: duration, cost: quote(candidate).total };
+      }
       if (p.goal === "fast" || p.goal === "low-risk") return {
         duration: own(candidate.config, "durationSeconds"), risk: own(candidate.config, "riskScore")
       };
       const cost = quote(candidate);
       return { cost: cost.explicit ? cost.total : null };
     }, compare);
-    const winner = (preferred ?? bestBy(available, compare)).merc;
+    const winner = preferred ?? bestBy(available, compare);
     return {
-      id: winner.id,
-      merc: winner,
+      id: winner.merc.id,
+      merc: winner.merc,
       reason: preferred ? "goal-" + p.goal : p.autoChooseMerc ? "cheapest" : "default",
+      ...(p.goal === "sprint" ? {quotedTotal: quote(winner).total} : {}),
       warning
     };
   }
@@ -204,6 +210,11 @@
     }
     const rawBattery = own(options.battery, "current");
     const battery = p.goal === "default" ? null : goals.amount(rawBattery);
+    const maxBattery = p.goal === "sprint" ? goals.amount(own(options.battery, "max")) : null;
+    const restoreSeconds = p.goal === "sprint" ? goals.amount(own(options.battery, "restoreSeconds")) : null;
+    if (p.goal === "sprint" && (battery === null || (maxBattery !== null && battery > maxBattery))) return null;
+    const secondsPerUnit = restoreSeconds > 0 && maxBattery !== null && maxBattery > battery
+      ? restoreSeconds / (maxBattery - battery) : null;
     let best = null, lowestVerifiedCost = null;
     const payable = [];
     for (const loc of options.locations) {
@@ -213,7 +224,9 @@
         if (battery !== null) {
           const cost = goals.amount(own(mission, "batteryCost"));
           if (cost === null) continue;
-          const row = { mission, loc, cost, risk: goals.amount(own(loc, "baseRisk")), duration: goals.amount(own(mission, "durationSeconds")) };
+          const duration = goals.amount(own(mission, "durationSeconds"));
+          const row = { mission, loc, cost, risk: goals.amount(own(loc, "baseRisk")), duration,
+            cycle: secondsPerUnit !== null && duration > 0 ? duration + cost * secondsPerUnit : null };
           if (cost <= battery) payable.push(row);
           else if (!lowestVerifiedCost || comparePayableDrone(row, lowestVerifiedCost) < 0) lowestVerifiedCost = row;
           continue;
@@ -230,6 +243,7 @@
     }
     if (battery === null) return best ? buildDroneCandidate(best.mission, best.loc) : null;
     if (payable.length === 0) {
+      if (p.goal === "sprint") return null;
       // The existing recharge check uses numeric battery readings. Unknown costs cannot prove a payable option.
       return lowestVerifiedCost && typeof rawBattery === "number" ? buildDroneCandidate(lowestVerifiedCost.mission, lowestVerifiedCost.loc) : null;
     }

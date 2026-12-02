@@ -12,6 +12,12 @@
  const unread=()=>message('runtime.unread','当前游戏页状态尚未读取');
  const timedOut=()=>message('runtime.readTimeout','后台读取超时，可重新展开状态');
  const notRead=()=>message('runtime.notRead','未读取');
+ const validDate=stamp=>Number.isFinite(stamp)&&Math.abs(stamp)<=8.64e15;
+ const localTime=(stamp,timeOnly=false)=>{
+  const date=new Date(stamp), tag=language?.locale?.()?.formatTag||'en-US';
+  const options={timeZone:'Asia/Shanghai',hour12:false};
+  return timeOnly?date.toLocaleTimeString(tag,options):date.toLocaleString(tag,options);
+ };
  let generation=0,reading=false,pending=false,parked=false,disposed=false,changeTimer=null;
  const canRead=()=>!disposed&&!parked&&details.open&&document.visibilityState!=='hidden';
  let display=null;
@@ -30,9 +36,9 @@
    ?state.queued.join(' → ')||message('runtime.none','无'):notRead();
   const owner=state.lease?.owner;
   const endpoint=state.lease===null?idle:(typeof owner==='string'&&owner)||notRead();
-  const entries=sameDocument(logs,binding)&&Array.isArray(logs.entries)?logs.entries.slice(-8).filter(x=>Number.isFinite(x?.at)):[];
-  const at=state.updatedAt,lastRead=Number.isFinite(at)&&at>0&&at<=8.64e15?new Date(at).toLocaleString():'';
-  const daily=Number.isFinite(data.dailyHackNextCheckAt)?new Date(data.dailyHackNextCheckAt).toLocaleString():notRead();
+  const entries=sameDocument(logs,binding)&&Array.isArray(logs.entries)?logs.entries.slice(-8).filter(x=>validDate(x?.at)):[];
+  const at=state.updatedAt,lastRead=validDate(at)&&at>0?localTime(at):'';
+  const daily=validDate(data.dailyHackNextCheckAt)?localTime(data.dailyHackNextCheckAt):notRead();
   const lease=state.lease?.expired
    ?message('runtime.endpointExpired',`端点：${endpoint}（超时，等待结束确认）`,{state:endpoint})
    :message('runtime.endpoint',`端点：${endpoint}`,{state:endpoint});
@@ -43,7 +49,7 @@
    lease,
    state.blocked?message('runtime.blocked',`等待：${state.blocked}`,{reason:state.blocked}):'',
    message('runtime.dailyNext',`Daily 下次：${daily}`,{time:daily}),
-   ...entries.map(x=>`${new Date(x.at).toLocaleTimeString()} ${x.code} ${x.message}`)
+   ...entries.map(x=>`${localTime(x.at,true)} ${x.code} ${x.message}`)
   ].filter(Boolean).join('\n');
  }
  async function refresh(){

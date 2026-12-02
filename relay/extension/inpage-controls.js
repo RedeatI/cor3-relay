@@ -590,6 +590,7 @@
  <div class="ops-fields" role="group" aria-labelledby="mercSelectionTitle"><h3 id="mercSelectionTitle" data-i18n-key="c3.label.dispatch-preferences">派遣偏好</h3>
  <div class="grid"><label class="check"><input id="mercUsol" type="checkbox"><span data-i18n-key="c3.label.prefer-usol">USOL 优先</span></label><label class="check"><input id="mercCheapest" type="checkbox"><span data-i18n-key="c3.label.prefer-the-lowest-cost">优先最便宜</span></label><label class="check"><input id="mercIgnoreElite" type="checkbox"><span data-i18n-key="c3.label.ignore-elite-mercenaries">忽略精英雇佣兵</span></label></div>
  <div class="choice"><label id="mercGoalLabel" data-i18n-key="c3.label.expedition-goal">远征目标</label><button id="mercGoal" type="button" class="choice-trigger" aria-label="远征目标" data-i18n-aria-label-key="c3.label.expedition-goal" aria-controls="mercGoalChoices" aria-expanded="false"></button><div id="mercGoalChoices" class="choice-list" role="group" aria-labelledby="mercGoalLabel" hidden></div></div>
+ <small id="mercSprintHint" data-i18n-key="c3.label.mercenary-sprint-help" hidden>优先低风险，再比较耗时和费用。仍按已设预算派遣。</small>
  <div class="choice"><label id="mercenaryLabel" data-i18n-key="c3.label.mercenary">雇佣兵</label><button id="mercenary" type="button" class="choice-trigger" aria-label="远征雇佣兵" data-i18n-aria-label-key="c3.label.expedition-mercenary" aria-controls="mercenaryChoices" aria-expanded="false"></button><div id="mercenaryChoices" class="choice-list" role="group" aria-labelledby="mercenaryLabel" hidden></div></div>
  <div class="choice"><label id="destinationLabel" data-i18n-key="c3.label.destination">目的地</label><button id="destination" type="button" class="choice-trigger" aria-label="远征目的地" data-i18n-aria-label-key="c3.label.expedition-destination" aria-controls="destinationChoices" aria-expanded="false"></button><div id="destinationChoices" class="choice-list" role="group" aria-labelledby="destinationLabel" hidden></div></div>
  <small data-i18n-key="c3.label.a-pinned-mercenary-takes-priority-when-eligible-automatic-selection-considers-the">指定的雇佣兵符合预算和筛选时优先。自动选择先看远征目标，开启 USOL 优先也会影响费用排序。</small>
@@ -622,7 +623,7 @@
  </div>
  <div class="ops-fields" role="group" aria-labelledby="droneSelectionTitle"><h3 id="droneSelectionTitle" data-i18n-key="c3.label.mission-selection">任务选择</h3>
  <label class="check"><input id="droneAuto" type="checkbox"><span data-i18n-key="c3.label.automatically-select-missions">自动选择任务</span></label>
- <div id="droneAutoChoices"><div class="choice"><label id="droneGoalLabel" data-i18n-key="c3.label.expedition-goal">远征目标</label><button id="droneGoal" type="button" class="choice-trigger" aria-label="远征目标" data-i18n-aria-label-key="c3.label.expedition-goal" aria-controls="droneGoalChoices" aria-expanded="false"></button><div id="droneGoalChoices" class="choice-list" role="group" aria-labelledby="droneGoalLabel" hidden></div></div><small data-i18n-key="c3.label.automatic-mission-selection-ranks-by-the-goal-and-checks-battery-current">自动选择时按目标排序，并核对电量。缺少可比数据时按原规则选。</small></div>
+ <div id="droneAutoChoices"><div class="choice"><label id="droneGoalLabel" data-i18n-key="c3.label.expedition-goal">远征目标</label><button id="droneGoal" type="button" class="choice-trigger" aria-label="远征目标" data-i18n-aria-label-key="c3.label.expedition-goal" aria-controls="droneGoalChoices" aria-expanded="false"></button><div id="droneGoalChoices" class="choice-list" role="group" aria-labelledby="droneGoalLabel" hidden></div></div><small id="droneGoalHint" data-i18n-key="c3.label.automatic-mission-selection-ranks-by-the-goal-and-checks-battery-current">自动选择时按目标排序，并核对电量。缺少可比数据时按原规则选。</small><small id="droneSprintHint" data-i18n-key="c3.label.drone-sprint-help" hidden>优先低风险，再比较飞行和回充用时。回充时间未知时比较耗电。</small></div>
  <div id="droneManualChoices" hidden>
  <div class="choice"><label id="droneLocationLabel" data-i18n-key="c3.label.destination">目的地</label><button id="droneLocation" type="button" class="choice-trigger" aria-label="无人机目的地" data-i18n-aria-label-key="c3.label.drone-destination" aria-controls="droneLocationChoices" aria-expanded="false"></button><div id="droneLocationChoices" class="choice-list" role="group" aria-labelledby="droneLocationLabel" hidden></div></div>
  <div class="choice"><label id="droneMissionLabel" data-i18n-key="c3.label.drone-mission">无人机任务</label><button id="droneMission" type="button" class="choice-trigger" aria-label="无人机任务" data-i18n-aria-label-key="c3.label.drone-mission" aria-controls="droneMissionChoices" aria-expanded="false"></button><div id="droneMissionChoices" class="choice-list" role="group" aria-labelledby="droneMissionLabel" hidden></div></div>
@@ -985,16 +986,17 @@
   syncPresetControls();
  }
  const choices=new Map();
- const expeditionGoals=()=>[
+ const expeditionGoals=kind=>[
   {id:'default',name:c3Copy("c3.copy.use-current-rules","沿用现有规则")},
   {id:'fast',name:c3Copy("c3.copy.prefer-shorter-missions","优先短耗时")},
   {id:'low-risk',name:c3Copy("c3.copy.prefer-lower-risk","优先低风险")},
-  {id:'economy',name:c3Copy("c3.copy.prefer-lower-cost","优先省资源")}
+  {id:'economy',name:c3Copy("c3.copy.prefer-lower-cost","优先省资源")},
+  {id:'sprint',name:kind==='merc'?c3Copy('c3.copy.renown-sprint','冲级周转'):c3Copy('c3.copy.endurance-cycling','低耗周转')}
  ];
  for(const name of ['mercenary','destination','mercGoal','droneGoal','droneLocation','droneMission'])choices.set(name,createInlineChoice(el(name),el(name+'Choices'),()=>{for(const choice of choices.values())choice.close?.();}));
  shadow.addEventListener('click',event=>{for(const [name,choice]of choices)if(!event.composedPath().includes(el(name))&&!event.composedPath().includes(el(name+'Choices')))choice.close?.();});
  function options(control,items,empty,group){choices.get(control.id).set(items,empty,group);}
- for(const kind of ['merc','drone'])options(el(kind+'Goal'),expeditionGoals());
+ for(const kind of ['merc','drone'])options(el(kind+'Goal'),expeditionGoals(kind));
  function createEquipmentList(control, list, emptyState) {
   const cards = new Map();
   let previousIds = [], items = [], previousGroup, lastLocale = null;
@@ -1422,6 +1424,7 @@
   renderDroneDestinations(view);
  }
  function syncMercSettings(write){
+  el('mercSprintHint').hidden=el('mercGoal').value!=='sprint';
   el('maxCost').disabled=!write||!el('mercCostLimit').checked;
   el('minCredits').disabled=!write||!el('mercBalanceGuard').checked;
   const decisionWeights=write&&el('mercWeights').checked;
@@ -1433,6 +1436,9 @@
   el('droneAutoChoices').hidden=!choose;
   el('droneManualChoices').hidden=choose;
   el('droneGoal').disabled=!write||!choose;
+  const sprint=el('droneGoal').value==='sprint';
+  el('droneGoalHint').hidden=sprint;
+  el('droneSprintHint').hidden=!sprint;
   el('droneLocation').disabled=!write||choose;
   el('droneMission').disabled=!write||choose||!el('droneLocation').value;
   for(const id of ['droneRepairFail','droneDurability','droneLowBattery'])el(id).disabled=!write||!repair;
@@ -1804,12 +1810,22 @@
    if((e.code||e.message)==='PAGE_BINDING_UNAVAILABLE'&&local?.documentId)globalThis.Cor3CenterIdentity?.recheckBinding?.(local.documentId);
    if(sameDocument){invalidatePresetPreview();el('jobCard').dataset.phase='review';syncJobTypes(current.jobs);el('autoReload').checked=current.autoReload!==false;setText(el('autoMarketState'),c3Copy("c3.copy.verifying-the-account-showing-the-last-known-settings","正在核对账号，显示上次读取的设置"));stale=true;shell.setTaskStatus?.({...current.jobs?.batch,phase:'reconnecting'});setText(el('identity'),c3Copy("c3.copy.rechecking-the-connection","{value1} · 连接正在重新核对",{value1:current.scope.accountId}));el('queue').dataset.tone='wait';setText(el('queue'),c3Copy('c3.job.staleQueue','操作状态暂未确认；保留上次读数\n{reading}',{reading:queueText(current.queue)}));setText(el('jobProgress'),c3Copy('c3.job.staleProgress','最近读到：{reading}',{reading:jobStatusText(current.jobs)}));setText(el('notice'),e.code==='PAGE_RECHECKING'?'':c3Copy("c3.copy.recovering-the-read-automatically-do-not-restart-the-task-or-refresh","正在自动恢复读取，请勿重复启动或刷新游戏"));enabled();return;}
    stale=true;current=null;resetPresets();el('jobCard').dataset.phase='review';dirtyMerc=false;dirtyDrone=false;
+   savedExpeditionDrafts.merc=null;
+   savedExpeditionDrafts.drone=null;
+   const mailNotice=el('expeditionMailNotice');
+   mailNotice.hidden=true;
+   setText(mailNotice,'');
    dirtyRewardKeep=false;el('rewardKeepRules').value='';setText(el('rewardKeepStatus'),'');
    setText(el('autoMarketState'),c3Copy("c3.label.market-scheduling-status-will-appear-once-the-account-is-verified","账号确认后显示自动调度状态"));
    const reason=e.code||e.message, identityCode=globalThis.Cor3CenterIdentity?.status?.()?.code;
    const detail=['PAGE_ACCOUNT_UNAVAILABLE','PAGE_BINDING_UNAVAILABLE'].includes(reason)?identityLabels[identityCode]:'';
    const identityMessage=errors[reason]||c3Copy("c3.copy.current-page-status-not-read","当前页面状态未读取");
-   for(const id of ['dailyCache','mercRetry','reloadHelp','mercDirty','droneDirty'])setText(el(id),'');setText(el('notice'),'');shell.setTaskStatus?.(null);setText(el('jobProgress'),c3Copy("c3.label.current-progress-is-unconfirmed","当前进度未确认"));el('jobBar').hidden=true;el('resultDetails').hidden=true;resultsKey=null;marketScope=null;marketRows.clear();el('jobResults').replaceChildren();el('marketTimes').replaceChildren();setText(el('identity'),detail||identityMessage);setText(el('autoRead'),c3Copy("c3.copy.waiting-for-page-permission-to-read-automatically","等待当前页面许可后自动读取"));setText(el('mercAvailability'),c3Copy("c3.copy.mercenaries-not-read","雇佣兵未读取"));setText(el('droneAvailability'),c3Copy("c3.label.drone-not-read","无人机未读取"));setText(el('savedSettings'),c3Copy("c3.copy.saved-settings-not-read","保存设置未读取"));showQueue(null);setText(el('loadoutAt'),c3Copy("c3.copy.loadout-updated-not-read","配装更新：未读取"));options(el('hardware'),[],c3Copy("c3.label.not-read","未读取"));options(el('software'),[],c3Copy("c3.label.not-read","未读取"));renderEquipment(null);renderSystemUsage(null);typeSelection.hardware.clear();typeSelection.software.clear();el('softwareTypes').replaceChildren();filterKeys.software='';options(el('mercenary'),[],c3Copy("c3.label.not-read","未读取"));options(el('destination'),[],c3Copy("c3.label.not-read","未读取"));for(const kind of ['merc','drone'])el(kind+'Goal').value='default';el('maxCost').value='';el('minCredits').value='';el('mercInterval').value='';shadow.querySelectorAll('input[type=checkbox]').forEach(x=>{x.checked=false;x.indeterminate=true;});setText(el('logs'),c3Copy("c3.copy.current-page-logs-not-read","当前页面日志未读取"));setText(el('operation'),'');enabled();
+   for(const id of ['dailyCache','mercRetry','reloadHelp','mercDirty','droneDirty'])setText(el(id),'');setText(el('notice'),'');shell.setTaskStatus?.(null);setText(el('jobProgress'),c3Copy("c3.label.current-progress-is-unconfirmed","当前进度未确认"));el('jobBar').hidden=true;el('resultDetails').hidden=true;resultsKey=null;marketScope=null;marketRows.clear();el('jobResults').replaceChildren();el('marketTimes').replaceChildren();setText(el('identity'),detail||identityMessage);setText(el('autoRead'),c3Copy("c3.copy.waiting-for-page-permission-to-read-automatically","等待当前页面许可后自动读取"));setText(el('mercAvailability'),c3Copy("c3.copy.mercenaries-not-read","雇佣兵未读取"));setText(el('droneAvailability'),c3Copy("c3.label.drone-not-read","无人机未读取"));setText(el('savedSettings'),c3Copy("c3.copy.saved-settings-not-read","保存设置未读取"));showQueue(null);setText(el('loadoutAt'),c3Copy("c3.copy.loadout-updated-not-read","配装更新：未读取"));options(el('hardware'),[],c3Copy("c3.label.not-read","未读取"));options(el('software'),[],c3Copy("c3.label.not-read","未读取"));renderEquipment(null);renderSystemUsage(null);typeSelection.hardware.clear();typeSelection.software.clear();el('softwareTypes').replaceChildren();filterKeys.software='';for(const id of ['mercenary','destination','droneLocation','droneMission']){
+    const choice=el(id);
+    choice.value='';
+    options(choice,[],c3Copy("c3.label.not-read","未读取"));
+   }
+   for(const kind of ['merc','drone'])el(kind+'Goal').value='default';el('maxCost').value='';el('minCredits').value='';el('mercInterval').value='';shadow.querySelectorAll('input[type=checkbox]').forEach(x=>{x.checked=false;x.indeterminate=true;});setText(el('logs'),c3Copy("c3.copy.current-page-logs-not-read","当前页面日志未读取"));setText(el('operation'),'');enabled();
  }
  const canReadPanel=()=>!disposed&&!historyParked&&!panel.hidden;
  const canPollPanel=()=>canReadPanel()&&document.visibilityState!=='hidden';
@@ -1876,8 +1892,8 @@
   renderJobs(current.jobs,previous);enabled();
  });
  const unsubscribeLanguage=globalThis.Cor3UiLanguage?.onChanged?.(()=>{
+  for(const kind of ['merc','drone'])options(el(kind+'Goal'),expeditionGoals(kind));
   if(canReadPanel()&&!stale&&samePageScope(current?.scope,currentScope())){
-   for(const kind of ['merc','drone'])options(el(kind+'Goal'),expeditionGoals());
    render(current,false);
   }else if(panel.hidden){
    sampleStatus();

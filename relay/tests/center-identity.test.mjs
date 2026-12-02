@@ -17,6 +17,27 @@ test('a missing binding response expires, retries the same document and ignores 
  assert.equal(f.snapshot().documentId,before.documentId);assert.equal(f.deadlines.size,1);assert.equal([...f.deadlines.values()][0].at,f.clock.now+60000);
 });
 
+test('lost binding for an old account does not hold up a replacement identity',async()=>{
+ const f=fixture(),flush=()=>new Promise(r=>setImmediate(r));
+ const old=f.snapshot();let replyLate;
+ f.state.announce=()=>new Promise(resolve=>{replyLate=resolve;});
+ await flush();
+ f.state.announce=()=>({ok:true});
+ f.el.textContent='FREEL_FF00000A-000A';
+ f.mutate();
+ await flush();
+ const fresh=f.snapshot();
+ assert.notEqual(fresh.documentId,old.documentId);
+ assert.ok(f.sent.some(row=>row.type==='cor3-center-revoked'&&row.documentId===old.documentId));
+ assert.equal(f.poll(),true);
+ await flush();
+ assert.equal(f.status().code,'CENTER_CONNECTED');
+ assert.equal(f.sent.filter(row=>row.type==='cor3-center-page-ready').at(-1).documentId,fresh.documentId);
+ replyLate({ok:false,code:'CENTER_PROBE_TIMEOUT'});
+ await flush();
+ assert.equal(f.status().code,'CENTER_CONNECTED');
+});
+
 test('failed binding retries back off while returning to view checks for identity changes immediately',async()=>{
  const f=fixture(),flush=()=>new Promise(r=>setImmediate(r));
  f.state.announce=()=>({ok:false,code:'CENTER_PROBE_TIMEOUT'});await flush();

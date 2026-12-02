@@ -62,6 +62,22 @@ test('current selected-site quotes apply the budget and carry the exact selected
     assert.deepEqual(f.launches()[0]?.config,{...selection(),mercenaryId:'cheap-at-target',maxTotalCost:5000,minCreditsAfterLaunch:0});
 });
 
+test('renown sprint passes its selected quote as the final cost ceiling',async()=>{
+    const f=harness({goal:'sprint',smartBudgetEnabled:true,pauseBelowCredits:true,minCredits:20000}),r=f.start();
+    const priced=(id,total,duration,riskScore)=>{
+        const row=quote(id,total,duration);
+        row.quote.riskScore=riskScore;
+        return row;
+    };
+    f.receive('core',r,{selection:selection(),rows:[priced('reliable',1995,240,1)]});
+    await f.runDelay(500);
+    f.receive('usol',r,{selection:selection('usol'),rows:[priced('risky',1000,120,9)]});
+    await f.runDelay(2000);
+    assert.deepEqual(f.launches().map(request=>request.config),[
+        {...selection(),mercenaryId:'reliable',maxTotalCost:1995,minCreditsAfterLaunch:20000}
+    ]);
+});
+
 test('a destination only listed by USOL launches with the USOL configuration and its own insured quote',async()=>{
     const f=harness(),r=f.start();
     f.receive('core',r,empty);

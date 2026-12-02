@@ -679,9 +679,10 @@ as `2.4.0.1`, while displaying `2.4.0`.
 
 ## Relay 2.4.0 completion and release
 
-The stable release displays `2.4.0` and uses browser version `2.4.0.1` so it can
-replace the beta with numeric browser version `2.4.0`. Both public packages
-share the same runtime and keep platform labels in their toolbar headers.
+The stable release displays `2.4.0` and uses browser version `2.4.1.1`. This
+also upgrades local previews with browser versions `2.4.0.1` and `2.4.1`.
+Both public packages share the same runtime and use platform-specific toolbar
+labels.
 
 C3 renders the batch summary, progress bar and result rows from one scoped
 snapshot when the panel reopens. Stored history stays within its original
@@ -696,3 +697,33 @@ Goal ranking uses verified candidate values. Ties on duration use risk, and
 risk ties use duration, when the secondary metric is available for every tied
 candidate. Otherwise the existing ordering resolves the tie. Budget, battery,
 readiness and explicit destination selection continue to filter eligible options.
+
+## Expedition sprint goals
+
+The existing account-scoped goal setting accepts the opt-in value `sprint`.
+Mercenary sprint ranks the quoted CORE and USOL candidates by known risk, then
+by confirmed flight time and total CR. Missing duration among the lowest-risk
+candidates falls back to verified cost. Estimates alone cannot authorize a
+sprint dispatch. The selected quote also caps the final pre-dispatch quote,
+combined with the existing fixed cap, smart budget and balance floor.
+
+Drone endurance cycling considers only currently affordable missions. Among
+comparable base risks it uses mission duration plus an estimate of time to
+replenish its battery cost. The estimate uses the matching options snapshot's
+time to full and remaining battery capacity. With no usable refill data it
+compares battery cost, then known duration. Pinning a mission, full-charge
+preference, repair, account binding and the independent in-flight checks keep
+their existing behavior. The ranking does not model account XP.
+
+Changing automatic drone preferences revokes a queued request while it is still
+unsent. A potentially sent action keeps its hold until matching evidence
+arrives. Only an authoritative expedition list can satisfy the startup read.
+The final mercenary quote is dated at receipt and checked again immediately
+before transport. An expired or future-dated quote stops the dispatch. A
+confirmed unsent dispatch can schedule one bounded read-only retry.
+
+Final review keeps account and document generations separate for presentation
+and binding. A revoked identity no longer waits for the previous binding
+announcement to time out; the new generation still needs its own proof.
+Scoped route, reward and loadout views discard data after their context changes.
+Credential redaction covers HTTP and WebSocket userinfo in exported diagnostics.

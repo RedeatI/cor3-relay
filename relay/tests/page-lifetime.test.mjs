@@ -365,12 +365,14 @@ test('only a definitely unsent mercenary connection failure gets one early scope
     await ctx.checkMercDeadline();
     const endpoint={error:'EXPEDITION_ENDPOINT_UNCONFIRMED',confirmedNotSent:true};
     const configure={error:'EXPEDITION_CONFIGURE_UNCONFIRMED',confirmedNotSent:true};
+    const expiredQuote={error:'EXPEDITION_QUOTE_EXPIRED',confirmedNotSent:true};
     for(const [error,attempted] of [[endpoint,true],[{...configure,confirmedNotSent:false},false],
+        [expiredQuote,true],[{...expiredQuote,confirmedNotSent:false},false],
         [{...endpoint,error:'EXPEDITION_TOTAL_OVER_LIMIT'},false],[{...endpoint,error:'EXPEDITION_ENDPOINT_UNAVAILABLE'},false]]){
         ctx.deferMercConnectionRetry(error,attempted);
         assert.equal(ctx.currentMercConnectionRetry(scope),null);
     }
-    ctx.deferMercConnectionRetry(endpoint,false);
+    ctx.deferMercConnectionRetry(expiredQuote,false);
     const retry=ctx.currentMercConnectionRetry(scope);
     assert.equal(retry.dueAt,now+60000);
     now+=59999;

@@ -20,7 +20,7 @@
  }catch{return bad('CENTER_IDENTITY_UNAVAILABLE')}}
  function invalidate(code='CENTER_ACCOUNT_NOT_READY'){
   connection={code};const old=documentId;if(!old)return;
-  ++noticeSequence;announced=null;documentId=null;last=null;nextBindingRepair=0;resetRetry();schedule();
+  ++noticeSequence;announced=null;documentId=null;last=null;nextBindingRepair=0;resetRetry();cancelAnnouncement?.();schedule();
   try{Promise.resolve(api.runtime.sendMessage({type:'cor3-center-revoked',documentId:old})).catch(()=>{})}catch{}
  }
  function refresh(){const current=inspect();if(current.code){invalidate(current.code);return current;}if(last&&(last.account!==current.account||last.url!==current.url))invalidate();if(!documentId){documentId=nonce();schedule();}last=current;return {...current,documentId};}

@@ -238,3 +238,64 @@ test('toolbar diagnostics update the existing scoped status in another language 
  assert.match(f.output.textContent,/event\.raw 保留原文 \$& json \{"status":"READY"\}/);
  f.hidePage();assert.equal(changed,null);
 });
+
+test('C3 clears old expedition routes and notices only when the original account document cannot be verified',()=>{
+ const text=source('inpage-controls.js'),fields=new Map();
+ const el=id=>{
+  if(!fields.has(id))fields.set(id,{value:'',textContent:'',hidden:false,dataset:{},items:[],replaceChildren(){}});
+  return fields.get(id);
+ };
+ const scope={accountId,documentId:'first'};
+ let local=scope;
+ const context=vm.createContext({
+  el,stale:false,current:{scope},dirtyMerc:true,dirtyDrone:true,dirtyRewardKeep:false,
+  Cor3CenterIdentity:{snapshot:()=>local},errors:{},identityLabels:{},
+  savedExpeditionDrafts:{merc:{mercGoal:'default'},drone:{droneMission:'last-mission'}},
+  c3Copy:(_key,fallback)=>fallback,setText:(node,label)=>{node.textContent=label;},
+  options:(node,items)=>{node.items=items;},shell:{},
+  marketRows:new Map(),resultsKey:null,marketScope:null,shadow:{querySelectorAll:()=>[]},
+  typeSelection:{hardware:new Map(),software:new Map()},filterKeys:{},
+  syncJobTypes(){},enabled(){},invalidatePresetPreview(){},resetPresets(){},showQueue(){},
+  renderEquipment(){},renderSystemUsage(){},queueText(){},jobStatusText(){}
+ });
+ vm.runInContext(text.slice(text.indexOf(' function showReadError('),text.indexOf(' const canReadPanel=')),context);
+ for(const id of ['droneLocation','droneMission']){
+  el(id).value='last-route';
+  el(id).items=[{name:'Previous route'}];
+ }
+ el('expeditionMailNotice').textContent='Previous reward notice';
+ context.showReadError({code:'PAGE_RECHECKING'});
+ assert.equal(el('droneMission').value,'last-route');
+ assert.equal(el('expeditionMailNotice').textContent,'Previous reward notice');
+ assert.equal(context.savedExpeditionDrafts.drone.droneMission,'last-mission');
+ local={...scope,documentId:'second'};
+ context.showReadError({code:'PAGE_CHANGED'});
+ assert.equal(el('expeditionMailNotice').textContent,'');
+ assert.equal(el('expeditionMailNotice').hidden,true);
+ for(const id of ['droneLocation','droneMission']){
+  assert.equal(el(id).value,'');
+  assert.equal(el(id).items.length,0);
+ }
+ assert.equal(context.savedExpeditionDrafts.merc,null);
+ assert.equal(context.savedExpeditionDrafts.drone,null);
+});
+
+test('toolbar status timestamps follow game locale and Shanghai time and avoid invalid-date text',async()=>{
+ let tag='de-DE',repaint;
+ const language={locale:()=>({formatTag:tag}),onChanged:fn=>{repaint=fn;},
+  message:(id,values)=>values?.time||id};
+ const f=popupStatus(language),stamp=Date.UTC(2026,0,6,2,22,51);
+ f.show(true);await flush();
+ f.calls[0]({networkRuntimeStatus:{...f.binding,updatedAt:stamp},dailyHackNextCheckAt:9e15,
+  automationRunLogs:{...f.binding,entries:[
+   {at:stamp,code:'event',message:'saved'}, {at:9e15,code:'invalid',message:'ignore'}
+  ]}});
+ await flush();
+ const options={timeZone:'Asia/Shanghai',hour12:false};
+ assert.ok(f.output.textContent.includes(new Date(stamp).toLocaleString(tag,options)));
+ assert.ok(f.output.textContent.includes(new Date(stamp).toLocaleTimeString(tag,options)+' event saved'));
+ assert.doesNotMatch(f.output.textContent,/Invalid Date|invalid ignore/);
+ tag='ja-JP';repaint();
+ assert.ok(f.output.textContent.includes(new Date(stamp).toLocaleString(tag,options)));
+ assert.equal(f.calls.length,1);
+});

@@ -1,10 +1,11 @@
 /* Redaction adapted from SaltApocalypse/cor3-helper v2.0.0-salta; see LICENSE.upstream. */
 (function(root){'use strict';
  const sensitive=/^sid$|authorization|cookie|(?:^|[_-])(?:token|jwt|session(?:[_-]?id)?|password|secret|api[_-]?key)(?:$|[_-])|(?:bearer|access|refresh|auth|id|api|csrf|xsrf)[_-]?token|client[_-]?secret/i;
- const headers=/(^|[\s,])((?:set-cookie|cookie|proxy-authorization|authorization)[ \t]*:[ \t]*)[^\r\n]*/gi;
+ const URL_USERINFO = /\b((?:https?|wss?):\/\/)[^\s/?#@:]+:[^\s/?#@]*@/gi;
+ const headers=/(^|[\s,])((?:set-cookie|cookie|proxy-authorization|authorization|x-(?:api-key|csrf-token|xsrf-token))[ \t]*:[ \t]*)[^\r\n]*/gi;
  const fields=/(\b(?:authorization|cookie|password|secret|token|jwt|session(?:[_-]?id)?|sid|(?:bearer|access|refresh|auth|id|api|csrf|xsrf)[_-]?token|client[_-]?secret|api[_-]?key)["']?\s*[:=]\s*)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|"[^\r\n]*|'[^\r\n]*|\[REDACTED\]|[^\s,;}&\]]+)/gi;
  function text(value){
-  return String(value).replace(headers,'$1$2[REDACTED]')
+  return String(value).replace(URL_USERINFO,'$1[REDACTED]@').replace(headers,'$1$2[REDACTED]')
    .replace(/\bBearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]+/gi,'Bearer [REDACTED]')
    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,'[REDACTED_JWT]')
    .replace(fields,(_,label,raw)=>label+((raw[0]==='"'||raw[0]==="'")?raw[0]+'[REDACTED]'+raw[0]:'[REDACTED]'));

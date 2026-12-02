@@ -37,6 +37,13 @@ describe('redaction', () => {
         expect(JSON.stringify(logger.events)).toContain('value');
     });
 
+    it('redacts credentials in URLs and structured header pairs', () => {
+        expect(redactText('wss://runner:encoded%3Afixture@invalid.example:443/path'))
+            .toBe('wss://[REDACTED]@invalid.example:443/path');
+        expect(redactText('https://invalid.example:443/path')).toBe('https://invalid.example:443/path');
+        expect(redact([['X-API-Key', 'fixture-key'], ['Authorization', 'isolation-only'], ['Accept', 'application/json']]))
+            .toEqual([['X-API-Key', '[REDACTED]'], ['Authorization', '[REDACTED]'], ['Accept', 'application/json']]);
+    });
     it('redacts HTTP credential headers, structured message fields and alternate spelling', () => {
         expect(redactText('Request failed\r\nCookie: sid=fixture-one; other=fixture-two\r\nStatus: 401'))
             .toBe('Request failed\r\nCookie: [REDACTED]\r\nStatus: 401');

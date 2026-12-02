@@ -6,7 +6,8 @@ import vm from 'node:vm';
 const src = (name) => readFileSync(new URL('../extension/' + name, import.meta.url), 'utf8');
 const content = src('content.js');
 const runtimeCode = content.slice(content.indexOf('  var autoDroneInProgress'), content.indexOf('  chrome.runtime.onMessage.addListener', content.indexOf('  var autoDroneInProgress')));
-const pollCode = content.slice(content.indexOf('  function pollDroneOptions('), content.indexOf('  setInterval(pollDroneOptions'));
+const pollStart = content.indexOf('  function pollDroneOptions(');
+const pollCode = content.slice(pollStart, content.indexOf('  setTimeout(pollDroneOptions', pollStart));
 
 function fixture({ failCompletedRemove = false } = {}) {
   let now = 1000;
@@ -16,6 +17,7 @@ function fixture({ failCompletedRemove = false } = {}) {
   const timers = new Map();
   const sent = [];
   const handlers = [];
+  const settingsListeners = [];
   const location = { origin: 'https://cor3.gg' };
   const window = {
     addEventListener(type, listener) { if (type === 'message') handlers.push(listener); },
@@ -32,7 +34,9 @@ function fixture({ failCompletedRemove = false } = {}) {
       return id;
     },
     clearTimeout(id) { timers.delete(id); },
+    setInterval() {},
     Cor3CenterStore: {
+      onChanged: { addListener(callback) { settingsListeners.push(callback); } },
       get(keys, callback) {
         if (holdCheckRead && Array.isArray(keys) && keys.includes('droneCompleted')) {
           const resolve = holdCheckRead;
@@ -67,6 +71,11 @@ function fixture({ failCompletedRemove = false } = {}) {
   }
   return {
     state, sent, ctx, emit, setScope(next) { scope = next; },
+    changeSettings(patch) {
+      const oldValue = state.autoDrone;
+      state.autoDrone = { ...oldValue, ...patch };
+      for (const listener of settingsListeners) listener({ autoDrone: { oldValue, newValue: state.autoDrone } }, "local");
+    },
     pauseOptionsWrite() {
       let release;
       holdOptionsWrite = new Promise(resolve => { release = resolve; });
@@ -171,6 +180,18 @@ test('unconfirmed battery or mission price blocks dispatch and a true zero still
   await f.options(data);
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
   assert.equal(f.sent.at(-1).missionConfigId, 'free');
+});
+
+test('active drone selection uses the replenishment data from the same fresh options',async()=>{
+  const f=fixture();
+  f.state.autoDrone.goal='sprint';
+  await f.options({...options(),battery:{current:40,max:100,restoreSeconds:600},locations:[
+    {id:'site',baseRisk:1,missions:[
+      {id:'short',batteryCost:20,durationSeconds:50},
+      {id:'economy',batteryCost:10,durationSeconds:300}
+    ]}
+  ]});
+  assert.equal(f.sent.find(event=>event.type==='COR3_LAUNCH_DRONE')?.missionConfigId,'short');
 });
 
 test('claiming does not require drone options and respects an explicit opt-out', async () => {
@@ -278,6 +299,48 @@ test('destroyed drones stop dispatch until restored without changing user prefer
   await f.options(data);
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
   assert.equal(f.state.droneWarning, undefined);
+});
+
+test('a settings change cancels a queued automatic drone mutation but leaves a possibly sent request pending', async () => {
+  const f = fixture();
+  await f.options(options());
+  const requestId = f.sent.find(message => message.type === 'COR3_LAUNCH_DRONE').requestId;
+  f.changeSettings({ paused: true });
+  const revoked = f.sent.find(message => message.type === 'COR3_CANCEL_UNSENT_DRONE_MUTATION');
+  assert.equal(revoked?.requestId, requestId);
+  f.changeSettings({ paused: false });
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  await f.emit('COR3_WS_DRONE_NOT_SENT', { action: 'launch', requestId });
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
+});
+
+test('revoking an automatic request is specific to its transport ticket and excludes manual actions', () => {
+  const code = src('content-early.js');
+  const messages = [], queue = [];
+  const box = vm.createContext({
+    window: { postMessage: message => messages.push(message) },
+    location: { origin: 'https://cor3.gg' },
+    wsSend(message, onNotSent, _onUnconfirmed, _observe, beforeSend) {
+      queue.push({ message, onNotSent, beforeSend });
+      return true;
+    }
+  });
+  vm.runInContext(code.slice(code.indexOf('  function sendDroneMutation('), code.indexOf('  window.__cor3LaunchDrone =')), box);
+  box.sendDroneMutation('launch', 'manual-launch');
+  box.sendDroneMutation('repair', 'queued-repair', 1);
+  box.cancelUnsentDroneMutation(2);
+  assert.ok(queue[1].beforeSend());
+  box.cancelUnsentDroneMutation(1);
+  assert.equal(messages.length, 0);
+  box.sendDroneMutation('launch', 'queued-launch', 3);
+  box.cancelUnsentDroneMutation(3);
+  assert.equal(queue[0].beforeSend, undefined);
+  assert.equal(queue[2].beforeSend(), false);
+  queue[2].onNotSent();
+  queue[2].onNotSent();
+  assert.deepEqual(messages.map(({ action, requestId }) => [action, requestId]), [['launch', 3]]);
 });
 
 test('the main-world transport reports only a definitely unsent mutation, once', () => {

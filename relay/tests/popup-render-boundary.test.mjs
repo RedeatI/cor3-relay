@@ -738,3 +738,154 @@ test('toolbar warning notifications supersede pending reads and the foreground r
     assert.equal(warning.firstChild, null);
     assert.deepEqual(f.writes, []);
 });
+
+function toolbarLoadoutFixture() {
+    const listeners = {}, reads = [], renders = [], timers = new Map();
+    let nextTimer = 0;
+    const control = name => ({addEventListener: (_type,fn) => listeners[name]=fn});
+    const context = vm.createContext({
+        translateErrorText: String, loadoutError:{style:{}}, loadoutSwCount:{textContent:''},
+        loadoutHwContainer:{replaceChildren(){}}, loadoutOverviewContainer:{replaceChildren(){}},
+        loadoutSwContainer:{replaceChildren(){}}, _noData(){}, renderLoadoutHardware(){}, renderLoadoutOverview(){},
+        renderLoadoutSoftware(data){renders.push(data);context.loadoutSwCount.textContent='(1/1)';},
+        refreshLoadoutBtn:control('refresh'),loadoutSwSort:control('sort'),loadoutSwSearch:control('search'),
+        Cor3CenterStore:{get:()=>new Promise(resolve=>reads.push(resolve)),onChanged:{addListener:fn=>listeners.storage=fn}},
+        refreshAllTimestamps(){},
+        clearTimeout:id=>timers.delete(id),setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;}
+    });
+    vm.runInContext(source(popup,'  var cachedLoadoutData = null;','  loadoutHwToggle.addEventListener')+
+        source(popup,'  function showLoadoutError(','  observeCenterRead(loadLoadout());\r\n  initLoadoutStorageListener();'.replace('\r\n',popup.includes('\r\n')?'\r\n':'\n'))+
+        'initLoadoutStorageListener();',context);
+    return {context,listeners,reads,renders,timers};
+}
+
+test('a cleared toolbar loadout cannot restore a prior software list through the filter or a delayed read',async()=>{
+    const f=toolbarLoadoutFixture(),old={name:'prior loadout'},newer={name:'new cached loadout'};
+    f.context.renderLoadout(old);
+    const stale=f.context.loadLoadout();
+    f.listeners.storage({loadoutData:{newValue:newer}},'local');
+    f.reads[0]({loadoutData:old});
+    await stale;
+    assert.deepEqual(f.renders,[old,newer]);
+    f.listeners.storage({loadoutData:{newValue:null}},'local');
+    f.listeners.sort();f.listeners.search();
+    assert.deepEqual(f.renders,[old,newer]);
+    assert.equal(f.context.loadoutSwCount.textContent,'');
+});
+
+test('loadout errors keep their own revision and an older dismissal cannot hide the latest notice',async()=>{
+    const f=toolbarLoadoutFixture(),fresh={name:'first hardware read'};
+    f.context.showLoadoutError('Previous notice');
+    const originalTimer=f.timers.keys().next().value;
+    const pending=f.context.loadLoadout();
+    f.listeners.storage({loadoutError:{newValue:{message:'New scoped notice'}}},'local');
+    f.reads[0]({loadoutData:fresh,loadoutError:{message:'Outdated cached notice'}});
+    await pending;
+    assert.deepEqual(f.renders,[fresh]);
+    assert.equal(f.context.loadoutError.textContent,'New scoped notice');
+    assert.equal(f.context.loadoutError.style.display,'block');
+    assert.equal(f.timers.size,1);
+    assert.equal(f.timers.has(originalTimer),false);
+    f.listeners.storage({loadoutError:{newValue:null}},'local');
+    assert.equal(f.context.loadoutError.textContent,'');
+    assert.equal(f.context.loadoutError.style.display,'none');
+    assert.equal(f.timers.size,0);
+});
+
+
+function toolbarDroneFixture(pinnedTimers = {}) {
+    const reads = [], writes = [], pending = [], timestamps = [];
+    const droneActiveContainer = clockNode(), pinnedTimersContainer = clockNode();
+    const state = { pinnedTimers, autoRefresh: {}, expeditionEndTimes: {} };
+    const context = vm.createContext({
+        state, droneActiveContainer, pinnedTimersContainer, pinnedTimersSection: clockNode(),
+        personalDroneContainer: null, personalDroneLastUpdated2: 'drone', droneActiveLastUpdated: 'mission',
+        Cor3CenterStore: {
+            get(keys) { reads.push(keys); return new Promise(resolve => pending.push(resolve)); },
+            async set(data) { writes.push(structuredClone(data)); }
+        },
+        observeCenterRead: result => result,
+        popupMessage: (_key, _values, fallback) => fallback,
+        _clearEl: node => node.replaceChildren(),
+        _noData: ([_key, fallback]) => clockNode({ textContent: fallback }),
+        _h: (_tag, fields, ...children) => Object.assign(clockNode(fields ?? {}, ...children.filter(Boolean)), {
+            querySelectorAll: () => [],
+        }),
+        setClockText: (node, text) => { node.textContent = text; },
+        formatTimeRemaining: String,
+        renderLastUpdated: (node, timestamp) => timestamps.push([node, timestamp]),
+    });
+    vm.runInContext('let pinnedTimerRevision = 0;'
+        + source(popup, '  async function savePinnedState()', '  function updatePinButtons()')
+        + source(popup, '  function renderPinnedTimers()', '  function updatePinnedTimerValues(')
+        + source(popup, '  var _droneData = null;', '  var _droneArchivedLoaded = false;')
+        + source(popup, '  function readActiveDroneMissionId(', '  function renderDroneArchived(')
+        + source(popup, '  async function loadDrone()', '  async function requestDrone()'), context);
+    return { context, state, droneActiveContainer, pinnedTimersContainer, reads, writes, pending, timestamps };
+}
+
+test('toolbar drone details and timestamp must belong to the confirmed active mission', async () => {
+    const f = toolbarDroneFixture(), read = () => f.context.loadDrone();
+    const obsolete = read(), pending = read();
+    const current = { id: 'current', status: 'RUNNING', location: { name: 'Current route' }, endTime: 200 };
+    const prior = { id: 'prior', status: 'RUNNING', location: { name: 'Prior route' }, endTime: 100 };
+    f.pending[1]({ droneData: { activeMissionId: 'current' }, droneMissionData: prior, droneMissionUpdatedAt: 10 });
+    await pending;
+    assert.equal(f.droneActiveContainer.textContent, 'Current drone mission details are unconfirmed.');
+    assert.deepEqual(f.timestamps.at(-1), ['mission', null]);
+    f.pending[0]({ droneData: { activeMissionId: 'prior' }, droneMissionData: prior });
+    await obsolete;
+    assert.equal(f.droneActiveContainer.textContent, 'Current drone mission details are unconfirmed.');
+    assert.deepEqual(f.state.expeditionEndTimes, {});
+
+    const confirmed = read();
+    f.pending[2]({ droneData: { activeMission: { id: 'current' } }, droneMissionData: current, droneMissionUpdatedAt: 20 });
+    await confirmed;
+    assert.match(f.droneActiveContainer.textContent, /Current route/);
+    assert.deepEqual(f.timestamps.at(-1), ['mission', 20]);
+
+    const contradiction = read();
+    f.pending[3]({ droneData: { activeMissionId: 'prior', activeMission: { id: 'current' } }, droneMissionData: current });
+    await contradiction;
+    assert.equal(f.droneActiveContainer.textContent, 'Current drone mission details are unconfirmed.');
+
+    const idle = read();
+    f.pending[4]({ droneData: { activeMissionId: null }, droneMissionData: prior });
+    await idle;
+    assert.equal(f.droneActiveContainer.textContent, 'No active drone mission.');
+});
+
+test('toolbar preserves saved pins when cache is incomplete, unrelated or superseded', async () => {
+    const f = toolbarDroneFixture({ exp_current: true });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const render = () => f.context.renderPinnedTimers();
+    render();
+    f.pending[0]({});
+    await flush();
+    assert.deepEqual(f.state.pinnedTimers, { exp_current: true });
+    assert.deepEqual(f.writes, []);
+
+    render();
+    f.pending[1]({
+        expeditionsData: [], droneData: { activeMissionId: 'current' },
+        droneMissionData: { id: 'prior', status: 'RUNNING', endTime: 100 },
+    });
+    await flush();
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.state.expeditionEndTimes, {});
+
+    render();
+    await f.context.savePinnedState();
+    f.pending[2]({ expeditionsData: [], droneData: { activeMissionId: null } });
+    await flush();
+    assert.equal(f.state.pinnedTimers.exp_current, true);
+    assert.equal(f.writes.length, 1);
+
+    render();
+    f.pending[3]({ expeditionsData: [], droneData: { activeMissionId: null } });
+    await flush();
+    assert.deepEqual(f.state.pinnedTimers, {});
+    assert.deepEqual(f.writes.at(-1), { pinnedTimers: {} });
+    assert.equal(f.reads.length, 4);
+    assert.equal(f.pinnedTimersContainer.children.length, 0);
+});

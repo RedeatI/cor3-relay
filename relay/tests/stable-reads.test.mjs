@@ -140,6 +140,35 @@ test('a partial update cannot discard other occupied expeditions or release an u
  await f.observe([{id:'exp-other',status:'IN_PROGRESS'}],true,false);
  assert.equal(f.state.expeditionContainerAttempt,undefined);
 });
+test('the expedition refresh still requests a complete snapshot after a partial room update', async () => {
+ const code=src('content-early.js');
+ const run=(partial)=>{
+  const posts=[],listeners=new Set(),timers=[];
+  const location={origin:'https://cor3.gg'};
+  const window={addEventListener(_type,fn){listeners.add(fn);},removeEventListener(_type,fn){listeners.delete(fn);}};
+  const ctx=vm.createContext({
+   window,location,console:{log(){}},packetStamp:()=>({}),packetValid:()=>true,
+   enterRooms:async()=>true,wsSend:packet=>posts.push(JSON.parse(packet.slice(2))[1].event.action),
+   setTimeout:fn=>timers.push(fn)
+  });
+  vm.runInContext(code.slice(code.indexOf('  window.__cor3RequestExpeditions ='),code.indexOf('  window.__cor3RespondDecision =')),ctx);
+  window.__cor3RequestExpeditions();
+  return {posts,settle:async()=>{
+   await Promise.resolve();
+   for(const listener of [...listeners])listener({source:window,origin:location.origin,data:{
+    type:'COR3_WS_EXPEDITIONS',expeditions:[{id:'synthetic',status:'COMPLETED'}],partial
+   }});
+   for(const timer of timers)timer();
+   assert.equal(listeners.size,0);
+  }};
+ };
+ const partial=run(true),full=run(false);
+ await partial.settle();
+ await full.settle();
+ assert.deepEqual(partial.posts,['get.active']);
+ assert.deepEqual(full.posts,[]);
+});
+
 test('duplicate mercenary readers share one request and both callbacks settle exactly once',()=>{const f=fixture(),a=[],b=[];f.runtime.mercenaries(merc,x=>a.push(x));f.runtime.mercenaries(merc,x=>b.push(x));assert.equal(f.packets.length,1);f.emit({type:'MERC',data:{mercenaries:[]}});f.advance(500);f.emit({type:'CONFIG',data:{locations:[]}});assert.equal(a.length,1);assert.equal(b.length,1);assert.equal(a[0].status,'ok');assert.equal(f.runtime.active(),0);assert.equal(f.timers.size,0);assert.equal(f.listeners.size,0);});
 test('late data timeout is partial and cannot become a false empty success',()=>{const f=fixture(),r=[];f.runtime.mercenaries(merc,x=>r.push(x));f.advance(30000);assert.equal(r[0].status,'partial');assert.equal(r[0].code,'MERC_DATA_TIMEOUT');assert.equal(f.listeners.size,0);});
 test('remote endpoint rejection never starts market reads or path-through',()=>{const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:false,error:{message:'no-path'}});assert.equal(r[0].status,'unavailable');assert.equal(f.packets.length,1);assert.equal(f.listeners.size,0);});

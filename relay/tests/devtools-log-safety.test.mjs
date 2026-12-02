@@ -391,3 +391,22 @@ test('viewer import uses keyed feedback without changing file parsing or data ad
         'translated devtools.import.unreadable',
     ]);
 });
+
+test('DevTools refreshes the actual page after a clear, including rows received during the clear',async()=>{
+    let resolveClear;
+    const cleared=new Promise(resolve=>{resolveClear=resolve;});
+    const updates=[], expected=[{message:'received after the clear'}];
+    const box=context({
+        viewGeneration:4, allMessages:[{message:'old'}], filteredMessages:[],selectedIndex:0,
+        setLive(){box.viewGeneration++;}, closeDetail(){}, isLogCategory:()=>false, dbClear:()=>cleared,
+        refreshPageSelector:async generation=>generation===box.viewGeneration,
+        loadCurrentPage:async generation=>{updates.push(generation);box.allMessages=expected;},
+        applyFilters:()=>assert.fail('rendering an empty page from stale local state'),
+    });
+    vm.runInContext(section(panel,'  async function clearMessages','  var COL_VAR_MAP'),box);
+    const pending=box.clearMessages();
+    assert.deepEqual(updates,[]);
+    resolveClear();await pending;
+    assert.deepEqual(updates,[5]);
+    assert.deepEqual(box.allMessages,expected);
+});

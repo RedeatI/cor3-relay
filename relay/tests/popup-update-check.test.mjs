@@ -98,7 +98,7 @@ test('the beta display name is preserved and the equal-number stable release is 
     const stable = fixture('2.4.0', async () => ok({ ...release, tag_name: 'v2.4.0-relay' }), false, '2.4-beta');
     await stable.button.click();
     assert.match(stable.result.textContent, /Update available.*Installed v2\.4-beta \/ Public v2\.4\.0/);
-    const stableWithBrowserRevision = fixture('2.4.0.1', async () => ok({ ...release, tag_name: 'v2.4.0-relay' }), false, '2.4.0');
+    const stableWithBrowserRevision = fixture('2.4.1.1', async () => ok({ ...release, tag_name: 'v2.4.0-relay' }), false, '2.4.0');
     await stableWithBrowserRevision.button.click();
     assert.match(stableWithBrowserRevision.result.textContent, /Installed version matches the public release/);
 });

@@ -278,6 +278,14 @@ test('concurrent console writers append atomically and keep a usable delta after
  assert.equal(rows.at(-1).batchSize,2);
  await assert.rejects(f.store.appendConsole([row('x'.repeat(2049))]));
 });
+test('scoped diagnostics hide credentials embedded in HTTP and WebSocket URLs',()=>{
+ const c=vm.createContext({});vm.runInContext(src('run-log.js'),c);
+ const log=c.Cor3RunLog;
+ const urls=['https://operator:fixture%3Asecret@invalid.example:443/path','wss://runner:fixture-password@invalid.example/channel'];
+ assert.equal(log.text(urls[0]),'https://[REDACTED]@invalid.example:443/path');
+ assert.equal(log.diagnosticMessage(JSON.stringify({endpoint:urls[1]})),'{"endpoint":"wss://[REDACTED]@invalid.example/channel"}');
+ assert.equal(log.text('https://invalid.example:443/path'),'https://invalid.example:443/path');
+});
 test('console appends and reads redact credential headers and legacy account rows', async () => {
  const f=bridge(),timestamp=new Date().toISOString(),row=args=>({timestamp,level:'log',source:'content',args});
  f.seed({cor3_console_logs:[row('Cookie: item=legacy-private; other=legacy-tail')]});

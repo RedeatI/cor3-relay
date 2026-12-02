@@ -154,6 +154,97 @@ test('unknown mercenary estimates do not displace explicit comparable launch cos
   assert.equal(rules.selectMercenary(candidates.slice(0, 2), quotes, { goal: 'economy' }).id, 'estimate');
 });
 
+test('mercenary sprint favors confirmed low risk, then shorter runs and lower quoted totals', () => {
+  const candidates = [
+    { id: 'unmatched', _quoteKey: 'core:unmatched', status: 'AVAILABLE' },
+    { id: 'estimate', status: 'AVAILABLE' },
+    { id: 'unknown-risk', status: 'AVAILABLE' },
+    { id: 'short-risky', status: 'AVAILABLE' },
+    { id: 'slow-safe', status: 'AVAILABLE' },
+    { id: 'expensive-tie', _market: 'usol', status: 'AVAILABLE' },
+    { id: 'expected', _quoteKey: 'core:expected', status: 'AVAILABLE' },
+  ];
+  const quotes = {
+    unmatched: { totalCost: 0, riskScore: 0, durationSeconds: 1 },
+    estimate: { price: 0, riskScore: 0, durationSeconds: 1 },
+    'unknown-risk': { totalCost: 1, durationSeconds: 1 },
+    'short-risky': { totalCost: 20, riskScore: 9, durationSeconds: 1 },
+    'slow-safe': { totalCost: 30, riskScore: 3, durationSeconds: 30 },
+    'expensive-tie': { totalCost: 45, riskScore: 3, durationSeconds: 15 },
+    'core:expected': { totalCost: 40, riskScore: 3, durationSeconds: 15 },
+  };
+  const choose = (list = candidates, policy = {}) => rules.selectMercenary(list, quotes, { ...policy, goal: 'sprint' });
+  const winner = choose();
+  assert.equal(winner.id, 'expected');
+  assert.equal(winner.reason, 'goal-sprint');
+  assert.equal(choose(candidates.slice(0, 2)).id, null);
+  delete quotes['slow-safe'].durationSeconds;
+  assert.equal(choose().id, 'slow-safe', 'missing time in the lowest-risk tier falls back to quoted cost');
+  delete quotes['short-risky'].riskScore;
+  quotes['unknown-risk'].durationSeconds = 100;
+  assert.equal(choose(candidates.slice(2, 4)).id, 'unknown-risk', 'all unknown risks fall back to quoted cost');
+  assert.equal(rules.hasDispatchConstraints({ goal: 'sprint' }), true);
+});
+
+test('mercenary sprint keeps availability, selected destination, eligible pins and spending limits', () => {
+  const candidates = [
+    { id: 'at-limit', status: 'AVAILABLE' },
+    { id: 'over-limit', status: 'AVAILABLE' },
+    { id: 'preferred', status: 'AVAILABLE' },
+    { id: 'other-place', status: 'AVAILABLE', _locationUnavailable: true },
+    { id: 'resting', status: 'RESTING' },
+    { id: 'elite', status: 'AVAILABLE', _isElite: true },
+  ];
+  const quotes = {
+    'at-limit': { totalCost: 100, riskScore: 3 },
+    'over-limit': { totalCost: 101, riskScore: 1 },
+    preferred: { totalCost: 90, riskScore: 6 },
+    'other-place': { totalCost: 20, riskScore: 0 },
+    resting: { totalCost: 10, riskScore: 0 },
+    elite: { totalCost: 15, riskScore: 0 },
+  };
+  const policy = { goal: 'sprint', locationConfigId: 'allowed', ignoreEliteMerc: true, pauseBelowCredits: true, minCredits: 900 };
+  const choose = (credits, extra = {}) => rules.selectMercenary(candidates, quotes, { ...policy, ...extra }, credits);
+  assert.equal(choose(undefined).reason, 'credit-unknown');
+  assert.equal(choose(899).reason, 'credit-floor');
+  assert.equal(choose(1000).id, 'at-limit');
+  assert.equal(choose(1000, { mercenaryId: 'over-limit' }).id, 'at-limit');
+  assert.equal(choose(1000, { mercenaryId: 'preferred' }).reason, 'manual');
+  assert.equal(choose(1000, { mercenaryId: 'preferred' }).id, 'preferred');
+  assert.equal(choose(1100, { applyMercCostLimiter: true, maxMercCost: 99 }).id, 'preferred');
+});
+
+test('drone sprint estimates the full cycle from time remaining to full, with an affordable low-drain fallback', () => {
+  const locations = [
+    { id: 'safe', baseRisk: 3, missions: [
+      { id: 'quick', batteryCost: 30, durationSeconds: 100 },
+      { id: 'frugal', batteryCost: 5, durationSeconds: 180 },
+      { id: 'too-much', batteryCost: 61, durationSeconds: 1 },
+      { id: 'unknown-cost', durationSeconds: 1 },
+    ] },
+    { id: 'risky', baseRisk: 8, missions: [{ id: 'risky-fast', batteryCost: 0, durationSeconds: 1 }] },
+    { id: 'unknown-risk', missions: [{ id: 'unknown-fast', batteryCost: 0, durationSeconds: 1 }] },
+  ];
+  const choose = (battery, extra = {}) => rules.pickDroneMission({ locations, battery }, { goal: 'sprint', ...extra });
+  assert.equal(choose({ current: 60, max: 100, restoreSeconds: 200 }).id, 'frugal');
+  const quickestCycle = choose({ current: 60, max: 100, restoreSeconds: 80 });
+  assert.equal(quickestCycle.id, 'quick');
+  assert.equal(quickestCycle.selectionGoal, 'sprint');
+  assert.equal(choose({ current: 60, max: 100 }).id, 'frugal');
+  assert.equal(choose({ current: 100, max: 100, restoreSeconds: 5 }).id, 'frugal');
+  assert.equal(choose({ max: 100 }), null, 'missing battery data cannot authorize a choice');
+  assert.equal(rules.pickDroneMission({
+    battery: { current: 2, max: 100 },
+    locations: [{ id: 'safe', baseRisk: 3, missions: locations[0].missions }],
+  }, { goal: 'sprint' }), null, 'a choice must currently fit the battery budget');
+  assert.equal(choose({ current: 0, max: 100 }, { autoChooseLocation: false, locationConfigId: 'missing' }), null);
+  assert.equal(choose({ current: 60, max: 100, restoreSeconds: 80 }, {
+    autoChooseLocation: false, locationConfigId: 'safe', missionId: 'frugal',
+  }).id, 'frugal');
+  locations[0].missions.push({ id: 'frugal-and-short', batteryCost: 5, durationSeconds: 160 });
+  assert.equal(choose({ current: 60, max: 100 }).id, 'frugal-and-short');
+});
+
 test('drone goals rank payable missions while respecting pins and recharge behavior', () => {
   const options = {
     battery: { current: 50, max: 100 },

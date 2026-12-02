@@ -1238,7 +1238,7 @@
     } else {
       await dbClear();
     }
-    if (await refreshPageSelector(generation)) applyFilters();
+    if (await refreshPageSelector(generation)) await loadCurrentPage(generation);
   }
   var COL_VAR_MAP = {
     time: "--col-time",
