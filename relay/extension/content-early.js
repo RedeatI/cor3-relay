@@ -610,11 +610,18 @@
   }
 
   // src/content-early/drone.js
-  function handleDroneMessage(eventName, payload) {
+  function droneLaunchRequestId(socket) {
+    const transport = droneLaunchTransport;
+    return transport && transport.socket === socket &&
+      transport.generation === window.__cor3MasterGate.snapshot().generation &&
+      transport.abort === getMarketRefreshAbortId() ? transport.requestId : null;
+  }
+  function handleDroneMessage(eventName, payload, socket) {
     if (eventName !== "drone-missions" || !payload) return false;
     var dmAction = payload.event ? payload.event.action : null;
     if (payload.error) {
-      window.postMessage({ type: "COR3_WS_DRONE_ERROR", action: dmAction, error: payload.error }, "*");
+      const requestId = dmAction === "launch" ? droneLaunchRequestId(socket) : null;
+      window.postMessage({ type: "COR3_WS_DRONE_ERROR", action: dmAction, error: payload.error, requestId }, location.origin);
       return true;
     }
     if (!payload.data) return true;
@@ -623,8 +630,8 @@
     } else if (dmAction === "repair") {
       window.postMessage({ type: "COR3_WS_DRONE_REPAIR", data: payload.data }, "*");
     } else if (dmAction === "launch") {
-      window.postMessage({ type: "COR3_WS_DRONE_MISSION", data: payload.data }, "*");
-      window.postMessage({ type: "COR3_WS_DRONE_LAUNCHED", data: payload.data }, "*");
+      window.postMessage({ type: "COR3_WS_DRONE_LAUNCHED", data: payload.data,
+        requestId: droneLaunchRequestId(socket) }, location.origin);
     } else if (dmAction === "resolve.event") {
       window.postMessage({ type: "COR3_WS_DRONE_MISSION", data: payload.data }, "*");
     } else if (dmAction === "event") {
@@ -646,9 +653,10 @@
     const pending = { requestId };
     droneMutationAwaitingTransport = pending;
     let outcomeReported = false;
-    const beforeSend = () => {
+    const beforeSend = socket => {
       if (droneMutationAwaitingTransport !== pending) return false;
       droneMutationAwaitingTransport = null;
+      if (action === "launch" && socket) droneLaunchTransport = { ...packetStamp(), socket, requestId };
       return true;
     };
     const notSent = () => {
@@ -662,6 +670,7 @@
     return accepted;
   }
   let droneMutationAwaitingTransport = null;
+  let droneLaunchTransport = null;
   function cancelUnsentDroneMutation(requestId) {
     if (droneMutationAwaitingTransport?.requestId === requestId) droneMutationAwaitingTransport = null;
   }
@@ -784,7 +793,7 @@
       const effect = projectEffect && projectEffect.project(eventName, payload);
       if (effect) window.postMessage(effect, location.origin);
     } catch (_) { /* Proof absence never interrupts the original helper or implies success. */ }
-    if (handleDroneMessage(eventName, payload)) return;
+    if (handleDroneMessage(eventName, payload, socket)) return;
     if (eventName === "error" && payload && payload.message === "token-expired") {
       if (!socket || socket.__cor3IsMinigame || !trackedSockets.includes(socket) || expiredSockets.has(socket)) return;
       expiredSockets.add(socket);

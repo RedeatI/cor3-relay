@@ -1,5 +1,5 @@
 import {
-    isMessageType, isTabId, readLanguageFromGameTab, viewReadType,
+    explicitGameLanguageSource, isMessageType, isTabId, readLanguageFromGameTab, viewerReadType, viewReadType,
     type GameLanguageReply, type GameLanguageSender, type GameLanguageTabs,
 } from './game-ui-language-view.ts';
 
@@ -18,10 +18,16 @@ type WorkerApi = {
 export function installGameLanguageWorker(api: WorkerApi): void {
     const { runtime, tabs } = api;
     const devtoolsUrl = runtime?.getURL?.('devtools-panel.html');
-    if (!runtime?.id || !devtoolsUrl || !tabs) return;
+    const viewerUrl = runtime?.getURL?.('devtools-log-viewer.html');
+    if (!runtime?.id || !devtoolsUrl || !viewerUrl || !tabs) return;
     runtime.onMessage?.addListener((request, sender, reply) => {
-        if (!isMessageType(request, viewReadType) || sender.id !== runtime.id || sender.url !== devtoolsUrl ||
-            typeof request !== 'object' || request === null || !('tabId' in request) || !isTabId(request.tabId)) return;
+        if (sender.id !== runtime.id || typeof request !== 'object' || request === null ||
+            !('tabId' in request) || !isTabId(request.tabId)) return;
+        const devtools = sender.url === devtoolsUrl && isMessageType(request, viewReadType);
+        const viewer = isMessageType(request, viewerReadType) && !sender.tab?.pendingUrl &&
+            sender.url?.startsWith(viewerUrl + '?') === true &&
+            explicitGameLanguageSource(new URL(sender.url).search) === request.tabId;
+        if (!devtools && !viewer) return;
         void readLanguageFromGameTab(tabs, request.tabId, { waitForCompletion: true })
             .then(result => reply(result ?? null), () => reply(null));
         return true;

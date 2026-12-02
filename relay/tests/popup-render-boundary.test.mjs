@@ -36,6 +36,50 @@ test('toolbar consumes the shared locale, key formatter and change subscription 
     assert.equal(context.formatTimeAgo(Date.now()-15*60_000),'Updated 15m ago');
 });
 
+test('drone receipt text localizes after switching language and ignores superseded or foreign document acknowledgements', async () => {
+    let language = 'en', resolveBinding;
+    const notices = [];
+    const context = vm.createContext({
+        Cor3UiLanguage: { message: key => language + '/' + key },
+        Cor3CenterUi: { pinnedBinding: () => new Promise(resolve => { resolveBinding = resolve; }) },
+        droneWarning: { style: {}, set textContent(text){notices.push(text);} },
+        document: {}, autoDroneToggle: null, autoDroneRepairToggle: null,
+        renderDrone() {}, renderDroneActive() {},
+    });
+    vm.runInContext(
+        source(popup, '  // src/popup/i18n.js', '  // src/popup/state.js') +
+        'let currentLaunchReceipt = null;' +
+        source(popup, '  var _droneSettings =', '  function readActiveDroneMissionId('),
+        context
+    );
+    await context.applyDroneWarning('Outcome unconfirmed');
+    assert.match(notices.at(-1), /en\/popup.droneOutcomeUnconfirmed/);
+    const foreign = context.applyDroneWarning({code:'drone-launch-confirmed',documentId:'older',at:1,missionId:'flight'});
+    resolveBinding({documentId:'current'});
+    await foreign;
+    assert.equal(notices.at(-1),'');
+    const foreignTimeout = context.applyDroneWarning({code:'drone-outcome-unconfirmed',documentId:'older',at:1});
+    resolveBinding({documentId:'current'});
+    await foreignTimeout;
+    assert.equal(notices.at(-1),'');
+    const currentTimeout = context.applyDroneWarning({code:'drone-outcome-unconfirmed',documentId:'current',at:1});
+    resolveBinding({documentId:'current'});
+    await currentTimeout;
+    assert.match(notices.at(-1), /en\/popup.droneOutcomeUnconfirmed/);
+    const superseded = context.applyDroneWarning({code:'drone-launch-confirmed',documentId:'current',at:1,missionId:'flight'});
+    await context.applyDroneWarning({code:'drone-rate-limited'});
+    resolveBinding({documentId:'current'});
+    await superseded;
+    assert.match(notices.at(-1), /en\/popup.droneRateLimited/);
+    const current = context.applyDroneWarning({code:'drone-launch-confirmed',documentId:'current',at:1,missionId:'flight'});
+    resolveBinding({documentId:'current'});
+    await current;
+    assert.equal(notices.at(-1),'en/popup.droneLaunchConfirmedRefreshing');
+    language='fr';
+    context.applySettingsToUi({paused:true});
+    assert.match(notices.at(-1), /fr\/popup.droneLaunchConfirmedRefreshing fr\/popup.dronePausedResume/);
+});
+
 test('already rendered empty market hints follow the game locale on the same DOM nodes', () => {
     const document = { createElement(tag) {
         return {
@@ -661,9 +705,10 @@ function expeditionWarningFixture() {
         setInterval: callback => intervals.push(callback),
         observeCenterRead: promise => promise,
         loadCachedDailyOps() {}, loadArchivedExpeditions() {}, onLangChange() {}, refreshAllTimestamps() {},
+        cachedRefreshNotices: new Map(),
     });
     context.updatePopupCountdowns = () => vm.runInContext('expeditionRetryClock?.(Date.now())', context);
-    vm.runInContext(source(popup, '  // src/popup/expeditions.js', '  let expeditionRefreshFlight')
+    vm.runInContext(source(popup, '  // src/popup/expeditions.js', '  const cachedRefreshFlights')
         + source(popup, '  document.addEventListener("visibilitychange", () => {', '  // src/popup/index.js'), context);
     return {
         roster, intervals, writes, clockStart,
@@ -744,7 +789,8 @@ function toolbarLoadoutFixture() {
     let nextTimer = 0;
     const control = name => ({addEventListener: (_type,fn) => listeners[name]=fn});
     const context = vm.createContext({
-        translateErrorText: String, loadoutError:{style:{}}, loadoutSwCount:{textContent:''},
+        ...popupLanguageFixture(), Cor3RunLog:{diagnosticMessage:String},
+        loadoutError:{style:{}}, loadoutSwCount:{textContent:''},
         loadoutHwContainer:{replaceChildren(){}}, loadoutOverviewContainer:{replaceChildren(){}},
         loadoutSwContainer:{replaceChildren(){}}, _noData(){}, renderLoadoutHardware(){}, renderLoadoutOverview(){},
         renderLoadoutSoftware(data){renders.push(data);context.loadoutSwCount.textContent='(1/1)';},
@@ -782,7 +828,8 @@ test('loadout errors keep their own revision and an older dismissal cannot hide 
     f.reads[0]({loadoutData:fresh,loadoutError:{message:'Outdated cached notice'}});
     await pending;
     assert.deepEqual(f.renders,[fresh]);
-    assert.equal(f.context.loadoutError.textContent,'New scoped notice');
+    assert.match(f.context.loadoutError.textContent,/game reported a loadout error/);
+    assert.equal(f.context.loadoutError.title,'New scoped notice');
     assert.equal(f.context.loadoutError.style.display,'block');
     assert.equal(f.timers.size,1);
     assert.equal(f.timers.has(originalTimer),false);
@@ -820,7 +867,7 @@ function toolbarDroneFixture(pinnedTimers = {}) {
         + source(popup, '  function renderPinnedTimers()', '  function updatePinnedTimerValues(')
         + source(popup, '  var _droneData = null;', '  var _droneArchivedLoaded = false;')
         + source(popup, '  function readActiveDroneMissionId(', '  function renderDroneArchived(')
-        + source(popup, '  async function loadDrone()', '  async function requestDrone()'), context);
+        + source(popup, '  async function loadDrone()', '  function requestDrone('), context);
     return { context, state, droneActiveContainer, pinnedTimersContainer, reads, writes, pending, timestamps };
 }
 
@@ -853,6 +900,17 @@ test('toolbar drone details and timestamp must belong to the confirmed active mi
     f.pending[4]({ droneData: { activeMissionId: null }, droneMissionData: prior });
     await idle;
     assert.equal(f.droneActiveContainer.textContent, 'No active drone mission.');
+});
+
+test('toolbar shows a confirmed launch while cached options still report an older mission', async () => {
+    const f = toolbarDroneFixture();
+    vm.runInContext('currentLaunchReceipt = {missionId:"new-flight"};', f.context);
+    const read = f.context.loadDrone();
+    f.pending[0]({droneData:{activeMissionId:'old-flight'},droneMissionData:{id:'old-flight',status:'RUNNING',location:{name:'Old route'}},droneMissionUpdatedAt:30});
+    await read;
+    assert.match(f.droneActiveContainer.textContent,/Game confirmed the drone launch/);
+    assert.doesNotMatch(f.droneActiveContainer.textContent,/Old route/);
+    assert.deepEqual(f.timestamps.at(-1),['mission',null]);
 });
 
 test('toolbar preserves saved pins when cache is incomplete, unrelated or superseded', async () => {

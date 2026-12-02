@@ -112,8 +112,10 @@ test('a launched request remains pending on timeout, idle reads, or unrelated re
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
   f.advance(20001);
   assert.equal(f.count('COR3_REQUEST_DRONE_OPTIONS'), 1);
-  assert.equal(f.state.droneWarning, 'Outcome unconfirmed');
+  assert.equal(f.state.droneWarning?.code, 'drone-outcome-unconfirmed');
   await f.options(options());
+  assert.ok(f.state.droneDataUpdatedAt > f.state.droneWarning.at);
+  assert.equal(f.state.droneWarning?.code, 'drone-outcome-unconfirmed');
   await f.emit('COR3_WS_DRONE_MISSION', { data: { eventId: 'unrelated' } });
   await f.emit('COR3_WS_DRONE_ERROR', { action: 'repair', error: 'Rate limited' });
   await f.emit('COR3_WS_DRONE_OPTIONS', { data: { ...options(), activeMissionId: 'untrusted' } }, 'https://elsewhere.invalid');
@@ -125,6 +127,97 @@ test('a launched request remains pending on timeout, idle reads, or unrelated re
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
   await f.options(options());
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
+});
+
+test('a matching late launch receipt replaces the unconfirmed warning even if options never refresh', async () => {
+  const f = fixture();
+  await f.options(options());
+  const requestId = f.sent.find(message => message.type === 'COR3_LAUNCH_DRONE').requestId;
+  f.advance(20001);
+  assert.equal(f.state.droneWarning?.code, 'drone-outcome-unconfirmed');
+  for (const data of [{}, {activeMission:{id:'another-flight'}},
+    { id: 'other-flight', droneId: 'other', missionConfigId: 'm1', locationConfigId: 'site' },
+    { id: 'other-flight', droneId: 'd', missionConfigId: 'other', locationConfigId: 'site' },
+    { activeMissionId:'outer-flight', activeMission:{id:'inner-flight',missionConfigId:'m1',locationConfigId:'site'} }]) {
+    await f.emit('COR3_WS_DRONE_LAUNCHED', { data, requestId });
+    assert.equal(f.state.droneWarning?.code, 'drone-outcome-unconfirmed');
+    assert.equal(f.state.droneMissionData, undefined);
+  }
+  const data = { droneId:'d', activeMission: { id:'flight-one', missionConfigId:'m1', locationConfigId:'site', status:'RUNNING' } };
+  await f.emit('COR3_WS_DRONE_LAUNCHED', { data, requestId:requestId + 1 });
+  assert.equal(f.state.droneWarning?.code, 'drone-outcome-unconfirmed');
+  await f.emit('COR3_WS_DRONE_LAUNCHED', { data, requestId });
+  assert.equal(f.state.droneWarning?.code, 'drone-launch-confirmed');
+  assert.equal(f.state.droneWarning?.documentId, 'page');
+  assert.equal(f.state.droneMissionData.id, 'flight-one');
+  await f.emit('COR3_WS_DRONE_ERROR', { action: 'get.options', error: 'Rate limited' });
+  await f.options({ ...options(), activeMissionId: 'older-flight' });
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  assert.equal(f.state.droneWarning?.code, 'drone-launch-confirmed');
+  await f.options({ ...options(), activeMissionId: 'flight-one' });
+  assert.equal(f.state.droneWarning, '');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+});
+
+test('an abbreviated receipt falls back to a matching flight on the same drone without another launch', async () => {
+  const f = fixture();
+  await f.options({ ...options(), activeMissionId:'previous-flight' });
+  await f.options(options());
+  const requestId = f.sent.find(message => message.type === 'COR3_LAUNCH_DRONE').requestId;
+  f.advance(20001);
+  await f.emit('COR3_WS_DRONE_LAUNCHED', { requestId, data: {id:'previous-flight',missionConfigId:'m1',locationConfigId:'site'} });
+  await f.emit('COR3_WS_DRONE_LAUNCHED', { requestId, data: {activeMission:{id:'new-flight'}} });
+  await f.emit('COR3_WS_DRONE_ERROR', { action:'launch', requestId:requestId+1, error:'Rate limited' });
+  await f.options({ ...options(), activeMission:{id:'previous-flight'} });
+  await f.options({ ...options(), activeMission:{id:'wrong-location',missionConfigId:'m1',locationConfigId:'elsewhere'} });
+  assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+  await f.options({ ...options(), activeMission:{id:'new-flight',missionConfigId:'m1',locationConfigId:'site'} });
+  assert.equal(f.state.droneWarning,'');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+});
+
+test('the launch bridge shares a transport ticket only with its socket and session generation', () => {
+  const code = src('content-early.js');
+  let generation = 1, abort = 0;
+  const packets = [], frames = [], sentSocket = {}, otherSocket = {};
+  const box = vm.createContext({
+    window: {
+      postMessage: message => frames.push(message),
+      __cor3MasterGate: { snapshot: () => ({ generation }) }
+    },
+    location: { origin: 'https://cor3.gg' },
+    packetStamp: () => ({generation, abort, at:10}),
+    getMarketRefreshAbortId: () => abort,
+    wsSend(_message, _onNotSent, _onUnconfirmed, _observe, beforeSend) {
+      packets.push(beforeSend);
+      return true;
+    }
+  });
+  vm.runInContext(code.slice(code.indexOf('  function droneLaunchRequestId('), code.indexOf('  window.__cor3LaunchDrone =')), box);
+  const receive = socket => box.handleDroneMessage('drone-missions', {event:{action:'launch'}, data:{id:'flight'}}, socket);
+  box.sendDroneMutation('launch', 'test', 7);
+  receive(sentSocket);
+  assert.equal(frames.at(-1).requestId,null);
+  assert.equal(packets[0](sentSocket),true);
+  receive(otherSocket);
+  assert.equal(frames.at(-1).requestId,null);
+  receive(sentSocket);
+  assert.deepEqual(frames.map(x=>x.type),Array(3).fill('COR3_WS_DRONE_LAUNCHED'));
+  assert.equal(frames.at(-1).requestId,7);
+  box.handleDroneMessage('drone-missions', {event:{action:'launch'},error:'rate limit'},otherSocket);
+  assert.equal(frames.at(-1).type,'COR3_WS_DRONE_ERROR');
+  assert.equal(frames.at(-1).requestId,null);
+  box.handleDroneMessage('drone-missions', {event:{action:'launch'},error:'rate limit'},sentSocket);
+  assert.equal(frames.at(-1).requestId,7);
+  abort++;
+  receive(sentSocket);
+  assert.equal(frames.at(-1).requestId,null);
+  abort--;
+  generation++;
+  receive(sentSocket);
+  assert.equal(frames.at(-1).requestId,null);
 });
 
 test('a proven unsent action recovers using a fresh options read and exact request ID', async () => {
@@ -159,13 +252,29 @@ test('late repair feedback for a different drone cannot alter current health or 
   await f.options(worn);
   assert.equal(f.count('COR3_REPAIR_DRONE'),1);
   f.advance(20001);
-  assert.equal(f.state.droneWarning,'Outcome unconfirmed');
+  assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
   await f.emit('COR3_WS_DRONE_REPAIR',{ data:repaired });
   assert.equal(f.state.droneWarning,'');
   assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
   await f.options(repaired);
   assert.equal(f.count('COR3_REPAIR_DRONE'),1);
   assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+});
+
+test('a matching repair update clears the held timeout before the options read returns', async () => {
+  const f = fixture();
+  Object.assign(f.state.autoDrone,{repairEnabled:true,repairDurabilityThreshold:50});
+  const worn = {...options(),drone:{id:'d',durability:8,maxDurability:100}};
+  await f.options(worn);
+  assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+  f.advance(20001);
+  assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+  await f.emit('COR3_WS_DRONE_UPDATE',{data:{droneId:'unexpected',repaired:true,durability:100}});
+  assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+  await f.emit('COR3_WS_DRONE_UPDATE',{data:{droneId:'d',repaired:true,durability:100}});
+  assert.equal(f.state.droneWarning,'');
+  assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
 });
 
 test('unconfirmed battery or mission price blocks dispatch and a true zero still works', async () => {
@@ -238,13 +347,13 @@ test('a confirmed drone reward no longer blocks the next eligible flight if cach
 test('successful reads do not cancel mutation rate backoff or turn off auto-drone', async () => {
   const f = fixture();
   await f.options(options());
-  await f.emit('COR3_WS_DRONE_ERROR', { action: 'launch', error: 'Too many requests' });
+  await f.emit('COR3_WS_DRONE_ERROR', { action: 'launch', requestId:f.sent.at(-1).requestId, error: 'Too many requests' });
   await f.options(options());
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
   f.advance(20000);
   await f.options(options());
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
-  await f.emit('COR3_WS_DRONE_ERROR', { action: 'launch', error: 'Too many requests' });
+  await f.emit('COR3_WS_DRONE_ERROR', { action: 'launch', requestId:f.sent.at(-1).requestId, error: 'Too many requests' });
   f.advance(20000);
   await f.options(options());
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
@@ -293,7 +402,7 @@ test('destroyed drones stop dispatch until restored without changing user prefer
   data.drone.isDestroyed = true;
   await f.options(data);
   assert.equal(f.count('COR3_LAUNCH_DRONE'), 0);
-  assert.match(f.state.droneWarning, /destroyed/);
+  assert.equal(f.state.droneWarning?.code, 'drone-destroyed');
   assert.equal(f.state.autoDrone.paused, undefined);
   data.drone.isDestroyed = false;
   await f.options(data);

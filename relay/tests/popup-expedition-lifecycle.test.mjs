@@ -18,7 +18,8 @@ function fixture(initial = {}) {
     document.visibilityState = 'visible';
     document.getElementById = id => {
         if (!elements.has(id)) elements.set(id, Object.assign(new Events(), {
-            value:'', type:id.endsWith('Toggle')?'checkbox':'', style:{}, classList:{toggle(){}}, children:[], replacements:0,
+            value:'', type:id.endsWith('Toggle')?'checkbox':id.endsWith('Input')?'number':'',
+            min:'0', max:'999999', style:{}, classList:{toggle(){}}, children:[], replacements:0,
             replaceChildren(...children){this.children=children;this.replacements++},
             append(node){this.children.push(node)}
         }));
@@ -26,10 +27,14 @@ function fixture(initial = {}) {
     };
     document.getElementById('dronePriorityMissionNotice').hidden=true;
     const timers = new Map(), listeners = new Set(), writes = [];
-    let id = 0, data = initial, configHold, logHold, gets = 0, sends = 0;
+    let id = 0, data = initial, configHold, logHold, gets = 0, sends = 0, writeError;
     const store = {
         async get() { ++gets; const value = data; if (configHold) await configHold; return value; },
-        async update(key, patch) { writes.push({key,patch:structuredClone(patch)}); data={...data,[key]:{...data[key],...patch}}; },
+        async update(key, patch) {
+            if (writeError) throw writeError;
+            writes.push({key,patch:structuredClone(patch)});
+            return (data={...data,[key]:{...data[key],...patch}})[key];
+        },
         async updateDroneAtLocation(patch,location) {
             if((data.autoDrone?.locationConfigId||null)!==location)return {updated:false,reason:'location-changed'};
             await this.update('autoDrone',patch);return {updated:true};
@@ -59,6 +64,7 @@ function fixture(initial = {}) {
     return {
         document, window, timers, listeners, writes, event, node:document.getElementById, readCount:()=>gets, sendCount:()=>sends,
         setData:value=>{data=value;},
+        failWrites:error=>{writeError=error;},
         holdConfig() { let resolve; configHold=new Promise(r=>{resolve=r}); return ()=>{configHold=null;resolve()}; },
         holdLog() { let resolve; logHold=new Promise(r=>{resolve=r}); return value=>{logHold=null;resolve(value)}; },
         fire() { const [key, {fn, delay}] = timers.entries().next().value; timers.delete(key); fn(); return delay; }
@@ -122,19 +128,26 @@ function toolbarExpeditionRefresh() {
         _h: () => ({ hidden: true, textContent: '' }),
         expeditionInfoContainer: { list, before: notice => notices.push(notice) },
         ...popupLanguageFixture(),
+        onLangChange() {},
+        formatTimeAgo: timestamp => String(timestamp),
+        loadExpeditions: async () => {},
+        refreshAllTimestamps() {},
+        observeCenterRead() {},
         getCor3Tab: async () => ({ id: 2 }),
         Cor3CenterUi: { send: async (...args) => { messages.push(args); return result; } },
         Cor3CenterStore: {
-            async get(key) { assert.equal(key, 'expeditionsDataUpdatedAt'); storeReads++; return { expeditionsDataUpdatedAt: 100 }; },
+            async get(key) { storeReads++; return { [key]: 100 }; },
             onChanged: { addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn) },
         },
         setTimeout(fn, delay) { assert.equal(delay, 8000); timers.set(++id, fn); return id; },
         clearTimeout: key => timers.delete(key),
     });
-    vm.runInContext(code('  let expeditionRefreshFlight', '  // src/popup/expedition-tabs.js') +
+    vm.runInContext(code('  const cachedRefreshFlights', '  // src/popup/expedition-tabs.js') +
         code('  async function refreshExpeditionsOnly()', '  async function refreshInventoryOnly()'), context);
     return {
         click: () => context.requestExpeditions(), refreshAll: () => context.refreshExpeditionsOnly(),
+        market: load => context.requestCachedRefresh(context.expeditionInfoContainer, 'marketDataUpdatedAt', { action: 'refreshMarket' }, load),
+        notifyMarket(timestamp) { for (const listener of listeners) listener({marketDataUpdatedAt: {newValue: timestamp}}, 'local'); },
         notify(timestamp, area = 'local', oldValue) {
             for (const listener of listeners) listener({ expeditionsDataUpdatedAt: { newValue: timestamp, oldValue } }, area);
         },
@@ -171,7 +184,7 @@ test('a timed-out or declined toolbar refresh displays stale data without a synt
     await flush();
     f.timeout();
     assert.equal(await click, false);
-    assert.match(f.notices[0].textContent, /last saved list/);
+    assert.match(f.notices[0].textContent, /last saved data/);
     assert.equal(f.listeners.size + f.timers.size, 0);
     assert.deepEqual(f.list, ['cached expedition']);
     f.outcome({ success: false });
@@ -262,6 +275,47 @@ test('native preferred mission rejects a concurrently changed destination and re
  assert.deepEqual(f.writes,[{key:'autoDrone',patch:{missionId:null}}]);
 });
 
+test('native priority shows each account goal and preserves numeric edits through a refreshed cache',async()=>{
+ const f=fixture({autoSendMerc:{goal:'sprint',applyMercCostLimiter:true,maxMercCost:500},
+  autoDrone:{goal:'sprint'}});
+ await flush();
+ assert.equal(f.node('mercPriorityGoal').textContent,'Saved goal: Renown sprint');
+ assert.equal(f.node('dronePriorityGoal').textContent,'Saved goal: Endurance cycling');
+ const field=f.node('mercPriorityMaxCostInput'), save=f.node('mercPrioritySaveNumbers'), status=f.node('mercPrioritySaveStatus');
+ field.value='799'; field.emit('input');
+ f.event(); await flush();
+ assert.equal(field.value,'799');
+ assert.equal(save.disabled,false);
+ assert.match(status.textContent,/Save them before closing/);
+ assert.deepEqual(f.writes,[]);
+ save.emit('click');
+ assert.match(status.textContent,/Saving settings/);
+ await flush();
+ assert.deepEqual(f.writes,[{key:'autoSendMerc',patch:{maxMercCost:799}}]);
+ assert.equal(save.hidden,true);
+ assert.match(status.textContent,/Settings saved.*dispatch status/);
+});
+
+test('native priority reports failed number saves, preserves the draft and can retry by keyboard',async()=>{
+ const f=fixture({autoSendMerc:{applyMercCostLimiter:true,maxMercCost:500}});
+ await flush();
+ const field=f.node('mercPriorityMaxCostInput'), save=f.node('mercPrioritySaveNumbers'), status=f.node('mercPrioritySaveStatus');
+ field.value=''; field.emit('input'); save.emit('click');
+ assert.match(status.textContent,/valid number/);
+ assert.deepEqual(f.writes,[]);
+ field.value='900'; field.emit('input');
+ f.failWrites(Error('BACKGROUND_TIMEOUT'));
+ save.emit('click'); await flush();
+ assert.match(status.textContent,/Save unconfirmed/);
+ assert.equal(field.value,'900');
+ assert.equal(save.disabled,false);
+ assert.deepEqual(f.writes,[]);
+ f.failWrites(null);
+ field.emit('keydown',{key:'Enter',preventDefault(){}});
+ await flush();
+ assert.deepEqual(f.writes,[{key:'autoSendMerc',patch:{maxMercCost:900}}]);
+});
+
 test('native dispatch and repair or insurance switches each merge only their own intent',async()=>{
  const raw=readFileSync(new URL('../extension/popup.js',import.meta.url),'utf8');
  const popup=raw.replaceAll('\r\n','\n');
@@ -275,6 +329,7 @@ test('native dispatch and repair or insurance switches each merge only their own
   autoDroneToggle:drone,autoDroneRepairToggle:repair,autoSendMercenaryToggle:merc,mercInsuranceToggle:insurance,
   _droneSettings:{},_settings:{},_localWarning:'',_localWarning2:'',mercWarning:null,state:{},
   requestDrone(){},updateDroneWarning(){},applySettingsToUi(){},applySettingsToUi2(){},loadExpeditions(){},observeCenterRead(){},renderWarning(){},setTimeout(){},
+  beginExpeditionPreferenceSave:()=>()=>{},warningCode:()=>null,
   Cor3CenterStore:{
    get(key){reads.push(key);},remove(){},
    async update(key,patch){
@@ -299,4 +354,21 @@ test('native dispatch and repair or insurance switches each merge only their own
  ]);
  assert.equal(droneData.missionId,'run-one');
  assert.equal(mercData.autoClaim,false);
+});
+
+test('a market refresh keeps its cache and waits for the matching market timestamp', async () => {
+    const f = toolbarExpeditionRefresh();
+    let loads = 0;
+    const load = async () => { loads++; };
+    const first = f.market(load);
+    assert.equal(f.market(load), first);
+    await flush();
+    f.notify(105); // Expedition update cannot satisfy a market refresh.
+    f.notifyMarket(100);
+    assert.deepEqual(f.list, ['cached expedition']);
+    assert.equal(loads, 0);
+    f.notifyMarket(110);
+    assert.equal(await first, true);
+    assert.equal(loads, 1);
+    assert.equal(f.messages.length, 1);
 });

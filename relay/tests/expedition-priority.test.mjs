@@ -328,9 +328,9 @@ test('automatic dispatch waits for confirmed health while preserving repair, cla
   const cfg = {enabled:true, autoChooseLocation:true};
   const options = {drone:{id:'alpha',durability:0,maxDurability:100}, locations:[{id:'site',missions:[{id:'flight',batteryCost:1}]}], battery:{current:100,max:100}};
   const state = {autoDrone:cfg,droneData:options};
-  let identity = {accountId:'one',documentId:'doc'};
+  let identity = {accountId:'one',documentId:'doc'}, requestId;
   const box = vm.createContext({
-    window:{postMessage:m=>messages.push(m.type)}, console:{log(){}}, expeditionLog(){},
+    window:{postMessage:m=>{messages.push(m.type);if(m.type==='COR3_LAUNCH_DRONE')requestId=m.requestId;}}, console:{log(){}}, expeditionLog(){},
     Date:{now:()=>100}, setTimeout:()=>1, clearTimeout(){},
     networkScope:()=>identity, cor3AutomationAllowed:()=>true, expeditionRules:rules,
     Cor3CenterStore:{get:(keys,cb)=>cb(state),set:obj=>Object.assign(state,obj),remove:key=>{delete state[key];},update(){assert.fail('unexpected preference change');}}
@@ -339,7 +339,7 @@ test('automatic dispatch waits for confirmed health while preserving repair, cla
   box.lastDroneOptionsRead = {...identity, at:100, data:options, stored:true};
   for(const hp of [0,0,'0',null,undefined,'',NaN,-1]){options.drone.durability=hp;box.checkAutoDrone();}
   assert.deepEqual(messages,[]);
-  assert.match(state.droneWarning,/durability/);
+  assert.equal(state.droneWarning?.code,'drone-health-waiting');
   state.droneCompleted={missionId:'reward',loot:[{claimed:false}]};box.checkAutoDrone();
   assert.deepEqual(messages.splice(0),['COR3_CHECK_MAIL']);delete state.droneCompleted;
   options.drone.durability=0;cfg.repairEnabled=true;box.checkAutoDrone();box.checkAutoDrone();
@@ -348,11 +348,11 @@ test('automatic dispatch waits for confirmed health while preserving repair, cla
   assert.deepEqual(messages,[]);
   options.drone.isRepairing=false;cfg.repairEnabled=false;options.drone.durability=85;
   box.checkAutoDrone();box.checkAutoDrone();assert.deepEqual(messages.splice(0),['COR3_LAUNCH_DRONE']);
-  box.handleDroneError('launch',{message:'Drone is inoperable (durability)'});box.checkAutoDrone();box.checkAutoDrone();
+  box.handleDroneError('launch',{message:'Drone is inoperable (durability)'},requestId);box.checkAutoDrone();box.checkAutoDrone();
   assert.deepEqual(messages,[]);
   options.drone.durability=0;box.checkAutoDrone();options.drone.durability=85;box.checkAutoDrone();
   assert.deepEqual(messages.splice(0),['COR3_LAUNCH_DRONE']);
-  box.handleDroneError('launch',{message:'Drone is inoperable'});identity={accountId:'two',documentId:'other'};
+  box.handleDroneError('launch',{message:'Drone is inoperable'},requestId);identity={accountId:'two',documentId:'other'};
   box.lastDroneOptionsRead = {...identity, at:100, data:options, stored:true};
   options.activeMissionId='existing';box.checkAutoDrone();assert.deepEqual(messages,[]);
   options.activeMissionId=null;options.drone.isOperable=false;box.checkAutoDrone();assert.deepEqual(messages,[]);

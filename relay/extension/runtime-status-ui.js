@@ -8,6 +8,7 @@
  const sameBinding=(a,b)=>sameDocument(a,b)&&['epoch','tabId','windowId','url'].every(key=>a[key]===b[key]);
  const language=globalThis.Cor3UiLanguage;
  const message=(id,fallback,values)=>language?.message?.(id,values)??fallback;
+ const operation=code=>language?.activity?.('operation',code)??code;
  const unconfirmed=()=>message('runtime.unconfirmed','当前页面许可或账号未确认');
  const unread=()=>message('runtime.unread','当前游戏页状态尚未读取');
  const timedOut=()=>message('runtime.readTimeout','后台读取超时，可重新展开状态');
@@ -31,11 +32,12 @@
   const state=data?.networkRuntimeStatus,logs=data?.automationRunLogs;
   if(!sameDocument(state,binding))return unread();
   const idle=message('runtime.idle','空闲');
-  const active=state.active===null?idle:(typeof state.active==='string'&&state.active)||notRead();
+  const active=state.active===null?idle:typeof state.active==='string'&&state.active?operation(state.active):notRead();
   const queued=Array.isArray(state.queued)&&state.queued.every(item=>typeof item==='string'&&item)
-   ?state.queued.join(' → ')||message('runtime.none','无'):notRead();
+   ?state.queued.map(operation).join(' → ')||message('runtime.none','无'):notRead();
   const owner=state.lease?.owner;
-  const endpoint=state.lease===null?idle:(typeof owner==='string'&&owner)||notRead();
+  const endpoint=state.lease===null?idle:typeof owner==='string'&&owner?operation(owner):notRead();
+  const blocked=state.blocked&&(language?.activity?.('blocked',state.blocked)??state.blocked);
   const entries=sameDocument(logs,binding)&&Array.isArray(logs.entries)?logs.entries.slice(-8).filter(x=>validDate(x?.at)):[];
   const at=state.updatedAt,lastRead=validDate(at)&&at>0?localTime(at):'';
   const daily=validDate(data.dailyHackNextCheckAt)?localTime(data.dailyHackNextCheckAt):notRead();
@@ -47,9 +49,12 @@
    message('runtime.active',`执行：${active}`,{state:active}),
    message('runtime.queued',`排队：${queued}`,{state:queued}),
    lease,
-   state.blocked?message('runtime.blocked',`等待：${state.blocked}`,{reason:state.blocked}):'',
+   blocked?message('runtime.blocked',`等待：${blocked}`,{reason:blocked}):'',
    message('runtime.dailyNext',`Daily 下次：${daily}`,{time:daily}),
-   ...entries.map(x=>`${localTime(x.at,true)} ${x.code} ${x.message}`)
+   ...entries.map(x=>{
+    const text=language?.logText?.(x.code,x.message)??x.message;
+    return `${localTime(x.at,true)} ${text===x.message&&x.code?x.code+' ':''}${text}`;
+   })
   ].filter(Boolean).join('\n');
  }
  async function refresh(){

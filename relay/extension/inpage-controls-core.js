@@ -1,6 +1,6 @@
 /* Isolated-world page controls. No MAIN-world command bridge or credential projection. */
 (function(root){'use strict';
- const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
+ const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
  const REFRESH=Object.freeze({markets:['refreshAllMarketsSeq'],loadout:['requestLoadout'],expeditions:['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig'],drone:['requestDroneOptions'],daily:['fetchDailyOps']});
  const error=code=>Object.assign(Error(code),{code});
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
@@ -24,6 +24,11 @@
   if(!options||typeof options!=='object'||Array.isArray(options)||!Object.hasOwn(options,'drone'))return 'unread';
   const drone=options.drone;
   return drone===null?'none':drone&&typeof drone==='object'&&!Array.isArray(drone)?'ready':'unread';
+ }
+ function observedAmount(value){
+  if(typeof value!=='number'&&!(typeof value==='string'&&/^\d+(?:\.\d+)?$/.test(value.trim())))return null;
+  const amount=Number(value);
+  return Number.isFinite(amount)&&amount>=0?amount:null;
  }
  function mercList(raw){if(!Array.isArray(raw)&&!Array.isArray(raw?.mercenaries))return null;const list=Array.isArray(raw)?raw:raw.mercenaries;return [...new Map([...list,...(Array.isArray(raw?.eliteSlots)?raw.eliteSlots.map(x=>x?.mercenary):[])].filter(x=>x?.id).map(x=>[x.id,x])).values()];}
  function items(data,kind){
@@ -127,7 +132,7 @@
   }
   const autoAttempts=new Map(),autoKinds=['loadout','expeditions','drone','daily','markets'];
   const jobBatch=root.Cor3JobBatchFactory?.create({check:s=>check(s,true),read:k=>store.get(k),send,queue,now,sleep,busy:()=>root.Cor3PageBusy?.()===true});
-  const autoMarket=root.Cor3AutoMarketFactory?.create({scope:()=>identity?.snapshot(),check:s=>check(s,true),read:k=>store.get(k),claim:async(p,s)=>{await check(s,true);await store.update('autoMarketJobsSeenV1',p);await check(s,true);},begin:(s,f)=>jobBatch.beginAfterRefresh(s,f),batch:s=>jobBatch.status(s),queue,allowed,busy:()=>root.Cor3PageBusy?.()===true,now,log:(code,_phase,info)=>root.Cor3RuntimeLog?.log(code,'自动市场任务：'+({idle:'等待任一市场新任务',off:'已关闭',waiting:'等待当前限时操作或队列',submitted:'本轮已加入队列',empty:'新任务池没有待执行任务',review:'结果待核对',admitting:'正在加入队列','legacy-loop':'已有连续自动任务，未重复启动','waiting-permission':'等待当前页面许可'}[_phase]||_phase),info)});
+  const autoMarket=root.Cor3AutoMarketFactory?.create({scope:()=>identity?.snapshot(),check:s=>check(s,true),read:k=>store.get(k),claim:async(p,s)=>{await check(s,true);await store.update('autoMarketJobsSeenV1',p);await check(s,true);},begin:(s,f)=>jobBatch.beginAfterRefresh(s,f),batch:s=>jobBatch.status(s),queue,allowed,busy:()=>root.Cor3PageBusy?.()===true,now,log:(code,_phase,info)=>root.Cor3RuntimeLog?.log(code,root.Cor3UiLanguage?.logText?.(code,'Automatic market tasks','en')||'Automatic market tasks',info)});
   const autoMarketWatchKeys=new Set([...(root.Cor3JobBatchFactory?.keys||[]),'autoRunMarketJobsEnabled']);
   store.onChanged?.addListener(changes=>{if(Object.keys(changes).some(k=>autoMarketWatchKeys.has(k)))autoMarket?.wake();});
   jobBatch?.subscribe(()=>autoMarket?.wake());
@@ -185,6 +190,30 @@
    try{batch=jobBatch?.status(scope)||null;}catch(e){if(e.code==='PAGE_QUEUE_UNREAD')return {...empty,scope,allowed:allowed()};throw e;}
    return {...empty,scope,queue:queueView(net),batch,allowed:allowed()};
   }
+  function dispatchEvidence(data,scope,drone,droneError){
+   // The account store can contain observations from a previous document.
+   // Use fresh readings for availability and this document's receipt for an unlisted launch.
+   const observedAt=now(),fresh=at=>Number.isFinite(at)&&at>0&&observedAt>=at&&observedAt-at<=CACHE_POLICY.drone;
+   const options=data.droneData, hasOptions=!droneError&&fresh(data.droneDataUpdatedAt);
+   // The runtime clears a warning only when it can reconcile the pending action.
+   // An idle, mismatched or newer options read does not change that proof.
+   const receipt=data.droneWarning,ours=receipt?.documentId===scope.documentId&&Number.isFinite(receipt.at)&&
+    receipt.at>0&&receipt.at<=observedAt;
+   const droneState={confirmed:ours&&receipt.code==='drone-launch-confirmed'&&!!id(receipt.missionId),unconfirmed:ours&&receipt.code==='drone-outcome-unconfirmed'};
+   if(hasOptions){
+    const current=observedAmount(options?.battery?.current),max=observedAmount(options?.battery?.max);
+    const battery=current!==null&&max!==null&&max>0&&current<=max?{current,max}:null;
+    const durability=observedAmount(options?.drone?.durability);
+    droneState.flight=id(options?.activeMissionId)||id(options?.activeMission?.id);
+    droneState.none=droneStatus(options)==='none';
+    droneState.repair=options?.drone?.isRepairing===true||durability===0||(durability!==null&&drone.repairEnabled===true&&
+     root.Cor3ExpeditionPriority?.droneNeedsRepair?.(options.drone,battery,drone)===true);
+    droneState.charging=drone.fullChargeOnly===true&&battery&&current<max?battery:null;
+   }
+   const mercFlight=fresh(data.expeditionsDataUpdatedAt)&&Array.isArray(data.expeditionsData)&&
+    data.expeditionsData.some(row=>id(row?.id)&&['PREPARING','IN_PROGRESS'].includes(row.status));
+   return {mercFlight,drone:droneState};
+  }
   function jobsView(data,scope,live){
    const factory=root.Cor3JobBatchFactory;
    if(!factory)return null;
@@ -208,7 +237,8 @@
    const own=x=>same(x,scope),sample=queue(),live=own(sample)?sample:null;
    const loadout=data.loadoutData,loadoutPresets=root.Cor3LoadoutPresets?.readLibrary(data.loadoutPresetsV1);
    const loadoutRevision=data[loadoutObservation]??revision('loadoutData'),loadoutCurrent=loadoutRevision===revision('loadoutData');
-   let equipment=canObserve&&equipmentView?.data===loadout&&equipmentView.revision===loadoutRevision?equipmentView:null;
+   let equipment=canObserve&&equipmentView&&equipmentView.data===loadout&&
+    equipmentView.revision===loadoutRevision?equipmentView:null;
    if(!equipment){equipment={data:loadout,revision:loadoutRevision,hardware:equipmentRows(loadout,'hardware'),software:equipmentRows(loadout,'software'),resources:root.Cor3LoadoutDetails?.projectResources?.(loadout?.resources)||[],suggestionRoles:root.Cor3LoadoutPresets?.suggestionRoles?.(loadout,root.Cor3LoadoutAlgorithms)||[]};if(canObserve&&loadoutCurrent)equipmentView=equipment;}
    const {hardware,software}=equipment;
    const logs=own(data.automationRunLogs)&&Array.isArray(data.automationRunLogs.entries)?data.automationRunLogs.entries.slice(-10).filter(x=>typeof x?.message==='string').map(x=>({at:Number(x.at)||0,code:clean(x.code),message:root.Cor3RunLog?.text(x.message).slice(0,240)||clean(x.message)})):[];
@@ -226,7 +256,8 @@
    const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','smartBudgetEnabled']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
    return {scope,version,autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
     rewardKeepRules:data.expeditionRewardKeepRules===undefined?[]:root.Cor3StashSpace?.readKeepRules(data.expeditionRewardKeepRules)??null,
-    expeditionMailNotice:data.expeditionMailNotice,mercRetryAt:data.expeditionLaunchError?.retryAt||null,
+    expeditionMailNotice:data.expeditionMailNotice,mercRetryAt:data.expeditionLaunchError?.reason==='insufficient_credits'?data.expeditionLaunchError?.retryAt||null:null,
+    dispatch:dispatchEvidence(data,scope,drone,droneError),
     dailyClaim:typeof data.dailyOpsData?.hasClaimedToday==='boolean'?data.dailyOpsData.hasClaimedToday:null,jobs:jobsView(data,scope,live),readStatus,retainedSettings,allowed:allowed(),helperMode:data.helperMode===true,defaults:{markets:data.autoUpdateMarkets,daily:data.autoDailyHackEnabled},merc,drone,droneLocations,droneAvailable:droneStatus(data.droneData)==='ready',loadout:{available:!!loadout,at:Number(data.loadoutUpdatedAt)||null,hardware,software,resources:equipment.resources,suggestionRoles:equipment.suggestionRoles,suggestionReady:loadoutCurrent&&!!loadout&&recentPresetLoadout(data),suggestionRevision:equipment.revision,presets:presetMetadata(loadoutPresets),canRestore:!!loadoutPresets?.previous,restoreRevision:loadoutPresets?.previous?JSON.stringify(loadoutPresets.previous):null,equippedHardware:Object.entries(loadout?.equippedHardware||{}).map(([category,x])=>({category:clean(category),name:clean(x?.name)}))},mercenaries:mercs.map(x=>({id:clean(x.id),name:clean(x.callsign||x.name)})),locations:locations.map(x=>({id:clean(x.id),name:clean(x.name)})),queue:queueView(live),logs,operation:same(lastOperation,scope)?{...lastOperation}:null,cache:Object.fromEntries(['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','expeditionsDataUpdatedAt','droneDataUpdatedAt','dailyOpsUpdatedAt'].map(k=>[k,Number.isFinite(data[k])?data[k]:null]))};
   }
   async function send(action,scope,extra={},task=null){await check(scope,true);if(task&&!task.valid())throw error('PAGE_CHANGED');const result=await dispatch({action,...extra,centerIdentityDocumentId:scope.documentId});await check(scope,true);if(!result||result.success===false||result.ok===false||result.error)throw error('PAGE_ACTION_REJECTED');return result;}

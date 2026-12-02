@@ -1,3 +1,5 @@
+import { reviewCopy } from './review-copy.ts';
+import { workflowMessages } from './workflow-pack.ts';
 import type { MessageTemplate } from './catalog.ts';
 import { c3Chinese } from './c3-pack.ts';
 import { centerChinese } from './center-pack.ts';
@@ -5,7 +7,12 @@ import { devtoolsChinese } from './devtools-pack.ts';
 import type { MessageId } from './en.ts';
 import { popupChinese } from './popup-pack.ts';
 
+import { expeditionFeedback } from './expedition-feedback-pack.ts';
+
 export const messages = {
+    ...workflowMessages.zh,
+    ...expeditionFeedback.zh,
+    ...reviewCopy.zh,
     ...popupChinese,
     ...c3Chinese,
     ...centerChinese,
@@ -35,7 +42,7 @@ export const messages = {
     'c3.panel.title': 'COR3 Relay',
     'c3.panel.close': '关闭面板',
     'c3.panel.open': '打开 COR3 Relay',
-    'c3.panel.controls': 'COR3 Helper 页内面板',
+    'c3.panel.controls': 'COR3 Relay 游戏内面板',
     'c3.tabs.tasks': '任务',
     'c3.tabs.operations': '操作',
     'c3.tabs.operationsShort': '操作',

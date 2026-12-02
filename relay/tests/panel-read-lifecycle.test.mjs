@@ -52,7 +52,7 @@ function controlsPoll(){
   client:()=>({read:expected=>new Promise(resolve=>reads.push({resolve,expected}))}),
   applyView:view=>{applied.push(view);context.current=view;context.stale=false;},
   showReadError:error=>{updates.push(error.code);context.stale=true;},
-  verifyVisibleScope(){},renderSolverStatus(){},
+  verifyVisibleScope(){},renderSolverStatus(){},renderAutoRead(){},
   presetDeleteArmed:false,invalidatePresetPreview(){},syncPresetControls(){},
   setTimeout(callback,delay){timers.set(++next,{callback,at:now+delay});return next;},
   clearTimeout:id=>timers.delete(id)
@@ -252,6 +252,9 @@ test('C3 clears old expedition routes and notices only when the original account
   Cor3CenterIdentity:{snapshot:()=>local},errors:{},identityLabels:{},
   savedExpeditionDrafts:{merc:{mercGoal:'default'},drone:{droneMission:'last-mission'}},
   c3Copy:(_key,fallback)=>fallback,setText:(node,label)=>{node.textContent=label;},
+  setCopy:(node,_key,fallback)=>{node.textContent=fallback;},
+  setLocalized:(node,render)=>{node.textContent=render();},
+  samePageScope:(a,b)=>!!a&&!!b&&a.accountId===b.accountId&&a.documentId===b.documentId,
   options:(node,items)=>{node.items=items;},shell:{},
   marketRows:new Map(),resultsKey:null,marketScope:null,shadow:{querySelectorAll:()=>[]},
   typeSelection:{hardware:new Map(),software:new Map()},filterKeys:{},
@@ -278,6 +281,44 @@ test('C3 clears old expedition routes and notices only when the original account
  }
  assert.equal(context.savedExpeditionDrafts.merc,null);
  assert.equal(context.savedExpeditionDrafts.drone,null);
+});
+
+test('C3 repaints stale and unavailable displays in the new language without starting a read',()=>{
+ const sourceText=source('inpage-controls.js'),scope={accountId,documentId:'first'};
+ const from=sourceText.indexOf(' const unsubscribeLanguage=');
+ const until=sourceText.indexOf(' shell.onOpen(',from);
+ const paints=[],optionWrites=[],input={value:'local choice'};
+ let languageChanged,language='en',lastText='';
+ const context=vm.createContext({
+  Cor3UiLanguage:{onChanged(fn){languageChanged=fn;}},
+  options(node,rows,placeholder){optionWrites.push({node,rows,placeholder});},
+  el:id=>id==='droneMission'?input:{},
+  c3Copy:()=>language+' unread',expeditionGoals:()=>[],
+  canReadPanel:()=>true,verifyVisibleScope(){},currentScope:()=>scope,
+  renderSolverStatus:()=>paints.push('solver'),sampleStatus:()=>assert.fail('panel is open'),
+  current:{scope,jobs:{}},stale:true,presetPreview:null,suggestionResult:null,
+  renderResultTitle:()=>paints.push('batch title'),renderJobResults:()=>paints.push('batch results'),
+  renderMercChoices:()=>paints.push('mercenary choices'),renderDroneDestinations:()=>paints.push('drone choices'),
+  renderAccountDetails(view,readPreviews){assert.equal(readPreviews,undefined);paints.push('cached account');},
+  renderSystemUsage:()=>paints.push('unavailable'),enabled:()=>paints.push('controls'),
+  renderAutoRead:()=>paints.push('automatic read status'),
+  render:()=>assert.fail('must preserve the stale state'),read:()=>assert.fail('language must not read'),
+  localizedText:new Map([[{},()=>language+' notice']]),writeText(_node,value){lastText=value;},
+ });
+ vm.runInContext(sourceText.slice(from,until),context);
+ language='fr';
+ languageChanged();
+ assert.ok(paints.includes('cached account'));
+ assert.ok(paints.includes('automatic read status'));
+ assert.equal(input.value,'local choice');
+ assert.equal(context.stale,true);
+ assert.equal(lastText,'fr notice');
+ context.current=null;
+ language='ja';
+ languageChanged();
+ assert.ok(paints.includes('unavailable'));
+ assert.ok(optionWrites.some(row=>row.node===input&&row.placeholder==='ja unread'));
+ assert.equal(lastText,'ja notice');
 });
 
 test('toolbar status timestamps follow game locale and Shanghai time and avoid invalid-date text',async()=>{

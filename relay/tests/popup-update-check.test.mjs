@@ -7,7 +7,7 @@ import { popupLanguageFixture } from './popup-language-fixture.mjs';
 const source = readFileSync(new URL('../extension/popup.js', import.meta.url), 'utf8');
 const versionUi = source.slice(
     source.indexOf('  // src/popup/fork-config.js'),
-    source.indexOf('  async function displayVersionInfo('),
+    source.indexOf('  const installedVersion ='),
 );
 const latestUrl = 'https://api.github.com/repos/RedeatI/cor3-relay/releases/latest';
 const release = {
@@ -16,6 +16,35 @@ const release = {
     prerelease: false,
     html_url: 'https://example.invalid/untrusted-url',
 };
+
+test('an existing popup switch changes label key and follows all seven game languages', () => {
+    const attributes = new Map([['data-i18n-key', 'popup.off']]);
+    const node = {
+        nodeType: 1, textContent: '', style: {}, children: [], childNodes: [],
+        closest: () => null,
+        getAttribute: key => attributes.get(key) ?? null,
+        setAttribute: (key, value) => attributes.set(key, value),
+    };
+    const context = vm.createContext({});
+    const languageSource = readFileSync(new URL('../extension/ui-language.js', import.meta.url), 'utf8');
+    vm.runInContext(languageSource, context);
+    const language = context.Cor3UiLanguageFactory.create();
+    const start = source.indexOf('  function statusLabel(');
+    const end = source.indexOf('  function renderSolverStatus(', start);
+    context.setPopupMessage = (element, key, values) => language.setMessage(element, key, values);
+    vm.runInContext(source.slice(start, end), context);
+    language.observe(node);
+    for (const enabled of [true, false]) {
+        const key = enabled ? 'popup.active' : 'popup.off';
+        context.statusLabel(node, enabled);
+        assert.equal(attributes.get('data-i18n-key'), key);
+        for (const locale of ['zh', 'ru', 'de', 'ja', 'fr', 'es', 'en']) {
+            language.useGameLanguage(locale);
+            assert.equal(node.textContent, language.message(key));
+            assert.notEqual(node.textContent, language.message(enabled ? 'popup.off' : 'popup.active'));
+        }
+    }
+});
 
 function ok(payload = release) {
     return { ok: true, status: 200, json: async () => payload };

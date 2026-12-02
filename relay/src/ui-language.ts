@@ -12,6 +12,70 @@ const rawContent = 'script,style,code,[data-language-raw]';
 const attributeKey = (attribute: LocalizedAttribute) => 'data-i18n-' + attribute + '-key';
 const keyedAttributesByName = new Map(localizedAttributes.map(attribute => [attributeKey(attribute), attribute]));
 
+const activityLabels = {
+    operation: {
+        'initial-fetch': 'c3.copy.reading-startup-data',
+        'manual-market:roster-home': 'c3.copy.reading-core-expedition-roster',
+        'manual-market:roster-usol': 'c3.copy.reading-usol-expedition-roster',
+        'manual-market:COR3_REFRESH_ALL_MARKETS_SEQ': 'c3.copy.refreshing-markets-2',
+        'auto-update-markets': 'c3.copy.refreshing-markets-2',
+        'job-batch-refresh': 'c3.copy.refreshing-markets-2',
+        'auto-jobs': 'c3.copy.market-batch',
+        'auto-daily': 'c3.copy.daily-activity',
+        'auto-send': 'c3.label.mercenary-expeditions',
+        'auto-drone': 'c3.label.drone-expeditions',
+        'page-equip': 'c3.copy.changing-loadout',
+    },
+    blocked: {
+        'game-busy': 'c3.copy.waiting-for-the-timed-game-activity-to-end',
+        'lease-expired': 'c3.copy.operation-timed-out-waiting-for-a-result',
+        'equipment-unconfirmed': 'c3.copy.loadout-change-is-unconfirmed',
+        'mercenary-launch-unconfirmed': 'c3.copy.mercenary-dispatch-is-unconfirmed-waiting-for-the-game-to-confirm-it',
+    },
+    solver: {
+        SOLVER_CONNECTED: 'workflow.activity.solverConnected',
+        SOLVER_STARTING: 'workflow.activity.solverConnecting',
+        SOLVER_PAGE_LOADING: 'workflow.activity.solverConnecting',
+        SOLVER_SCOPE_BUSY: 'workflow.activity.solverConnecting',
+        SOLVER_PAUSED: 'c3.status.paused',
+    },
+    identity: {
+        CENTER_CONNECTED: 'workflow.activity.identityConnected',
+        CENTER_ACCOUNT_NOT_READY: 'binding.accountNotReady',
+        CENTER_IDENTITY_SELECTOR_MISSING: 'binding.identityMissing',
+        CENTER_IDENTITY_SELECTOR_MULTIPLE: 'binding.identityAmbiguous',
+        CENTER_IDENTITY_HIDDEN: 'binding.identityHidden',
+        CENTER_OTHER_WINDOW_BOUND: 'binding.otherWindowBound',
+        CENTER_PROBE_TIMEOUT: 'binding.probeTimeout',
+    },
+} satisfies Record<string, Readonly<Record<string, MessageId>>>;
+
+const unknownActivity: Record<keyof typeof activityLabels, MessageId> = {
+    operation: 'workflow.activity.currentOperation',
+    blocked: 'workflow.activity.verifyOperation',
+    solver: 'c3.label.puzzle-permission-not-read',
+    identity: 'c3.copy.account-binding-is-not-confirmed-yet',
+};
+
+const logLabels: Readonly<Record<string, MessageId>> = {
+    'market.auto.idle': 'c3.copy.waiting-for-new-tasks-from-any-market',
+    'market.auto.off': 'c3.copy.automatic-batches-are-off',
+    'market.auto.waiting': 'c3.copy.waiting-for-the-timed-activity-or-current-task',
+    'market.auto.submitted': 'c3.copy.the-refreshed-batch-is-queued',
+    'market.auto.empty': 'c3.copy.no-pending-tasks-in-this-refresh',
+    'market.auto.review': 'c3.copy.operation-result-needs-verification',
+    'market.auto.admitting': 'c3.copy.starting-tasks',
+    'market.auto.legacy-loop': 'c3.copy.continuous-jobs-are-already-enabled-no-duplicate-batch-was-started',
+    'market.auto.waiting-permission': 'c3.copy.waiting-for-page-permission-to-read-automatically',
+    'queue.queued': 'runtime.event.queued',
+    'queue.started': 'runtime.event.started',
+    'queue.finished': 'runtime.event.finished',
+    'queue.cancelled': 'runtime.event.cancelled',
+    'queue.timeout': 'c3.copy.operation-timed-out-waiting-for-a-result',
+    'jobs.wait.minigame': 'c3.copy.a-timed-puzzle-is-active-market-tasks-are-waiting',
+    'jobs.start.failed': 'c3.copy.task-engine-not-ready-the-batch-did-not-start-check-status',
+};
+
 export function create(initialGameLanguage?: Language) {
     let language = localeRegistry.resolve(initialGameLanguage) ?? localeRegistry.defaultId;
     let disposed = false;
@@ -21,6 +85,14 @@ export function create(initialGameLanguage?: Language) {
     const keyedText = new WeakMap<Element, KeyedMessage>();
     const keyedAttributes = new WeakMap<Element, Map<LocalizedAttribute, KeyedMessage>>();
     const message = (id: MessageId, values?: MessageValues) => uiCatalog.format(language, id, values);
+    function logText(code: unknown, fallback: string, target = language): string {
+        return typeof code === 'string' && Object.hasOwn(logLabels, code)
+            ? uiCatalog.format(target, logLabels[code]!) : fallback;
+    }
+    function activity(kind: keyof typeof activityLabels, code: unknown): string {
+        const labels: Readonly<Record<string, MessageId>> = activityLabels[kind];
+        return message(typeof code === 'string' && Object.hasOwn(labels, code) ? labels[code]! : unknownActivity[kind]);
+    }
     const publish = (next: Language) => {
         if (disposed || next === language) return;
         language = next;
@@ -120,7 +192,7 @@ export function create(initialGameLanguage?: Language) {
         roots.set(root, observer);
     }
     return Object.freeze({
-        get: () => language, observe, message,
+        get: () => language, observe, message, activity, logText,
         locale: () => localeRegistry.get(language),
         useGameLanguage(value: unknown) {
             publish(localeRegistry.resolve(value) ?? localeRegistry.defaultId);

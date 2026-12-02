@@ -1123,7 +1123,7 @@
     btnLive.classList.toggle("active", enabled);
     btnLive.removeAttribute("data-i18n-key");
     btnLive.setAttribute("aria-pressed", String(enabled));
-    setDevToolsLabel(btnLive, enabled ? "devtools.live.on" : "devtools.live.off", enabled ? "\u25CF Live ON" : "\u25CF Live");
+    setDevToolsLabel(btnLive, enabled ? "devtools.live.on" : "devtools.live.off", enabled ? "\u25CF Live on" : "\u25CF Live off");
   }
   function toggleLive() {
     setLive(!liveMode);

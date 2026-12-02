@@ -1111,7 +1111,7 @@
         }
         .market-category-title {
             font-size: 12px;
-            color: var(---accent-light-cyan);
+            color: var(--accent-light-cyan);
             margin: 8px 0 4px 0;
             font-weight: bold;
         }
@@ -1225,7 +1225,7 @@
 
         /* Alarm cards */
         .alarm-card {
-            background: var(--section-bg);
+            background: var(--bg-section);
             border: 1px solid var(--border);
             border-radius: 6px;
             padding: 6px 8px;
@@ -1307,7 +1307,7 @@
             transform: translateX(14px);
         }
         .alarm-form {
-            background: var(--section-bg);
+            background: var(--bg-section);
             border: 1px solid var(--accent-light-cyan);
             border-radius: 6px;
             padding: 8px;
@@ -1717,7 +1717,6 @@
             font-weight: 500;
             cursor: pointer;
             padding: 0 4px;
-            padding-inline-end: revert-rule;
             margin: 0px;
         }
         .loadout-hw-change-btn:hover { background: rgba(118, 193, 209, 0.3); }
@@ -1937,7 +1936,6 @@
             font-weight: 500;
             cursor: pointer;
             padding: 0 5px;
-            padding-inline-end: revert-rule;
             margin: 0px;
         }
         .loadout-hw-replace-item .replace-btn:hover { background: rgba(118, 193, 209, 0.3); }
@@ -2875,7 +2873,7 @@ body.theme-default {
 }
 .header-row {
     display: grid;
-    grid-template-columns: minmax(0,1fr) auto;
+    grid-template-columns: max-content minmax(0,1fr);
     align-items: center;
     gap: 8px;
     padding: 9px 10px;
@@ -2889,10 +2887,10 @@ body.theme-default {
 #centerVersion {
     margin: 0;
     color: var(--text);
-    font: 650 13px/1.25 system-ui,sans-serif;
-    overflow-wrap: anywhere;
+    font: 650 12px/1.25 system-ui,sans-serif;
+    white-space: nowrap;
 }
-.header-btns { justify-content: end; flex-wrap: wrap; gap: 2px }
+.header-btns { position: relative; min-width: 0; justify-content: end; flex-wrap: wrap; gap: 2px }
 .header-icon-btn {
     display: grid;
     place-items: center;
@@ -2906,7 +2904,7 @@ body.theme-default {
 .header-icon-btn:hover { background: var(--btn-small-hover) !important }
 #sidePanelBtn[hidden] { display: none }
 #sidePanelBtn:disabled { opacity: .5; cursor: default }
-.theme-dropdown { top: 42px; right: 8px }
+.theme-dropdown { top: calc(100% + 4px); right: 0 }
 #themeDropdown .theme-option {
     width: 100%;
     justify-content: flex-start;
@@ -2922,6 +2920,7 @@ body.theme-default {
 .popup-connection {
     grid-column: 1 / -1;
     min-width: 0;
+    overflow-wrap: anywhere;
     border-top: 1px solid color-mix(in srgb,var(--border) 75%,transparent);
     padding-top: 7px;
     color: var(--text-secondary);
@@ -3001,8 +3000,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 @media (max-width: 295px) {
     body { padding: 8px; }
-    .header-row { padding: 8px; gap: 6px; }
-    #centerVersion { font-size: 12px; }
+    .header-row { grid-template-columns: minmax(0,1fr); padding: 8px; gap: 6px; }
+    .header-btns { justify-self: end; }
+    #centerVersion { white-space: normal; }
     .daily-ops-panel { padding: 8px; }
 }
 @media (prefers-reduced-motion: no-preference) {

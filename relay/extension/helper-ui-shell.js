@@ -149,7 +149,7 @@
   }
   ::slotted(*){min-width:0;max-width:100%;overflow-wrap:anywhere}
   </style><button id="launcher" type="button" title="COR3 Relay" aria-label="打开 COR3 Relay" aria-expanded="false" aria-controls="window">C3</button>
-  <section id="window" aria-label="COR3 Relay" data-i18n-aria-label-key="c3.panel.title" hidden><div id="panelChrome">
+  <section id="window" aria-label="COR3 Relay" data-i18n-aria-label-key="c3.panel.title" hidden inert><div id="panelChrome">
    <header id="grip"><div id="brand"><strong data-i18n-key="c3.panel.title">COR3 Relay</strong><span id="version"></span></div><button id="close" type="button" aria-label="关闭面板" data-i18n-aria-label-key="c3.panel.close" data-i18n-title-key="c3.panel.close">×</button></header>
    <nav role="tablist">
     <button type="button" role="tab" id="tabTasks" data-tab="tasks" data-i18n-key="c3.tabs.tasks" data-i18n-title-key="c3.tabs.tasks" data-i18n-aria-label-key="c3.tabs.tasks" aria-controls="controls">任务</button>
@@ -192,11 +192,14 @@
    panel.dataset.view=next;
    wasBusy=root.Cor3PageBusy?.()===true;
    panel.hidden=false;
+   panel.inert=false;
    launcher.setAttribute('aria-expanded','true');
    const controls=shadow.getElementById('controls');
    controls.hidden=next==='status';
    const status=shadow.getElementById('status');
    status.hidden=next!=='status';
+   controls.inert=controls.hidden;
+   status.inert=status.hidden;
    controls.setAttribute('aria-labelledby',next==='operations'?'tabOperations':'tabTasks');
    for(const button of tabs){const active=button.dataset.tab===next;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}
    for(const fn of opened)fn(next);
@@ -215,6 +218,7 @@
    gameObserver?.disconnect();
    if(busyFrame!==null)win.cancelAnimationFrame?.(busyFrame);
    busyFrame=null;
+   panel.inert=true;
    panel.hidden=true;
    launcher.setAttribute('aria-expanded','false');
    for(const fn of closed)fn(selected);

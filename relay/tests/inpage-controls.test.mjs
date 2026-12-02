@@ -24,6 +24,61 @@ function fixture(){
 }
 
 test('page view uses actual owned/equipped loadout shape and returns no credentials or foreign logs',async()=>{const f=fixture();f.data.loadoutData.equippedSoftware=[f.data.loadoutData.ownedSoftware[0]];const view=await f.client.read();assert.equal(view.scope.accountId,f.scope().accountId);assert.equal(view.loadout.software.length,1);assert.equal(view.loadout.software[0].installed,true);assert.ok(!JSON.stringify(view).includes('never-project-this'));assert.ok(!f.reads.flat().includes('bearerToken'));assert.equal(view.merc.hasInsurance,true);assert.equal(view.merc.legacyOther,undefined);});
+
+test('dispatch evidence distinguishes scoped receipts, recent game reads and enabled settings',async()=>{
+ const f=fixture();
+ f.data.autoDrone={enabled:true,fullChargeOnly:true};
+ f.data.droneDataUpdatedAt=9000;
+ f.data.droneData.battery={current:15,max:20};
+ f.data.expeditionsDataUpdatedAt=9000;
+ f.data.expeditionsData=[{id:'merc-flight',status:'IN_PROGRESS'}];
+ f.data.droneWarning={code:'drone-launch-confirmed',documentId:'previous-doc',at:9999,missionId:'flight'};
+ let view=await f.client.read();
+ assert.equal(view.dispatch.drone.confirmed,false);
+ assert.equal(view.dispatch.drone.flight,false);
+ assert.equal(view.dispatch.drone.charging.current,15);
+ assert.equal(view.dispatch.mercFlight,true);
+ f.data.droneWarning.documentId='doc-one';
+ f.data.droneOptionsReadError={documentId:'doc-one',at:10000,code:'RATE_LIMIT'};
+ view=await f.client.read();
+ assert.equal(view.dispatch.drone.confirmed,true);
+ assert.equal(view.dispatch.drone.charging,undefined);
+ delete f.data.droneOptionsReadError;
+ f.data.droneDataUpdatedAt=10000;
+ f.data.droneData.drone={id:'drone-one',isRepairing:true,durability:90,maxDurability:100};
+ view=await f.client.read();
+ assert.equal(view.dispatch.drone.confirmed,true);
+ assert.equal(view.dispatch.drone.repair,true);
+ f.changeScope();
+ f.data.droneDataUpdatedAt=10001; // A future-dated snapshot is not an observation.
+ f.data.expeditionsDataUpdatedAt=0;
+ view=await f.client.read();
+ assert.equal(view.dispatch.drone.confirmed,false);
+ assert.equal(view.dispatch.drone.charging,undefined);
+ assert.equal(view.dispatch.mercFlight,false);
+ assert.equal(f.requests.length,0);
+ assert.equal(f.writes.length,0);
+});
+test('newer idle options never age out this page’s unconfirmed drone action',async()=>{
+ const f=fixture();
+ f.data.autoDrone={enabled:true};
+ f.data.droneWarning={code:'drone-outcome-unconfirmed',documentId:'doc-one',at:9000};
+ f.data.droneData={drone:{id:'drone-one'},activeMissionId:null};
+ f.data.droneDataUpdatedAt=9900;
+ let view=await f.client.read();
+ assert.equal(view.dispatch.drone.unconfirmed,true);
+ assert.equal(view.dispatch.drone.flight,false);
+ f.data.droneData.activeMission={id:'unrelated-flight'};
+ view=await f.client.read();
+ assert.equal(view.dispatch.drone.unconfirmed,true);
+ f.data.droneWarning='';
+ view=await f.client.read();
+ assert.equal(view.dispatch.drone.unconfirmed,false);
+ assert.equal(view.dispatch.drone.flight,true);
+ f.data.droneWarning={code:'drone-outcome-unconfirmed',documentId:'foreign-doc',at:9000};
+ view=await f.client.read();
+ assert.equal(view.dispatch.drone.unconfirmed,false);
+});
 test('the page view includes compact market reputation and leaves retired construction data unread',async()=>{
  const f=fixture();
  const reputation={level:3,progress:0,requiredReputation:5000,isLevelLocked:true,isMaxLevel:false};
@@ -75,7 +130,7 @@ test('the screenshot sequence renders as history without suggesting a running jo
   if(!nodes.has(id))nodes.set(id,{dataset:{},children:[],replaceChildren(...children){this.children=children;},append(child){this.children.push(child);}});
   return nodes.get(id);
  };
- Object.assign(f.c,{current:view,el,setText:(node,value)=>node.textContent=value,date:String,resultsKey:'',
+ Object.assign(f.c,{current:view,el,date:String,resultsKey:'',
   document:{createElement:()=>({dataset:{}})},shell:{},errors:{}});
  const ui=src('inpage-controls.js');
  vm.runInContext(c3CopySource+c3FormatSource+ui.slice(ui.indexOf(' function jobProgress(batch)'),ui.indexOf(' const pageWaitLabels=')),f.c);
@@ -112,7 +167,7 @@ test('reopening C3 shows matching batch progress and rows while the full read is
  const shell={onOpen:fn=>{open=fn;},onClose:fn=>{close=fn;}};
  const ui=src('inpage-controls.js');
  const code=(start,end)=>ui.slice(ui.indexOf(start),ui.indexOf(end,ui.indexOf(start)));
- Object.assign(f.c,{current:view,el,panel,host:{dataset:{}},setText:(node,value)=>node.textContent=value,date:String,resultsKey:'',
+ Object.assign(f.c,{current:view,el,panel,host:{dataset:{}},date:String,resultsKey:'',
   document:{visibilityState:'visible',createElement:()=>({dataset:{}})},shell,errors:{},disposed:false,historyParked:false,
   client:()=>({readStatus:()=>snapshot}),verifyVisibleScope(){},presetDeleteArmed:false,invalidatePresetPreview(){},choices:[],
   timer:null,clearTimeout(){},schedule(){},

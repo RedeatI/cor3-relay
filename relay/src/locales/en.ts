@@ -1,10 +1,17 @@
+import { reviewCopy } from './review-copy.ts';
+import { workflowMessages } from './workflow-pack.ts';
 import type { MessageTemplate } from './catalog.ts';
 import { c3English } from './c3-pack.ts';
 import { centerEnglish } from './center-pack.ts';
 import { devtoolsEnglish } from './devtools-pack.ts';
 import { popupEnglish } from './popup-pack.ts';
 
+import { expeditionFeedback } from './expedition-feedback-pack.ts';
+
 export const messages = {
+    ...workflowMessages.en,
+    ...expeditionFeedback.en,
+    ...reviewCopy.en,
     ...popupEnglish,
     ...c3English,
     ...centerEnglish,
@@ -34,7 +41,7 @@ export const messages = {
     'c3.panel.title': 'COR3 Relay',
     'c3.panel.close': 'Close panel',
     'c3.panel.open': 'Open COR3 Relay',
-    'c3.panel.controls': 'COR3 Helper in-page panel',
+    'c3.panel.controls': 'COR3 Relay in-game panel',
     'c3.tabs.tasks': 'Tasks',
     'c3.tabs.operations': 'Operations',
     'c3.tabs.operationsShort': 'Ops',

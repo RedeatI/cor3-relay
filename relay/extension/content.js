@@ -193,7 +193,7 @@
     const at=Date.now();
     mercCheckAt=at+mercIntervalMs;
     mercCreditHold={...networkScope(),until:mercCheckAt};
-    return Cor3CenterStore.set({expeditionLaunchError:{error:message,timestamp:at,retryAt:mercCheckAt,retryAfter:Math.ceil(mercIntervalMs/1000),reason:'insufficient_credits'}});
+    return Cor3CenterStore.set({expeditionLaunchError:{code:'insufficient_credits',error:message,timestamp:at,retryAt:mercCheckAt,retryAfter:Math.ceil(mercIntervalMs/1000),reason:'insufficient_credits'}});
   }
   function currentMercConnectionRetry(scope){
     return sameRecoveryScope(mercConnectionRetry?.scope,scope)?mercConnectionRetry:null;
@@ -768,12 +768,12 @@
       if (choice.warning) expeditionLog('mercenary-fallback');
       if (!choice.merc) {
         expeditionLog('no-mercenary');
-        Cor3CenterStore.set({mercWarning:'Auto expedition paused: no mercenary meets the current rules and has a quote.'});
+        Cor3CenterStore.set({mercWarning:{code:'merc-no-quoted-candidate'}});
         setAutoSendMercRetryCount(0);
         finishMercQuoteRound(ticket);
         return;
       }
-      if (choice.warning) Cor3CenterStore.set({mercWarning:choice.warning});
+      if (choice.warning) Cor3CenterStore.set({mercWarning:{code:'merc-pinned-unavailable'}});
       else Cor3CenterStore.remove('mercWarning');
       clearMercQuoteRound();
       proceedWithMerc(choice.merc,settings,selections.get(choice.merc._quoteKey),choice.quotedTotal);
@@ -1142,14 +1142,46 @@
   var _dronePendingAction = null;
   var lastAutoLaunch = null;
   var refusedAutoLaunch = null;
-  var droneHealthWarning = "Drone unavailable. Waiting for updated durability or repair.";
-  var droneDestroyedWarning = "Drone is destroyed \u2014 auto-drone paused. Repair or replace the drone.";
+  const recentDroneFlights = new Set();
+  const droneHealthWarning = {code:"drone-health-waiting"};
+  const droneDestroyedWarning = {code:"drone-destroyed"};
+  function droneHealthWarningCode(warning) {
+    if (warning === "Drone unavailable. Waiting for updated durability or repair.") return droneHealthWarning.code;
+    if (warning === "Drone is destroyed \u2014 auto-drone paused. Repair or replace the drone.") return droneDestroyedWarning.code;
+    return warning?.code;
+  }
   function droneHealthKey(drone) {
     const scope = networkScope();
     return scope && JSON.stringify([scope.accountId, scope.documentId, drone.id || drone.name || ""]);
   }
   function droneId(value) {
     return typeof value==='string'&&value?value:null;
+  }
+  function consistentDroneId(...values) {
+    const ids = values.map(droneId).filter(Boolean);
+    return ids.every(id => id === ids[0]) ? ids[0] : null;
+  }
+  function droneFlight(data, launch = false) {
+    const active = data?.activeMission;
+    const flight = {
+      id: consistentDroneId(data?.activeMissionId, active?.id, active?.missionId,
+        launch ? data?.missionId : undefined, launch ? data?.id : undefined),
+      droneId: consistentDroneId(data?.drone?.id, data?.droneId, active?.drone?.id, active?.droneId),
+      missionConfigId: consistentDroneId(data?.missionConfigId, active?.missionConfigId),
+      locationConfigId: consistentDroneId(data?.locationConfigId, active?.locationConfigId)
+    };
+    return flight.id && Object.values(flight).every(id => id !== null) ? flight : null;
+  }
+  function matchesDroneLaunch(pending, flight) {
+    return !!flight && (!flight.droneId || !pending.droneId || pending.droneId === flight.droneId) &&
+      (!flight.missionConfigId || pending.missionConfigId === flight.missionConfigId) &&
+      (!flight.locationConfigId || pending.locationConfigId === flight.locationConfigId) &&
+      (pending.missionId ? pending.missionId === flight.id : !recentDroneFlights.has(flight.id));
+  }
+  function rememberDroneFlight(id) {
+    if (recentDroneFlights.has(id)) return;
+    if (recentDroneFlights.size >= 8) recentDroneFlights.delete(recentDroneFlights.values().next().value);
+    recentDroneFlights.add(id);
   }
   function droneDurability(drone) {
     const value = drone.durability;
@@ -1168,6 +1200,7 @@
     autoDroneOptionsScope = scope;
     autoDroneClaim = null;
     autoDroneResolvedEvents.clear();
+    recentDroneFlights.clear();
     _droneRateLimit = null;
     lastAutoLaunch = refusedAutoLaunch = null;
     _clearDronePending();
@@ -1180,13 +1213,15 @@
   var DRONE_PENDING_TIMEOUT_MS = 2e4;
   var _dronePendingTimer = null;
   var droneRequestId = 0;
-  function _setDronePending(action, scope, durability, drone) {
-    const pending = { action, scope, durability, droneId: droneId(drone?.id), requestId: ++droneRequestId, missionId: null, confirmed: false };
+  function _setDronePending(action, scope, durability, drone, mission) {
+    const pending = { action, scope, durability, droneId: droneId(drone?.id), requestId: ++droneRequestId,
+      missionConfigId: droneId(mission?.id), locationConfigId: droneId(mission?.locationConfigId),
+      missionId: null, confirmed: false };
     _dronePendingAction = pending;
     _dronePendingTimer = setTimeout(() => {
       _dronePendingTimer = null;
       if (_dronePendingAction !== pending || !currentDroneScope(scope)) return;
-      if (!pending.confirmed) Cor3CenterStore.set({ droneWarning: "Outcome unconfirmed" });
+      if (!pending.confirmed) Cor3CenterStore.set({ droneWarning: {code:"drone-outcome-unconfirmed", documentId:scope.documentId, at:Date.now()} });
       scheduleDroneOptionsRefresh(1);
     }, DRONE_PENDING_TIMEOUT_MS);
     return pending.requestId;
@@ -1198,33 +1233,58 @@
   }
   function reconcileDronePending(scope, options) {
     const pending = _dronePendingAction;
-    if (!pending || !sameDroneScope(pending.scope, scope)) return;
+    const flight = droneFlight(options);
+    if (!pending || !sameDroneScope(pending.scope, scope)) {
+      if (flight) rememberDroneFlight(flight.id);
+      return;
+    }
     const drone = options?.drone, reportedId=droneId(drone?.id);
     if (pending.droneId && reportedId && pending.droneId!==reportedId) return;
     const durability = drone && droneDurability(drone);
-    if ((pending.action === "launch" && (droneId(options?.activeMissionId) || droneId(options?.activeMission?.id))) ||
+    const observedLaunch = pending.action === "launch" && matchesDroneLaunch(pending, flight) &&
+      (!pending.droneId || flight.droneId === pending.droneId || flight.id === pending.missionId);
+    if (observedLaunch ||
         (pending.action === "repair" && (drone?.isRepairing === true || (durability != null && durability > pending.durability)))) {
+      if (observedLaunch) rememberDroneFlight(flight.id);
       _clearDronePending();
       _droneRateLimit = null;
       return true;
     }
   }
-  function acknowledgeDroneAction(action, scope, data) {
+  function acknowledgeDroneRepair(scope, data) {
     const pending = _dronePendingAction;
-    if (pending?.action === action && sameDroneScope(pending.scope, scope)) {
-      if (action === "repair") {
-        const reportedId=droneId(data?.drone?.id);
-        if (reportedId && pending.droneId && reportedId!==pending.droneId) return;
-        if ((!pending.droneId || reportedId===pending.droneId) && reconcileDronePending(scope,data))
-          Cor3CenterStore.set({droneWarning:""}).catch(()=>{});
-      } else {
-        pending.confirmed = true;
-        pending.missionId = data?.missionId ?? data?.id ?? null;
-        _droneRateLimit = null;
-      }
+    if (pending?.action === "repair" && sameDroneScope(pending.scope, scope)) {
+      const reportedId=droneId(data?.drone?.id);
+      if (reportedId && pending.droneId && reportedId!==pending.droneId) return;
+      if ((!pending.droneId || reportedId===pending.droneId) && reconcileDronePending(scope,data))
+        Cor3CenterStore.set({droneWarning:""}).catch(()=>{});
     }
     lastDroneOptionsRead = null;
     scheduleDroneOptionsRefresh(1500);
+  }
+  function acknowledgeDroneLaunch(scope, data, requestId) {
+    lastDroneOptionsRead = null;
+    scheduleDroneOptionsRefresh(1500);
+    const flight = droneFlight(data, true);
+    if (!flight) return;
+    const pending = _dronePendingAction;
+    const mission = data.activeMission && typeof data.activeMission === "object" ? data.activeMission : data;
+    const patch = { droneMissionData: { ...mission, id: flight.id }, droneMissionUpdatedAt: Date.now() };
+    if (pending?.action === "launch" && sameDroneScope(pending.scope, scope)) {
+      // The same socket can carry native game requests. Verify the reply also
+      // identifies our exact target and a concrete, previously unseen flight.
+      if (pending.confirmed || requestId !== pending.requestId || !matchesDroneLaunch(pending, flight) ||
+          !flight.missionConfigId || !flight.locationConfigId) return;
+      pending.confirmed = true;
+      pending.missionId = flight.id;
+      _droneRateLimit = null;
+      patch.droneWarning = { code:"drone-launch-confirmed", documentId:scope.documentId,
+        missionId:flight.id, at:patch.droneMissionUpdatedAt };
+    } else if (recentDroneFlights.has(flight.id)) return;
+    rememberDroneFlight(flight.id);
+    lastAutoLaunch = refusedAutoLaunch = null;
+    expeditionLog("drone-launched");
+    Cor3CenterStore.set(patch).catch(()=>{});
   }
   function isDroneBusyError(msg) {
     const m = String(msg || "").toLowerCase();
@@ -1299,8 +1359,9 @@
           if (refusedAutoLaunch?.key === droneHealthKey(drone)) refusedAutoLaunch = null;
           return;
         }
+        const healthWarning = droneHealthWarningCode(local.droneWarning);
         if (drone.isDestroyed) {
-          if (local.droneWarning !== droneDestroyedWarning) Cor3CenterStore.set({ droneWarning: droneDestroyedWarning });
+          if (healthWarning !== droneDestroyedWarning.code) Cor3CenterStore.set({ droneWarning: droneDestroyedWarning });
           return;
         }
         const durability = droneDurability(drone);
@@ -1316,11 +1377,11 @@
         if (sameRefusal && durability !== null) refusedAutoLaunch.durability = Math.min(refusedAutoLaunch.durability, durability);
         if (durability === null || durability <= 0 || drone.isOperable === false ||
             (sameRefusal && durability <= refusedAutoLaunch.durability)) {
-          if (local.droneWarning !== droneHealthWarning) Cor3CenterStore.set({ droneWarning: droneHealthWarning });
+          if (healthWarning !== droneHealthWarning.code) Cor3CenterStore.set({ droneWarning: droneHealthWarning });
           return;
         }
         refusedAutoLaunch = null;
-        if (local.droneWarning === droneHealthWarning || local.droneWarning === droneDestroyedWarning) Cor3CenterStore.remove("droneWarning");
+        if (healthWarning === droneHealthWarning.code || healthWarning === droneDestroyedWarning.code) Cor3CenterStore.remove("droneWarning");
         if (battery.current === null || (battery.max !== null && battery.current > battery.max) ||
             expeditionRules.shouldWaitForFullCharge(battery, cfg)) {
           expeditionLog("drone-charge");
@@ -1344,7 +1405,7 @@
         }
         expeditionLog("drone-dispatch");
         lastAutoLaunch = { key: healthKey, durability, scope };
-        const requestId = _setDronePending("launch", scope, durability, drone);
+        const requestId = _setDronePending("launch", scope, durability, drone, mission);
         window.postMessage({ type: "COR3_LAUNCH_DRONE", locationConfigId: mission.locationConfigId, missionConfigId: mission.id, requestId }, "*");
       } finally {
         finish();
@@ -1384,14 +1445,15 @@
     const attempt = Math.min(previous + 1, DRONE_RATE_LIMIT_DELAYS_MS.length - 1);
     const delayMs = DRONE_RATE_LIMIT_DELAYS_MS[attempt];
     _droneRateLimit = { scope, attempt, until: Date.now() + delayMs };
-    Cor3CenterStore.set({ droneWarning: "Rate limited \u2014 too many requests" });
+    Cor3CenterStore.set({ droneWarning: {code:"drone-rate-limited"} });
     scheduleDroneOptionsRefresh(delayMs);
   }
-  function handleDroneError(action, error) {
+  function handleDroneError(action, error, requestId) {
     const scope = networkScope();
     if (!currentDroneScope(scope) || action === "get.options") return;
     const pending = _dronePendingAction;
     if (pending?.action !== action || pending.confirmed || !sameDroneScope(pending.scope, scope)) return;
+    if (action === "launch" && requestId !== pending.requestId) return;
     const msg = typeof error === "string" ? error : String(error?.message ?? error?.code ?? "unknown error");
     _clearDronePending();
     expeditionLog("drone-error");
@@ -1407,14 +1469,14 @@
     }
     lastDroneOptionsRead = null;
     if (isDroneBusyError(msg)) {
-      Cor3CenterStore.set({ droneWarning: "Drone " + action + " deferred (" + msg + ") \u2014 retrying\u2026" });
+      Cor3CenterStore.set({ droneWarning: {code:"drone-action-deferred"} });
       scheduleDroneOptionsRefresh(2500 + Math.floor(Math.random() * 1500));
       return;
     }
     Cor3CenterStore.get("autoDrone", (settings) => {
       if (!currentDroneScope(scope)) return;
       const cfg = settings.autoDrone || {};
-      Cor3CenterStore.set({ droneWarning: "Drone " + action + " failed: " + msg });
+      Cor3CenterStore.set({ droneWarning: {code:action === "repair" ? "drone-repair-failed" : "drone-launch-failed"} });
       if (action === "repair" && cfg.enabled && cfg.pauseOnRepairFail !== false) Cor3CenterStore.update("autoDrone", { paused: true });
     });
   }
@@ -1462,7 +1524,10 @@
       const otherDrone=reportedId&&currentId&&reportedId!==currentId;
       const repaired=data?.repaired===true;
       if (repaired && pending?.action==="repair" && sameDroneScope(pending.scope,scope) &&
-          (!pending.droneId||reportedId===pending.droneId)) _clearDronePending();
+          (!pending.droneId||reportedId===pending.droneId)) {
+        _clearDronePending();
+        Cor3CenterStore.set({droneWarning:""}).catch(()=>{});
+      }
       if (otherDrone) return;
       const durability=Number.isFinite(data?.durability)&&data.durability>=0?data.durability:null;
       const healthChanged=durability!==null||repaired;
@@ -1488,17 +1553,18 @@
         scheduleDroneOptionsRefresh(1500);
       });
     } else if (type === "COR3_WS_DRONE_LAUNCHED") {
-      lastAutoLaunch = refusedAutoLaunch = null;
-      expeditionLog("drone-launched");
-      acknowledgeDroneAction("launch", scope, data);
+      acknowledgeDroneLaunch(scope, data, event.data.requestId);
     } else if (type === "COR3_WS_DRONE_COMPLETED") {
       if (typeof data?.missionId !== "string" || !data.missionId) return;
+      rememberDroneFlight(data.missionId);
       const pending = _dronePendingAction;
-      if (pending?.action === "launch" && pending.confirmed &&
-          (!pending.missionId || pending.missionId === data.missionId)) _clearDronePending();
+      const confirmed = pending?.action === "launch" && pending.confirmed &&
+          (!pending.missionId || pending.missionId === data.missionId);
+      if (confirmed) _clearDronePending();
       if (autoDroneClaim?.id === data.missionId && autoDroneClaim.claimed) return;
       lastDroneOptionsRead = null;
-      Cor3CenterStore.set({ droneCompleted: data, droneCompletedUpdatedAt: now }).then(checkAutoDrone, () => {});
+      Cor3CenterStore.set({ droneCompleted: data, droneCompletedUpdatedAt: now,
+        ...(confirmed ? { droneWarning: "" } : {}) }).then(checkAutoDrone, () => {});
       scheduleDroneOptionsRefresh(1500);
     } else if (type === "COR3_MAIL_CLAIMED") {
       const sourceId = event.data.sourceId;
@@ -1512,7 +1578,7 @@
     } else if (type === "COR3_WS_DRONE_EVENT") {
       checkAutoDroneDecide(data);
     } else if (type === "COR3_WS_DRONE_REPAIR") {
-      acknowledgeDroneAction("repair", scope, data);
+      acknowledgeDroneRepair(scope, data);
     } else if (type === "COR3_WS_DRONE_ARCHIVED") {
       const arcData = data || {};
       const items = Array.isArray(arcData.items) ? arcData.items : [];
@@ -1534,7 +1600,7 @@
         const code = typeof raw === "string" && /^[A-Za-z][A-Za-z0-9_. -]{0,79}$/.test(raw) ? raw : "GAME_ERROR";
         Cor3CenterStore.set({ droneOptionsReadError: { documentId: scope.documentId, at: now, code } }).catch(() => {});
       } else {
-        handleDroneError(event.data.action, event.data.error);
+      handleDroneError(event.data.action, event.data.error, event.data.requestId);
       }
     }
   });
@@ -3606,7 +3672,7 @@
           }, 2e3 + Math.floor(Math.random() * 1e3));
         } else {
           console.log("[COR3 Helper] Auto-send: Mercenary not available after " + MAX_MERC_RETRIES + " retries \u2014 aborting");
-          Cor3CenterStore.set({ mercWarning: "Mercenary not available after " + MAX_MERC_RETRIES + " retries. Merc data may be stale." });
+          Cor3CenterStore.set({ mercWarning: {code:"merc-roster-stale"} });
           setAutoSendMercRetryCount(0);
           setAutoSendInProgress(false);
           _automationFinish("auto-send");
@@ -3645,7 +3711,7 @@
           setAutoSendExpeditionId(null);
         } else if (event.data.transient || isTransientBusyMessage(event.data.error)) {
           console.log("[COR3 Helper] Expedition action still in progress \u2014 will retry after state refresh");
-          Cor3CenterStore.set({ mercWarning: "Expedition action still in progress \u2014 retrying shortly\u2026" });
+          Cor3CenterStore.set({ mercWarning: {code:"merc-action-deferred"} });
           setAutoSendExpeditionBlocked(true);
           Cor3CenterStore.set({ autoSendExpeditionBlocked: true });
           setAutoSendInProgress(false);
@@ -3658,6 +3724,7 @@
           deferMercConnectionRetry(event.data,attempted);
           Cor3CenterStore.set({
             expeditionLaunchError: {
+              code: "merc-launch-refused",
               error: event.data.error,
               retryAfter: event.data.retryAfter,
               timestamp: Date.now()
@@ -4019,6 +4086,7 @@
     autoDroneOptionsScope = null;
     autoDroneClaim = null;
     autoDroneResolvedEvents.clear();
+    recentDroneFlights.clear();
     _droneRateLimit = null;
     lastAutoLaunch = refusedAutoLaunch = null;
     if (_droneOptionsRefreshTimer) clearTimeout(_droneOptionsRefreshTimer);

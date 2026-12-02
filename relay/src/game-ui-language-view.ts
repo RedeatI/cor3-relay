@@ -49,9 +49,9 @@ export type GameLanguageExtensionApi = {
         network?: { onNavigated?: BrowserEvent<[string]> };
     };
 };
-type ViewPage = Partial<Pick<Window, 'opener'>>;
 export type GameLanguageReply = { language: Language };
 export const viewReadType = 'cor3-relay-game-language-view-read';
+export const viewerReadType = 'cor3-relay-game-language-viewer-read';
 const readDeadlineMs = 2000;
 
 export function isTabId(id: unknown): id is number {
@@ -134,29 +134,26 @@ export async function readLanguageFromGameTab(
     }
 }
 
-function logViewerTab(api: GameLanguageExtensionApi, location: Pick<Location, 'search'>, page: ViewPage) {
-    try {
-        const panelUrl = api.runtime?.getURL?.('devtools-panel.html');
-        if (!panelUrl || page.opener?.location.href !== panelUrl) return undefined;
-        const raw = new URLSearchParams(location.search).get('sourceTab');
-        if (!raw || !/^\d+$/.test(raw)) return undefined;
-        const tabId = Number(raw);
-        return isTabId(tabId) && page.opener.chrome?.devtools?.inspectedWindow?.tabId === tabId ? tabId : undefined;
-    } catch { return undefined; }
+export function explicitGameLanguageSource(search: string): number | undefined {
+    const values = new URLSearchParams(search).getAll('sourceTab');
+    if (values.length !== 1 || !/^\d+$/.test(values[0]!)) return undefined;
+    const id = Number(values[0]);
+    return isTabId(id) ? id : undefined;
 }
 
 export function followGameLanguageInExtension(
     api: GameLanguageExtensionApi,
     location: Pick<Location, 'pathname' | 'search'>,
     publish: (language: Language) => void,
-    page: ViewPage = globalThis as ViewPage,
 ): { refresh(): void; dispose(): void } {
     const isPopup = location.pathname === '/popup.html';
     const isDevtools = location.pathname === '/devtools-panel.html';
-    const viewerTab = location.pathname === '/devtools-log-viewer.html' ? logViewerTab(api, location, page) : undefined;
+    const isViewer = location.pathname === '/devtools-log-viewer.html';
+    const viewerTab = isViewer ? explicitGameLanguageSource(location.search) : undefined;
+    const followsWindow = isPopup || (isViewer && !new URLSearchParams(location.search).has('sourceTab'));
     const inspectedTab = () => api.devtools?.inspectedWindow?.tabId;
     const { tabs, runtime } = api;
-    const owner = isPopup ? Promise.resolve().then(async () => {
+    const owner = followsWindow ? Promise.resolve().then(async () => {
         const current = await api.windows?.getCurrent?.({ populate: false });
         return current?.type === 'normal' && isTabId(current.id) ? current.id : undefined;
     }).catch(() => undefined) : Promise.resolve(undefined);
@@ -181,7 +178,7 @@ export function followGameLanguageInExtension(
     }
 
     async function selectTab(): Promise<number | undefined> {
-        if (!isPopup) {
+        if (!followsWindow) {
             const tab = isDevtools ? inspectedTab() : viewerTab;
             return isTabId(tab) ? tab : undefined;
         }
@@ -202,7 +199,8 @@ export function followGameLanguageInExtension(
                 report(localeRegistry.defaultId);
             }
             if (tabId !== undefined) {
-                result = isDevtools ? await runtime?.sendMessage?.({ type: viewReadType, tabId }) :
+                result = isDevtools || viewerTab !== undefined
+                    ? await runtime?.sendMessage?.({ type: isDevtools ? viewReadType : viewerReadType, tabId }) :
                     tabs && await readLanguageFromGameTab(tabs, tabId, { ownerWindowId });
                 if (isDevtools && tabId !== inspectedTab() && issued === revision) {
                     refresh();
@@ -231,7 +229,7 @@ export function followGameLanguageInExtension(
     }
 
     report(localeRegistry.defaultId);
-    if (!isPopup && !isDevtools && !isTabId(viewerTab)) return { refresh, dispose };
+    if (!followsWindow && !isDevtools && viewerTab === undefined) return { refresh, dispose };
     listen(runtime?.onMessage, (message, sender) => {
         if (isMessageType(message, gameLanguageChanged) && runtime?.id && sender.id === runtime.id &&
             sender.frameId === 0 && isTabId(sender.tab?.id) &&

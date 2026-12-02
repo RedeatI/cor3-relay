@@ -9,8 +9,44 @@
   }
   // src/popup/i18n.js
   const popupLanguage = globalThis.Cor3UiLanguage;
-  function translateErrorText(text) {
-    return text == null ? "" : String(text);
+  const expeditionWarnings = {
+    "merc-no-quoted-candidate": ["popup.mercNoQuotedCandidate", "No mercenary meets the current rules with a confirmed quote."],
+    "merc-pinned-unavailable": ["popup.mercPinnedUnavailable", "The pinned mercenary is unavailable under the current rules. Using automatic selection."],
+    "merc-roster-stale": ["popup.mercRosterStale", "The chosen mercenary is still unavailable. Refresh the roster before retrying."],
+    "merc-action-deferred": ["popup.mercWaitingForAction", "Another expedition action is still running. Relay will check again after refreshing the expedition list."],
+    "insufficient_credits": ["popup.mercWaitingForCredits", "The balance is too low to dispatch a mercenary. Relay will check again later."],
+    "merc-launch-refused": ["popup.mercDispatchRefused", "The launch was rejected or stopped. Check the expedition list and settings before trying again."],
+    "drone-outcome-unconfirmed": ["popup.droneOutcomeUnconfirmed", "The drone action is unconfirmed. Check the current mission or repair before retrying."],
+    "drone-launch-confirmed": ["popup.droneLaunchConfirmedRefreshing", "Game confirmed the drone launch. Waiting for mission details."],
+    "drone-repair-failed": ["popup.droneRepairFailed", "The drone repair failed. Check the drone status and available credits."],
+    "drone-launch-failed": ["popup.droneLaunchFailed", "The drone did not launch. Check its condition, charge and mission."],
+    "drone-action-deferred": ["popup.droneActionDeferred", "The drone is busy. Relay will refresh its status before retrying."],
+    "drone-rate-limited": ["popup.droneRateLimited", "The game is limiting requests. Relay will try reading the drone status again later."],
+    "drone-health-waiting": ["popup.droneHealthWaiting", "The drone is unavailable. Waiting for a durability update or repair."],
+    "drone-destroyed": ["popup.droneDestroyed", "The drone is destroyed. Repair or replace it before dispatching again."],
+    "loadout-game-error": ["popup.loadoutGameError", "The game reported a loadout error. Refresh the loadout to check its current state."],
+  };
+  function warningCode(value) {
+    if (typeof value !== "string") return value?.code;
+    if (Object.hasOwn(expeditionWarnings, value)) return value;
+    if (value === "Auto expedition paused: no mercenary meets the current rules and has a quote.") return "merc-no-quoted-candidate";
+    if (value === "Pinned mercenary unavailable under current rules; using automatic selection.") return "merc-pinned-unavailable";
+    if (value.startsWith("Mercenary not available after ")) return "merc-roster-stale";
+    if (value.startsWith("Expedition action still in progress")) return "merc-action-deferred";
+    if (value === "Insufficient credits") return "insufficient_credits";
+    if (value === "Outcome unconfirmed") return "drone-outcome-unconfirmed";
+    if (value.startsWith("Rate limited")) return "drone-rate-limited";
+    if (value.startsWith("Drone unavailable.")) return "drone-health-waiting";
+    if (value.startsWith("Drone is destroyed")) return "drone-destroyed";
+    if (/^Drone (?:launch|repair) deferred\b/.test(value)) return "drone-action-deferred";
+    if (value.startsWith("Drone repair failed:")) return "drone-repair-failed";
+    if (value.startsWith("Drone launch failed:")) return "drone-launch-failed";
+  }
+  function translateErrorText(text, fallbackCode) {
+    const code = warningCode(text);
+    const message = expeditionWarnings[Object.hasOwn(expeditionWarnings, code) ? code : fallbackCode];
+    if (message) return popupMessage(message[0], undefined, message[1]);
+    return typeof text === "string" ? text : "";
   }
   function popupMessage(key, values, english) {
     return popupLanguage?.message?.(key, values) ?? english;
@@ -29,6 +65,23 @@
   }
   function onLangChange(fn) {
     popupLanguage?.onChanged(fn);
+  }
+  const expeditionSaveStatus = new WeakMap();
+  function beginExpeditionPreferenceSave(id) {
+    const node = document.getElementById(id);
+    if (!node) return () => {};
+    const token = {};
+    expeditionSaveStatus.set(node, token);
+    node.hidden = false;
+    setPopupMessage(node, "popup.expeditionPreferenceSaving", undefined, "Saving settings…");
+    return (saved, error) => {
+      if (expeditionSaveStatus.get(node) !== token) return;
+      if (saved) setPopupMessage(node, "popup.expeditionPreferenceSaved", undefined, "Settings saved. Check the mission list for dispatch status.");
+      else if (["CENTER_UI_REOPEN_REQUIRED", "CENTER_STORE_UNBOUND", "CENTER_BINDING_UNAVAILABLE"].includes(error?.message)) {
+        setPopupMessage(node, "binding.reopen", undefined, "The account or page changed. Close and reopen the COR3 Relay panel.");
+      }
+      else setPopupMessage(node, "popup.expeditionPreferenceSaveFailed", undefined, "Save unconfirmed. Check the current settings before trying again.");
+    };
   }
 
   // src/popup/state.js
@@ -907,7 +960,7 @@
     const retryAt = Number.isFinite(error?.retryAt)
       ? error.retryAt
       : (Number.isFinite(error?.timestamp) ? error.timestamp + delay : 0);
-    if (typeof error?.error !== "string" || (!noRetry && !(retryAt > now))) {
+    if ((!error?.code && typeof error?.error !== "string") || (!noRetry && !(retryAt > now))) {
       if (expeditionWarningContainer.firstChild) expeditionWarningContainer.replaceChildren();
       return;
     }
@@ -924,10 +977,11 @@
           ? "background:rgba(255,80,80,0.15);border-color:var(--accent-red);color:var(--accent-red);"
           : "background:rgba(255,165,0,0.15);border-color:var(--accent-orange);color:var(--accent-orange);"
       },
-      _h("div", { style: "font-weight:bold;margin-bottom:4px;" }, noRetry
+      _h("div", { style: "font-weight:bold;margin-bottom:4px;" }, error.reason === "insufficient_credits"
+        ? popupMessage("popup.autoExpedition", undefined, "Auto expedition") : noRetry
         ? popupMessage("popup.expeditionError", undefined, "❌ Expedition Error")
         : popupMessage("popup.expeditionLaunchFailed", undefined, "⚠️ Expedition Launch Failed")),
-      _h("div", { style: "font-size:10px;" }, translateErrorText(error.error)),
+      _h("div", { style: "font-size:10px;" }, translateErrorText(error.code || error.reason || error.error, "merc-launch-refused")),
       guidance
     );
     expeditionWarningContainer.replaceChildren(banner);
@@ -1103,49 +1157,86 @@
     renderExpeditionInfo(expeditionsData || []);
     refreshAllTimestamps();
   }
-  let expeditionRefreshFlight = null, expeditionRefreshNotice = null;
-  function showExpeditionRefreshNotice(text) {
-    if (!expeditionRefreshNotice) {
-      expeditionRefreshNotice = _h("p", { role: "status", className: "no-data" });
-      expeditionInfoContainer.before(expeditionRefreshNotice);
+  const cachedRefreshFlights = new Map();
+  const cachedRefreshNotices = new Map();
+  function showCachedRefresh(container, phase, previous, key) {
+    if (!container) return;
+    let notice = cachedRefreshNotices.get(container)?.notice;
+    if (!notice) {
+      notice = _h("p", { role: "status", className: "no-data" });
+      container.before(notice);
     }
-    expeditionRefreshNotice.hidden = !text;
-    expeditionRefreshNotice.textContent = text;
+    cachedRefreshNotices.set(container, { notice, phase, previous, key });
+    notice.hidden = !phase;
+    if (phase === "reading") setPopupMessage(notice, "popup.refreshWaiting", undefined, "Refreshing…");
+    if (phase === "unconfirmed") {
+      const last = Number.isFinite(previous) && previous > 0 ? formatTimeAgo(previous) : "";
+      setPopupMessage(notice, last ? "popup.refreshCacheUnconfirmed" : "popup.refreshUnconfirmed",
+        last ? { last } : undefined, last ? `No new data received. Showing the last saved data (${last}).`
+          : "No new data received. Any displayed data is from the last successful read.");
+    }
   }
-  function requestExpeditions() {
-    if (expeditionRefreshFlight) return expeditionRefreshFlight;
-    expeditionRefreshFlight = watchExpeditionRefresh().finally(() => { expeditionRefreshFlight = null; });
-    return expeditionRefreshFlight;
+  onLangChange(() => {
+    for (const [container, { phase, previous, key }] of cachedRefreshNotices) {
+      if (phase === "unconfirmed") showCachedRefresh(container, phase, previous, key);
+    }
+  });
+  function requestCachedRefresh(container, key, request, load, timeout = 8000) {
+    const running = cachedRefreshFlights.get(key);
+    if (running) {
+      if (!running.targets.has(container)) {
+        running.targets.add(container);
+        showCachedRefresh(container, "reading");
+      }
+      return running.promise;
+    }
+    const targets = new Set([container]);
+    showCachedRefresh(container, "reading");
+    const promise = watchCachedRefresh(targets, key, request, load, timeout)
+      .finally(() => cachedRefreshFlights.delete(key));
+    cachedRefreshFlights.set(key, { targets, promise });
+    return promise;
   }
-  async function watchExpeditionRefresh() {
-    const requestFailed = () => showExpeditionRefreshNotice(popupMessage("popup.noNewExpeditionDataReceivedShowingTheLast", undefined, "No new expedition data received. Showing the last saved list."));
-    let timer, listener;
+  function confirmsCacheUpdate(update, previous) {
+    const stamp = update?.newValue;
+    return Number.isFinite(stamp) && stamp > 0 && stamp !== previous &&
+      (!Number.isFinite(previous) || stamp > previous || update.oldValue === previous);
+  }
+  async function watchCachedRefresh(targets, key, request, load, timeout) {
+    let timer, listener, previous;
     try {
-      showExpeditionRefreshNotice(popupMessage("popup.readingExpeditions", undefined, "Reading expeditions…"));
       const tab = await getCor3Tab();
-      if (!tab) { requestFailed(); return false; }
-      const { expeditionsDataUpdatedAt: before } = await Cor3CenterStore.get("expeditionsDataUpdatedAt");
+      if (!tab) return false;
+      previous = (await Cor3CenterStore.get(key))[key];
       const changed = new Promise(resolve => {
         listener = (changes, area) => {
-          const update = changes.expeditionsDataUpdatedAt;
-          const timestamp = update?.newValue;
-          if (area === "local" && Number.isFinite(timestamp) && timestamp > 0 && timestamp !== before &&
-              (!Number.isFinite(before) || timestamp > before || update.oldValue === before)) resolve(true);
+          if (area === "local" && confirmsCacheUpdate(changes[key], previous)) resolve(true);
         };
         Cor3CenterStore.onChanged.addListener(listener);
-        timer = setTimeout(() => resolve(false), 8e3);
+        timer = setTimeout(() => resolve(false), timeout);
       });
-      const sent = await Cor3CenterUi.send(tab.id, { action: "requestExpeditions" });
-      if (sent?.success === false || sent?.ok === false || !await changed) { requestFailed(); return false; }
-      showExpeditionRefreshNotice("");
+      const declined = Cor3CenterUi.send(tab.id, request).then(result =>
+        result?.success === false || result?.ok === false ? false : changed, () => false);
+      if (!await Promise.race([changed, declined])) return false;
+      await load();
+      observeCenterRead(refreshAllTimestamps());
+      for (const container of targets) showCachedRefresh(container, null);
       return true;
     } catch {
-      requestFailed();
       return false;
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (listener) Cor3CenterStore.onChanged.removeListener(listener);
+      for (const container of targets) {
+        if (cachedRefreshNotices.get(container)?.phase === "reading") {
+          showCachedRefresh(container, "unconfirmed", previous, key);
+        }
+      }
     }
+  }
+  function requestExpeditions() {
+    return requestCachedRefresh(expeditionInfoContainer, "expeditionsDataUpdatedAt",
+      { action: "requestExpeditions" }, loadExpeditions);
   }
 
   // src/popup/expedition-tabs.js
@@ -1192,9 +1283,11 @@
   var _droneData = null;
   var _droneMissionData = null;
   let droneViewRevision = 0;
+  let currentLaunchReceipt = null;
   var _droneArchivedLoaded = false;
   var _droneSettings = { enabled: false, paused: false, repairEnabled: false };
   var _localWarning = "";
+  let droneWarningRevision = 0;
   function normalizeDroneSettings(raw) {
     const cfg = raw || {};
     return {
@@ -1203,28 +1296,47 @@
       repairEnabled: !!cfg.repairEnabled
     };
   }
-  function setDroneWarningText(text) {
+  function setDroneWarningText(text, confirmed) {
     if (!droneWarning) return;
     if (!text) {
       droneWarning.style.display = "none";
       droneWarning.textContent = "";
       return;
     }
-    droneWarning.textContent = "\u26A0\uFE0F " + translateErrorText(text);
-    droneWarning.style.borderColor = "var(--accent-orange)";
-    droneWarning.style.color = "var(--accent-orange)";
-    droneWarning.style.background = "rgba(255,160,0,0.15)";
+    droneWarning.textContent = (confirmed ? "" : "\u26A0\uFE0F ") + text;
+    droneWarning.style.borderColor = confirmed ? "var(--accent-light-cyan)" : "var(--accent-orange)";
+    droneWarning.style.color = confirmed ? "var(--accent-light-cyan)" : "var(--accent-orange)";
+    droneWarning.style.background = confirmed ? "transparent" : "rgba(255,160,0,0.15)";
     droneWarning.style.display = "";
   }
   function renderDroneWarning(cfg) {
     const parts = [];
-    if (cfg && cfg.paused) parts.push("Auto drone paused. Re-enable Auto expedition to resume.");
-    if (_localWarning) parts.push(_localWarning);
-    setDroneWarningText(parts.join(" "));
+    const confirmed = warningCode(_localWarning) === "drone-launch-confirmed";
+    if (_localWarning) parts.push(translateErrorText(_localWarning, "drone-outcome-unconfirmed"));
+    if (cfg?.paused) parts.push(popupMessage("popup.dronePausedResume", undefined,
+      "Automatic drone expeditions are paused. Turn Auto drone expeditions off and on to resume."));
+    setDroneWarningText(parts.join(" "), confirmed && !cfg?.paused);
   }
-  function updateDroneWarning(cfg, localWarning) {
+  async function applyDroneWarning(value) {
+    const revision = ++droneWarningRevision;
+    if (value?.code === "drone-launch-confirmed" || value?.code === "drone-outcome-unconfirmed") {
+      const current = await Cor3CenterUi.pinnedBinding().catch(() => null);
+      if (!current || !value.documentId || current.documentId !== value.documentId ||
+          !Number.isFinite(value.at) || value.at <= 0 || value.at > Date.now() ||
+          (value.code === "drone-launch-confirmed" && (typeof value.missionId !== "string" || !value.missionId))) value = null;
+    }
+    if (revision !== droneWarningRevision) return;
+    const hadReceipt = !!currentLaunchReceipt;
+    currentLaunchReceipt = value?.code === "drone-launch-confirmed" ? value : null;
+    _localWarning = value || "";
+    renderDroneWarning(_droneSettings);
+    if (hadReceipt || currentLaunchReceipt) {
+      renderDrone();
+      renderDroneActive();
+    }
+  }
+  function updateDroneWarning(cfg) {
     _droneSettings = normalizeDroneSettings(cfg);
-    if (localWarning !== void 0) _localWarning = localWarning || "";
     renderDroneWarning(_droneSettings);
   }
   function applySettingsToUi(raw) {
@@ -1260,7 +1372,10 @@
     const battColor = battPct > 40 ? "var(--accent-green)" : battPct > 15 ? "var(--accent-orange)" : "var(--accent-red,#ff4444)";
     const activeId = readActiveDroneMissionId(_droneData);
     let statusText = popupMessage("popup.idle", undefined, "Idle"), statusColor = "var(--accent-green)";
-    if (drone.isDestroyed) {
+    if (currentLaunchReceipt) {
+      statusText = popupMessage("popup.onMission", undefined, "On mission");
+      statusColor = "var(--accent-blue)";
+    } else if (drone.isDestroyed) {
       statusText = popupMessage("popup.destroyed", undefined, "DESTROYED");
       statusColor = "var(--accent-red,#ff4444)";
     } else if (drone.isRepairing) {
@@ -1310,6 +1425,12 @@
     if (!droneActiveContainer) return;
     const activeId = readActiveDroneMissionId(_droneData);
     const mission = matchingDroneMission(activeId, _droneMissionData);
+    if (currentLaunchReceipt && (!mission || mission.id !== currentLaunchReceipt.missionId)) {
+      droneActiveContainer.replaceChildren(_noData(["popup.droneLaunchConfirmedRefreshing",
+        "Game confirmed the drone launch. Waiting for mission details."]));
+      renderLastUpdated(droneActiveLastUpdated, null);
+      return;
+    }
     if (!mission) {
       droneActiveContainer.replaceChildren(_noData(activeId === null
         ? ["popup.noActiveDroneMission", "No active drone mission."]
@@ -1453,17 +1574,11 @@
     renderDroneActive();
     renderLastUpdated(personalDroneLastUpdated2, droneDataUpdatedAt);
     const confirmedMission = matchingDroneMission(readActiveDroneMissionId(_droneData), _droneMissionData);
-    renderLastUpdated(droneActiveLastUpdated, confirmedMission ? droneMissionUpdatedAt : null);
+    renderLastUpdated(droneActiveLastUpdated, confirmedMission &&
+      (!currentLaunchReceipt || confirmedMission.id === currentLaunchReceipt.missionId) ? droneMissionUpdatedAt : null);
   }
-  async function requestDrone() {
-    if (personalDroneContainer) personalDroneContainer.replaceChildren(_noData(["popup.requestingDroneData", "Requesting drone data..."]));
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestDroneOptions" });
-    } catch (e) {
-    }
-    await waitForStorageKey("droneData", 8e3);
-    await loadDrone();
+  function requestDrone(container = personalDroneContainer) {
+    return requestCachedRefresh(container, "droneDataUpdatedAt", { action: "requestDroneOptions" }, loadDrone);
   }
   async function loadDroneArchived() {
     const { droneArchivedData, droneArchivedUpdatedAt } = await Cor3CenterStore.get(["droneArchivedData", "droneArchivedUpdatedAt"]);
@@ -1471,25 +1586,13 @@
     renderLastUpdated(droneArchivedLastUpdated, droneArchivedUpdatedAt);
   }
   async function requestDroneArchived() {
-    if (droneArchivedContainer) droneArchivedContainer.replaceChildren(_noData(["popup.loadingArchivedDroneMissions", "Loading archived drone missions..."]));
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestDroneArchived", cursor: null, limit: 20 });
-    } catch (e) {
-    }
-    await waitForStorageKey("droneArchivedData", 8e3);
-    await loadDroneArchived();
-    _droneArchivedLoaded = true;
+    const received = await requestCachedRefresh(droneArchivedContainer, "droneArchivedUpdatedAt",
+      { action: "requestDroneArchived", cursor: null, limit: 20 }, loadDroneArchived);
+    if (received) _droneArchivedLoaded = true;
+    return received;
   }
-  if (refreshDroneBtn) refreshDroneBtn.addEventListener("click", () => requestDrone());
-  if (refreshDroneActiveBtn) refreshDroneActiveBtn.addEventListener("click", async () => {
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestDroneOptions" });
-    } catch (e) {
-    }
-    setTimeout(() => loadDrone(), 2e3);
-  });
+  if (refreshDroneBtn) refreshDroneBtn.addEventListener("click", () => void requestDrone());
+  if (refreshDroneActiveBtn) refreshDroneActiveBtn.addEventListener("click", () => void requestDrone(droneActiveContainer));
   if (refreshDroneArchivedBtn) refreshDroneArchivedBtn.addEventListener("click", () => requestDroneArchived());
   if (droneExpActiveToggle && droneExpActiveBody) {
     droneExpActiveToggle.addEventListener("click", () => {
@@ -1506,40 +1609,45 @@
   }
   autoDroneToggle?.addEventListener("change", async () => {
     const enabled = autoDroneToggle.checked;
+    const finish = beginExpeditionPreferenceSave("droneSaveStatus");
     try {
       const saved = await Cor3CenterStore.update("autoDrone", { enabled, paused: false });
+      finish(true);
       if (autoDroneToggle.checked !== enabled) return;
-      _localWarning = "";
-      Cor3CenterStore.remove("droneWarning");
+      if (!["drone-launch-confirmed", "drone-outcome-unconfirmed"].includes(warningCode(_localWarning))) {
+        _localWarning = "";
+        Cor3CenterStore.remove("droneWarning")?.catch(() => {});
+      }
       updateDroneWarning(saved);
       if (enabled) requestDrone();
-    } catch {
+    } catch (error) {
+      finish(false, error);
       applySettingsToUi(_droneSettings);
     }
   });
   autoDroneRepairToggle?.addEventListener("change", async () => {
+    const finish = beginExpeditionPreferenceSave("droneSaveStatus");
     try {
       await Cor3CenterStore.update("autoDrone", { repairEnabled: autoDroneRepairToggle.checked });
-    } catch {
+      finish(true);
+    } catch (error) {
+      finish(false, error);
       applySettingsToUi(_droneSettings);
     }
   });
   Cor3CenterStore.get("autoDrone", (data) => {
     const cfg = data.autoDrone || {};
     applySettingsToUi(cfg);
+    const revision = droneWarningRevision;
     Cor3CenterStore.get("droneWarning", (local) => {
-      _localWarning = local.droneWarning || "";
-      renderDroneWarning(_droneSettings);
+      if (revision === droneWarningRevision) void applyDroneWarning(local.droneWarning);
     });
   });
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.droneData || changes.droneMissionData) observeCenterRead(loadDrone());
     if (changes.droneArchivedData) loadDroneArchived();
-    if (changes.droneWarning) {
-      _localWarning = changes.droneWarning.newValue || "";
-      renderDroneWarning(_droneSettings);
-    }
+    if (changes.droneWarning) void applyDroneWarning(changes.droneWarning.newValue);
   });
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.autoDrone && changes.autoDrone.newValue) {
@@ -1547,6 +1655,7 @@
     }
   });
   onLangChange(() => {
+    renderDroneWarning(_droneSettings);
     observeCenterRead(loadDrone());
     observeCenterRead(loadDroneArchived());
   });
@@ -2611,182 +2720,22 @@
     return { marketContainer, darkMarketContainer, soyuzMarketContainer, usolMarketContainer };
   }
   function initMarketRefreshButtons() {
-    refreshMarketBtn.addEventListener("click", async () => {
-      marketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
-      try {
-        const tab = await getCor3Tab();
-        if (!tab) throw new Error("No cor3.gg tab");
-        await Cor3CenterUi.send(tab.id, { action: "refreshMarket" });
-        setTimeout(() => {
-          observeCenterRead(loadMarket());
-          refreshAllTimestamps();
-        }, 3e3);
-      } catch (e) {
-        setTimeout(() => {
-          observeCenterRead(loadMarket());
-          refreshAllTimestamps();
-        }, 500);
-      }
-    });
-    refreshDarkMarketBtn.addEventListener("click", async () => {
-      darkMarketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
-      try {
-        const tab = await getCor3Tab();
-        if (!tab) throw new Error("No cor3.gg tab");
-        await Cor3CenterUi.send(tab.id, { action: "refreshDarkMarket" });
-        setTimeout(() => {
-          observeCenterRead(loadDarkMarket());
-          refreshAllTimestamps();
-        }, 3e3);
-      } catch (e) {
-        setTimeout(() => {
-          observeCenterRead(loadDarkMarket());
-          refreshAllTimestamps();
-        }, 500);
-      }
-    });
-    refreshSoyuzMarketBtn.addEventListener("click", async () => {
-      soyuzMarketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
-      try {
-        const tab = await getCor3Tab();
-        if (!tab) throw new Error("No cor3.gg tab");
-        await Cor3CenterUi.send(tab.id, { action: "refreshSoyuzMarket" });
-        setTimeout(() => {
-          observeCenterRead(loadSoyuzMarket());
-          refreshAllTimestamps();
-        }, 5e3);
-      } catch (e) {
-        setTimeout(() => {
-          observeCenterRead(loadSoyuzMarket());
-          refreshAllTimestamps();
-        }, 500);
-      }
-    });
-    refreshUsolMarketBtn.addEventListener("click", async () => {
-      usolMarketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
-      try {
-        const tab = await getCor3Tab();
-        if (!tab) throw new Error("No cor3.gg tab");
-        await Cor3CenterUi.send(tab.id, { action: "refreshUsolMarket" });
-        setTimeout(() => {
-          observeCenterRead(loadUsolMarket());
-          refreshAllTimestamps();
-        }, 5e3);
-      } catch (e) {
-        setTimeout(() => {
-          observeCenterRead(loadUsolMarket());
-          refreshAllTimestamps();
-        }, 500);
-      }
-    });
-  }
-  async function refreshMarket1Only() {
-    marketContainer.replaceChildren(_noData(["popup.refreshingMarket1", "Refreshing Market-1..."]));
-    await Cor3CenterStore.remove("marketData");
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "refreshMarket" });
-    } catch (e) {
+    for (const [button, refresh] of [[refreshMarketBtn, refreshMarket1Only], [refreshDarkMarketBtn, refreshMarket2Only],
+      [refreshSoyuzMarketBtn, refreshMarket3Only], [refreshUsolMarketBtn, refreshMarket4Only]]) {
+      button?.addEventListener("click", () => void refresh());
     }
-    await waitForStorageKey("marketData", 8e3);
-    await loadMarket();
-    refreshAllTimestamps();
   }
-  async function setDarkMarketEndpoint() {
-    darkMarketContainer.replaceChildren(_noData(["popup.settingMarket2Endpoint", "Setting Market-2 endpoint..."]));
+  function refreshMarket1Only() {
+    return requestCachedRefresh(marketContainer, "marketDataUpdatedAt", { action: "refreshMarket" }, loadMarket);
   }
-  async function refreshMarket2Only() {
-    darkMarketContainer.replaceChildren(_noData(["popup.refreshingMarket2", "Refreshing Market-2..."]));
-    await Cor3CenterStore.remove(["darkMarketData", "darkMarketAvailable"]);
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "refreshDarkMarket" });
-    } catch (e) {
-    }
-    await new Promise((resolve) => {
-      let done = false;
-      const poll = setInterval(async () => {
-        const data = await Cor3CenterStore.get(["darkMarketData", "darkMarketAvailable"]);
-        if (data.darkMarketData || data.darkMarketAvailable !== void 0) {
-          clearInterval(poll);
-          if (!done) {
-            done = true;
-            resolve();
-          }
-        }
-      }, 400);
-      setTimeout(() => {
-        clearInterval(poll);
-        if (!done) {
-          done = true;
-          resolve();
-        }
-      }, 1e4);
-    });
-    await loadDarkMarket();
-    refreshAllTimestamps();
+  function refreshMarket2Only() {
+    return requestCachedRefresh(darkMarketContainer, "darkMarketDataUpdatedAt", { action: "refreshDarkMarket" }, loadDarkMarket, 10000);
   }
-  async function refreshMarket3Only() {
-    soyuzMarketContainer.replaceChildren(_noData(["popup.refreshingMarket3", "Refreshing Market-3..."]));
-    await Cor3CenterStore.remove(["soyuzMarketData", "soyuzMarketAvailable"]);
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "refreshSoyuzMarket" });
-    } catch (e) {
-    }
-    await new Promise((resolve) => {
-      let done = false;
-      const poll = setInterval(async () => {
-        const data = await Cor3CenterStore.get(["soyuzMarketData", "soyuzMarketAvailable"]);
-        if (data.soyuzMarketData || data.soyuzMarketAvailable !== void 0) {
-          clearInterval(poll);
-          if (!done) {
-            done = true;
-            resolve();
-          }
-        }
-      }, 400);
-      setTimeout(() => {
-        clearInterval(poll);
-        if (!done) {
-          done = true;
-          resolve();
-        }
-      }, 15e3);
-    });
-    await loadSoyuzMarket();
-    refreshAllTimestamps();
+  function refreshMarket3Only() {
+    return requestCachedRefresh(soyuzMarketContainer, "soyuzMarketDataUpdatedAt", { action: "refreshSoyuzMarket" }, loadSoyuzMarket, 15000);
   }
-  async function refreshMarket4Only() {
-    usolMarketContainer.replaceChildren(_noData(["popup.refreshingMarket4", "Refreshing Market-4..."]));
-    await Cor3CenterStore.remove(["usolMarketData", "usolMarketAvailable"]);
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "refreshUsolMarket" });
-    } catch (e) {
-    }
-    await new Promise((resolve) => {
-      let done = false;
-      const poll = setInterval(async () => {
-        const data = await Cor3CenterStore.get(["usolMarketData", "usolMarketAvailable"]);
-        if (data.usolMarketData || data.usolMarketAvailable !== void 0) {
-          clearInterval(poll);
-          if (!done) {
-            done = true;
-            resolve();
-          }
-        }
-      }, 400);
-      setTimeout(() => {
-        clearInterval(poll);
-        if (!done) {
-          done = true;
-          resolve();
-        }
-      }, 15e3);
-    });
-    await loadUsolMarket();
-    refreshAllTimestamps();
+  function refreshMarket4Only() {
+    return requestCachedRefresh(usolMarketContainer, "usolMarketDataUpdatedAt", { action: "refreshUsolMarket" }, loadUsolMarket, 15000);
   }
   function initMarketStorageListener() {
     Cor3CenterStore.onChanged.addListener((changes, area) => {
@@ -2965,7 +2914,9 @@
   var togglesShowMoreBtn = document.getElementById("togglesShowMoreBtn");
   function statusLabel(el, enabled) {
     if (!el) return;
-    el.textContent = enabled ? popupMessage("popup.active", undefined, "Active") : popupMessage("popup.off", undefined, "Off");
+    const key = enabled ? "popup.active" : "popup.off";
+    el.setAttribute("data-i18n-key", key);
+    setPopupMessage(el, key, undefined, enabled ? "Active" : "Off");
     el.style.color = enabled ? "var(--accent-green)" : "var(--text-dim)";
   }
   function renderSolverStatus(el, statusObj) {
@@ -2991,19 +2942,27 @@
   function updateDailyHackStatusLabel(enabled) {
     statusLabel(dailyHackStatus, enabled);
   }
+  let dailyHackScheduleValue = null;
   function renderDailyHackSchedule(nextCheckAt) {
+    dailyHackScheduleValue = nextCheckAt;
     if (!dailyHackSchedule) return;
-    const enabled = !!(autoDailyHackToggle && autoDailyHackToggle.checked);
-    const ts = Number(nextCheckAt) || 0;
-    if (!enabled || !ts || ts <= Date.now()) {
+    const checking = nextCheckAt === "checking";
+    const next = new Date(Number(nextCheckAt));
+    if (!autoDailyHackToggle?.checked || (!checking && !(next.getTime() > Date.now()))) {
       dailyHackSchedule.style.display = "none";
-      dailyHackSchedule.textContent = "";
+      if (popupLanguage?.setText) popupLanguage.setText(dailyHackSchedule, "");
+      else dailyHackSchedule.textContent = "";
       return;
     }
-    const when = new Date(ts).toLocaleString(popupLocaleTag());
-    dailyHackSchedule.textContent = `${popupMessage("popup.nextAutoCheck", undefined, "Next auto check:")} ${when}`;
+    if (checking) {
+      setPopupMessage(dailyHackSchedule, "popup.checking", undefined, "Checking...");
+    } else {
+      const time = next.toLocaleString(popupLocaleTag());
+      setPopupMessage(dailyHackSchedule, "popup.nextAutoCheck", { time }, `Next auto check: ${time}`);
+    }
     dailyHackSchedule.style.display = "block";
   }
+  onLangChange(() => renderDailyHackSchedule(dailyHackScheduleValue));
   function updateBackgroundStatus() {
     if (disableBackgroundToggle) statusLabel(backgroundStatus, disableBackgroundToggle.checked);
   }
@@ -3144,12 +3103,8 @@
       const enabled = autoDailyHackToggle.checked;
       await Cor3CenterStore.set({ autoDailyHackEnabled: enabled });
       updateDailyHackStatusLabel(enabled);
-      if (enabled && dailyHackSchedule) {
-        setPopupMessage(dailyHackSchedule, "popup.checking", undefined, "Checking...");
-        dailyHackSchedule.style.display = "block";
-      } else {
-        renderDailyHackSchedule(0);
-      }
+      if (!enabled) renderDailyHackSchedule(0);
+      else if (!(Number(dailyHackScheduleValue) > Date.now())) renderDailyHackSchedule("checking");
       // The bound game page observes the saved preference.
       setTimeout(renderDailyHackDiagnostics, 500);
     });
@@ -3340,7 +3295,10 @@
   function initTogglesShowMore() {
     if (togglesShowMoreBtn && togglesBody) {
       const update = () => {
-        togglesShowMoreBtn.textContent = togglesBody.style.display === "none" ? popupMessage("popup.showToggles", undefined, "Show toggles ▾") : popupMessage("popup.hideToggles", undefined, "Hide toggles ▴");
+        const expanded = togglesBody.style.display !== "none";
+        togglesShowMoreBtn.setAttribute("aria-expanded", String(expanded));
+        setPopupMessage(togglesShowMoreBtn, expanded ? "popup.hideToggles" : "popup.showToggles",
+          undefined, expanded ? "Hide toggles ▴" : "Show toggles ▾");
       };
       togglesShowMoreBtn.addEventListener("click", () => {
         togglesBody.style.display = togglesBody.style.display === "none" ? "" : "none";
@@ -4642,7 +4600,9 @@
   function showLoadoutError(msg) {
     ++loadoutErrorRevision;
     clearTimeout(loadoutErrorTimer);
-    loadoutError.textContent = translateErrorText(msg);
+    setPopupMessage(loadoutError, "popup.loadoutGameError", undefined,
+      "The game reported a loadout error. Refresh the loadout to check its current state.");
+    loadoutError.title = globalThis.Cor3RunLog?.diagnosticMessage(msg).slice(0, 240) || "";
     loadoutError.style.display = "block";
     loadoutErrorTimer = setTimeout(clearLoadoutError, 1e4);
   }
@@ -4650,11 +4610,13 @@
     ++loadoutErrorRevision;
     clearTimeout(loadoutErrorTimer);
     loadoutErrorTimer = null;
+    loadoutError.removeAttribute?.("data-i18n-key");
+    loadoutError.title = "";
     loadoutError.textContent = "";
     loadoutError.style.display = "none";
   }
   function renderCachedLoadoutError(error) {
-    if (error) showLoadoutError(error.message || JSON.stringify(error));
+    if (error) showLoadoutError(error.message || error);
     else clearLoadoutError();
   }
   function renderLoadout(data) {
@@ -4741,7 +4703,7 @@
       mercWarning.textContent = "";
       return;
     }
-    mercWarning.textContent = "\u26A0\uFE0F " + translateErrorText(text);
+    mercWarning.textContent = "\u26A0\uFE0F " + text;
     mercWarning.style.borderColor = "var(--accent-orange)";
     mercWarning.style.color = "var(--accent-orange)";
     mercWarning.style.background = "rgba(255,160,0,0.15)";
@@ -4756,7 +4718,7 @@
         parts.push(popupMessage(key, {}, english));
       } else parts.push(popupMessage("popup.expeditionPauseReason", { reason }, `Auto expedition paused. Turn Auto expedition off and on to retry. ${reason}`));
     }
-    if (_localWarning2) parts.push(_localWarning2);
+    if (_localWarning2) parts.push(translateErrorText(_localWarning2, "merc-launch-refused"));
     setWarningText(parts.join(" "));
   }
   onLangChange(renderWarning);
@@ -4794,9 +4756,12 @@
     autoSendMercenaryToggle.addEventListener("change", async () => {
       if (state.isHelper) return;
       const enabled = autoSendMercenaryToggle.checked;
+      const finish = beginExpeditionPreferenceSave("mercSaveStatus");
       try {
         await Cor3CenterStore.update("autoSendMerc", { enabled, disabledReason: null });
-      } catch {
+        finish(true);
+      } catch (error) {
+        finish(false, error);
         applySettingsToUi2(_settings);
         return;
       }
@@ -4816,10 +4781,13 @@
   if (mercInsuranceToggle) {
     mercInsuranceToggle.addEventListener("change", async () => {
       if (state.isHelper) return;
+      const finish = beginExpeditionPreferenceSave("mercSaveStatus");
       try {
         await Cor3CenterStore.update("autoSendMerc", { hasInsurance: mercInsuranceToggle.checked });
+        finish(true);
         setTimeout(() => requestMercenaries(), 300);
-      } catch {
+      } catch (error) {
+        finish(false, error);
         applySettingsToUi2(_settings);
       }
     });
@@ -4843,14 +4811,9 @@
     archivedExpSectionToggle.classList.toggle("open");
     archivedExpSectionBody.classList.toggle("open");
   });
-  async function requestArchivedExpeditions() {
-    archivedExpContainer.replaceChildren(_noData(["popup.loadingArchivedExpeditions", "Loading archived expeditions..."]));
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestArchivedExpeditions" });
-    } catch (e) {
-    }
-    setTimeout(() => loadArchivedExpeditions(), 3e3);
+  function requestArchivedExpeditions() {
+    return requestCachedRefresh(archivedExpContainer, "archivedExpeditionsUpdatedAt",
+      { action: "requestArchivedExpeditions" }, loadArchivedExpeditions);
   }
   if (refreshArchivedBtn) {
     refreshArchivedBtn.addEventListener("click", () => requestArchivedExpeditions());
@@ -4955,15 +4918,7 @@
     archivedExpContainer.replaceChildren(cards);
   }
   async function refreshArchivedOnly() {
-    archivedExpContainer.replaceChildren(_noData(["popup.loadingArchivedExpeditions", "Loading archived expeditions..."]));
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestArchivedExpeditions" });
-    } catch (e) {
-    }
-    await waitForStorageKey("archivedExpeditionsData", 5e3);
-    await loadArchivedExpeditions();
-    refreshAllTimestamps();
+    if (!await requestArchivedExpeditions()) throw Error("EXPEDITION_REFRESH_UNCONFIRMED");
   }
   observeCenterRead(loadArchivedExpeditions());
 
@@ -6950,14 +6905,47 @@
       checkUpdateBtn.disabled = false;
     }
   });
-  async function displayVersionInfo(retryCount) {
-    retryCount = retryCount || 0;
+  const installedVersion = chrome.runtime.getManifest();
+  let renderedVersions = { extVersionName: installedVersion.version_name || installedVersion.version };
+  let versionReadRevision = 0, versionReadRetry = null;
+  function renderVersionInfo() {
+    const versionSection = document.getElementById("versionInfoSection");
+    if (!versionSection || !renderedVersions) return;
+    const { extVersionName, finalWebVersion, finalSystemVersion, finalPatchVersion } = renderedVersions;
+    const parts = [];
+    const forkName = _h("span", { style: "color:var(--accent-cyan);" }, `(${FORK_DISPLAY_NAME})`);
+    const versions = [
+      [popupMessage("popup.web", undefined, "Web"), finalWebVersion],
+      [popupMessage("popup.system", undefined, "System"), finalSystemVersion],
+      [popupMessage("popup.patch", undefined, "Patch"), finalPatchVersion]
+    ];
+    for (const [label, value] of versions) {
+      if (typeof value === "string" && value || Number.isFinite(value)) parts.push(` · ${label}: ${value}`);
+    }
+    const linkAttrs = { target: "_blank", rel: "noopener noreferrer", style: "color:var(--accent-cyan);" };
+    versionSection.replaceChildren(
+      document.createTextNode(`${popupMessage("popup.extension", undefined, "Extension")}: v${extVersionName} `), forkName, document.createTextNode(parts.join("")),
+      _h("br"), _h("span", { style: "font-size:9px;color:var(--text-muted);" },
+        popupMessage("popup.fork", undefined, "Fork") + ": ", _h("a", { ...linkAttrs, href: FORK_REPO_URL }, FORK_REPO),
+        " · " + popupMessage("popup.upstream", undefined, "Upstream") + ": ", _h("a", { ...linkAttrs, href: UPSTREAM_URL }, UPSTREAM_REPO))
+    );
+    versionSection.style.display = "block";
+  }
+  onLangChange(renderVersionInfo);
+  async function displayVersionInfo(retryCount = 0) {
     const versionSection = document.getElementById("versionInfoSection");
     if (!versionSection) return;
-    const manifest = chrome.runtime.getManifest();
-    const extVersion = manifest.version;
-    const extVersionName = manifest.version_name || extVersion;
-    const { webVersion, systemVersion, patchVersion } = await Cor3CenterStore.get(["webVersion", "systemVersion", "patchVersion"]);
+    const revision = ++versionReadRevision;
+    clearTimeout(versionReadRetry);
+    renderVersionInfo();
+    let stored;
+    try {
+      stored = await Cor3CenterStore.get(["webVersion", "systemVersion", "patchVersion"]);
+    } catch {
+      return;
+    }
+    if (revision !== versionReadRevision) return;
+    const { webVersion, systemVersion, patchVersion } = stored;
     let finalWebVersion = webVersion;
     let finalSystemVersion = systemVersion;
     let finalPatchVersion = patchVersion;
@@ -6966,6 +6954,7 @@
         const tab = await getCor3Tab();
         if (tab) {
           const response = await Cor3CenterUi.send(tab.id, { action: "getVersionFallbacks" });
+          if (revision !== versionReadRevision) return;
           if (response) {
             if (!finalWebVersion && response.webVersion) {
               finalWebVersion = response.webVersion;
@@ -6985,26 +6974,11 @@
         console.log("[COR3 Helper] Could not get version fallbacks:", e);
       }
     }
-    const parts = [];
-    const forkName = _h("span", { style: "color:var(--accent-cyan);" }, `(${FORK_DISPLAY_NAME})`);
-    const versions = [
-      [popupMessage("popup.web", undefined, "Web"), finalWebVersion],
-      [popupMessage("popup.system", undefined, "System"), finalSystemVersion],
-      [popupMessage("popup.patch", undefined, "Patch"), finalPatchVersion]
-    ];
-    for (const [label, value] of versions) {
-      if (typeof value === "string" && value || Number.isFinite(value)) parts.push(` · ${label}: ${value}`);
-    }
-    const linkAttrs = { target: "_blank", rel: "noopener noreferrer", style: "color:var(--accent-cyan);" };
-    versionSection.replaceChildren(
-      document.createTextNode(`${popupMessage("popup.extension", undefined, "Extension")}: v${extVersionName} `), forkName, document.createTextNode(parts.join("")),
-      _h("br"), _h("span", { style: "font-size:9px;color:var(--text-muted);" },
-        popupMessage("popup.fork", undefined, "Fork") + ": ", _h("a", { ...linkAttrs, href: FORK_REPO_URL }, FORK_REPO),
-        " · " + popupMessage("popup.upstream", undefined, "Upstream") + ": ", _h("a", { ...linkAttrs, href: UPSTREAM_URL }, UPSTREAM_REPO))
-    );
-    versionSection.style.display = "block";
+    if (revision !== versionReadRevision) return;
+    renderedVersions = { ...renderedVersions, finalWebVersion, finalSystemVersion, finalPatchVersion };
+    renderVersionInfo();
     if ((!finalWebVersion || !finalSystemVersion || !finalPatchVersion) && retryCount < 5) {
-      setTimeout(() => displayVersionInfo(retryCount + 1), 2e3);
+      versionReadRetry = setTimeout(() => displayVersionInfo(retryCount + 1), 2e3);
     }
   }
   displayVersionInfo(0);
@@ -7104,8 +7078,6 @@
       await executeRefreshStep("dailyOps", fetchDailyOps);
       await humanDelay();
       await executeRefreshStep("market1", refreshMarket1Only);
-      await humanDelay();
-      await executeRefreshStep("setDarkEndpoint", setDarkMarketEndpoint);
       await humanDelay();
       await executeRefreshStep("market2", refreshMarket2Only);
       await humanDelay();
@@ -7212,6 +7184,11 @@
   // src/popup/storage-listeners.js
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    for (const [container, { phase, previous, key }] of cachedRefreshNotices) {
+      if (phase === "unconfirmed" && key && confirmsCacheUpdate(changes[key], previous)) {
+        showCachedRefresh(container, null);
+      }
+    }
     expeditionWarningChanged(changes.expeditionLaunchError);
     if (changes.expeditionsData) {
       observeCenterRead(loadExpeditions());

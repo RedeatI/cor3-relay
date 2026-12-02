@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setImmediate as turn } from 'node:timers/promises';
 import { test } from 'node:test';
 import {
-    followGameLanguageInExtension, readLanguageFromGameTab, viewReadType,
+    followGameLanguageInExtension, readLanguageFromGameTab, viewerReadType, viewReadType,
     type GameLanguageExtensionApi, type GameLanguageSender,
 } from './game-ui-language-view.ts';
 import { installGameLanguageWorker } from './game-ui-language-worker.ts';
@@ -65,8 +65,8 @@ function fixture() {
             id: 'ext', frameId, url: gameUrl, documentLifecycle: lifecycle, ...(tab ? { tab } : {}),
         });
     };
-    const follow = (pathname = '/popup.html', search = '', page = {}) =>
-        followGameLanguageInExtension(api, { pathname, search }, value => values.push(value), page);
+    const follow = (pathname = '/popup.html', search = '') =>
+        followGameLanguageInExtension(api, { pathname, search }, value => values.push(value));
     return {
         extension, gameUrl, api, tabs, game, language, queries, reads, onRemoved, onUpdated, onActivated, onNavigated, onMessage,
         values, announce, follow, switchWindow: (id: number) => { ownerWindow = id; },
@@ -218,17 +218,45 @@ test('DevTools follows a replaced inspected tab and cannot display its old local
     view.dispose();
 });
 
-test('standalone log viewer needs a verified DevTools opener and the actual inspected tab ID', async () => {
+test('a detached log viewer follows its explicit verified language source on change', async () => {
     const f = fixture();
     const path = '/devtools-log-viewer.html';
-    const fakeOpener = { location: { href: f.extension + '/devtools-panel.html' }, chrome: f.api };
-    f.follow(path, '?sourceTab=11').dispose();
-    f.follow(path, '?sourceTab=22', { opener: fakeOpener }).dispose();
-    assert.deepEqual(f.reads, []);
-    const viewer = f.follow(path, '?sourceTab=11', { opener: fakeOpener });
+    const routed: object[] = [];
+    f.api.runtime!.sendMessage = async message => {
+        routed.push(message);
+        return readLanguageFromGameTab(f.api.tabs!, 11);
+    };
+    const duplicate = f.follow(path, '?sourceTab=11&sourceTab=22');
+    await turn();
+    assert.deepEqual(routed, []);
+    duplicate.dispose();
+    const viewer = f.follow(path, '?sourceTab=11');
     await turn();
     assert.deepEqual(f.reads, [11]);
-    assert.deepEqual(f.values, ['en', 'en', 'en', 'zh']);
+    assert.deepEqual(routed, [{ type: viewerReadType, tabId: 11 }]);
+    f.language.set(11, 'fr');
+    f.announce(22);
+    await turn();
+    assert.deepEqual(f.reads, [11]);
+    f.announce(11);
+    await turn();
+    assert.deepEqual(f.values, ['en', 'en', 'zh', 'fr']);
+    f.tabs.delete(11);
+    f.onRemoved.emit(11, { windowId: 1 });
+    await turn();
+    assert.equal(f.values.at(-1), 'en');
+    viewer.dispose();
+});
+
+test('opening the log viewer without a source follows this window only', async () => {
+    const f = fixture();
+    const viewer = f.follow('/devtools-log-viewer.html');
+    await turn();
+    assert.deepEqual(f.reads, [11]);
+    assert.deepEqual(f.values, ['en', 'zh']);
+    f.announce(22);
+    await turn();
+    assert.deepEqual(f.reads, [11]);
     viewer.dispose();
 });
 
@@ -249,6 +277,13 @@ test('worker reads only on the read-only DevTools route and denies navigation to
     assert.equal(handler(message, { ...sender, id: 'other' }, shouldNotReply), undefined);
     assert.equal(handler(message, { ...sender, url: f.extension + '/popup.html' }, shouldNotReply), undefined);
     assert.equal(handler({ type: 'centerResolve' }, sender, shouldNotReply), undefined);
+    const viewer = { id: 'ext', url: f.extension + '/devtools-log-viewer.html?sourceTab=11' };
+    const viewerRequest = { type: viewerReadType, tabId: 11 };
+    assert.equal(handler({ ...viewerRequest, tabId: 22 }, viewer, shouldNotReply), undefined);
+    assert.equal(handler(viewerRequest, { ...viewer, url: viewer.url + '&sourceTab=11' }, shouldNotReply), undefined);
+    assert.equal(handler(viewerRequest, sender, shouldNotReply), undefined);
+    const askViewer = () => new Promise(resolve => assert.equal(handler?.(viewerRequest, viewer, resolve), true));
+    assert.deepEqual(await askViewer(), { language: 'zh' });
     const ask = () => new Promise(resolve => assert.equal(handler?.(message, sender, resolve), true));
     assert.deepEqual(await ask(), { language: 'zh' });
     for (const { id } of localeRegistry.locales) {
@@ -258,6 +293,7 @@ test('worker reads only on the read-only DevTools route and denies navigation to
     const beforeNavigation = f.reads.length;
     f.tabs.set(11, { ...f.game(11, 1, true), url: 'https://cor3.gg.example.com/' });
     assert.equal(await ask(), null);
+    assert.equal(await askViewer(), null);
     assert.equal(f.reads.length, beforeNavigation);
 });
 

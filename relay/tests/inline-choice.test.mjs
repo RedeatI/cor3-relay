@@ -20,6 +20,18 @@ const rows=()=>[{id:'one',name:'Seeker',installed:true},{id:'two',name:'Porter'}
 test('opening the production chooser only displays ordinary DOM option buttons',()=>{const f=fixture();f.choice.set(rows(),'选择已有软件');f.control.fire('click');assert.equal(f.list.hidden,false);assert.equal(f.control.attrs['aria-expanded'],'true');assert.deepEqual(f.doc.tags,['button','button','button']);assert.ok(f.list.children.every(x=>x.type==='button'&&!x.attrs.role));});
 test('clicking an inline option updates local selection once and closes the list',()=>{const f=fixture(),changes=[];f.control.addEventListener('change',e=>changes.push({type:e.type,bubbles:e.bubbles}));f.choice.set(rows(),'选择已有软件');f.control.fire('click');f.list.fire('click',{target:f.list.children[1]});assert.equal(f.control.value,'one');assert.equal(f.control.dataset.value,'one');assert.equal(f.control.textContent,'Seeker（已安装）');assert.equal(f.list.hidden,true);assert.deepEqual(changes,[{type:'change',bubbles:true}]);f.control.fire('click');f.list.fire('click',{target:f.list.children[1]});assert.equal(changes.length,1);});
 test('unchanged polling preserves open state, selected value and existing option nodes',()=>{const f=fixture();f.choice.set(rows(),'选择已有软件');f.control.fire('click');f.list.fire('click',{target:f.list.children[2]});f.control.fire('click');const node=f.list.children[2];f.list.scrollTop=77;f.choice.set(rows(),'选择已有软件');assert.equal(f.list.children[2],node);assert.equal(f.choice.renderCount(),1);assert.equal(f.list.hidden,false);assert.equal(f.control.value,'two');assert.equal(f.list.scrollTop,77);});
+test('language changes replace visible chooser labels in place and keep the selected option node',()=>{
+ const f=fixture();
+ f.choice.set(rows(),'Choose software');
+ f.control.fire('click');
+ const [empty,owned]=f.list.children;
+ f.choice.set(rows(),'Logiciel à choisir');
+ assert.equal(f.list.children[0],empty);
+ assert.equal(f.list.children[1],owned);
+ assert.equal(empty.textContent,'Logiciel à choisir');
+ assert.equal(f.list.hidden,false);
+ assert.equal(f.choice.renderCount(),1);
+});
 test('removed inventory cannot retain an old module or accept an obsolete option node',()=>{const f=fixture();f.choice.set(rows(),'选择已有软件');f.control.fire('click');const old=f.list.children[2];f.control.value='two';f.control.fire('click');f.choice.set([rows()[0]],'选择已有软件');assert.equal(f.control.value,'');f.list.fire('click',{target:old});assert.equal(f.control.value,'');});
 test('disabled controls cannot open or change selection and sync closes an existing list',()=>{const f=fixture();f.choice.set(rows(),'选择已有软件');f.control.fire('click');f.control.disabled=true;f.choice.sync();assert.equal(f.list.hidden,true);f.control.fire('click');assert.equal(f.list.hidden,true);f.list.fire('click',{target:f.list.children[2]});assert.equal(f.control.value,'');});
 test('a disabled expedition fieldset blocks its chooser without changing preferences',()=>{const f=fixture();f.choice.set(rows(),'自动选择');f.control.fieldset={disabled:true};f.control.fire('click');assert.equal(f.list.hidden,true);assert.equal(f.control.value,'');});
@@ -119,7 +131,7 @@ function expeditionPanelFixture(){
  for(const file of ['expedition-goals.js','expedition-priority.js']){
   vm.runInContext(readFileSync(new URL('../extension/'+file,import.meta.url),'utf8'),context);
  }
- vm.runInContext(c3CopySource+'let stale=false,current=null,dirtyMerc=false,dirtyDrone=false;'+source.slice(start,end)+
+ vm.runInContext(c3CopySource+c3FormatSource+'let stale=false,current=null,dirtyMerc=false,dirtyDrone=false;'+source.slice(start,end)+
   'globalThis.load=view=>{current=view;renderExpeditionSettings(view);renderExpeditionState();};globalThis.patch=expeditionPatch;globalThis.rejectLocation=scope=>{rejectedDroneLocationScope=scope;};',context);
  return {el,load:context.load,edit:context.markExpeditionDraft,patch:context.patch,syncDrone:context.syncDroneSettings,rejectLocation:context.rejectLocation};
 }

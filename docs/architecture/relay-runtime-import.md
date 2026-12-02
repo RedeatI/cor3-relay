@@ -626,10 +626,12 @@ their own catalog, and an unknown game language uses English. Relay
 follows the game language automatically.
 
 Popup and side-panel views read the active game tab in their own window, or
-the only game tab there. DevTools uses its inspected tab. A log viewer opened
-from DevTools uses the same verified source. Views without a source use
-English. Tab events and page-local language changes update the current
-view without polling or contacting the game server.
+the only game tab there. DevTools uses its inspected tab. The independent log
+viewer keeps an explicit source tab across reloads after the worker verifies
+the extension page and the exact game tab. Without an explicit source it uses
+the same window rule as the popup. It reads only the locale. Views without a
+verified source use English. Tab events and page-local language changes update
+the current view without polling or contacting the game server.
 
 The English catalog defines the stable keys. All seven shipped catalogs must
 cover those keys. The locale registry still defines the fallback chain.
@@ -727,3 +729,36 @@ and binding. A revoked identity no longer waits for the previous binding
 announcement to time out; the new generation still needs its own proof.
 Scoped route, reward and loadout views discard data after their context changes.
 Credential redaction covers HTTP and WebSocket userinfo in exported diagnostics.
+
+During language changes C3 can repaint scoped held or stale presentation without
+authorizing actions or rereading game caches. The closed panel and inactive
+tabpanels are inert. Extension-owned activity and expedition log records can
+be displayed by code in the current locale, while arbitrary protocol log text
+and game-provided identifiers remain raw.
+
+Toolbar and side-panel refreshes share one read per dataset. They keep the
+prior data visible while waiting for a verified account-scoped timestamp. An
+unconfirmed refresh shows the last successful read and never clears the cache.
+Toolbar expedition preferences show saving, verified, or unconfirmed. The
+current goal is read from the same account store and edited in C3. Drone
+launch confirmation carries the document, receipt timestamp and mission ID
+when available. A matching receipt replaces the unconfirmed warning even
+while the detailed options read is pending. Other documents cannot use that
+receipt to present a confirmed launch.
+
+The first C3 view can render its account, queue, markets and expeditions
+before any loadout is available. An absent inventory has no reusable
+equipment projection until the first read creates one. Later storage changes
+invalidate it for the current account and document.
+
+An idle or unrelated drone options read can update availability, but cannot
+settle an in-flight launch or erase an unconfirmed outcome. The launch bridge
+relates replies to the recorded socket and generation without adding fields to
+the game protocol. A direct launch receipt also needs a concrete flight ID
+and the chosen mission and location. A new active flight on the same drone can
+reconcile a sparse reply via options, provided any returned target fields agree.
+C3 and the toolbar display the same scoped warning until proof resolves it.
+
+The toolbar Daily check time is rendered from the last observed value on a game
+language change. Locale repaint does not request another schedule or reset its
+countdown.

@@ -514,8 +514,11 @@
   }
   function operationLine(state) {
     if (!Array.isArray(state?.queued) || !state.queued.every(key => typeof key === "string")) return c3Copy("c3.label.operation-status-not-read","操作状态未读取");
-    const value = name => state[name] === null ? c3Copy("c3.copy.idle","空闲") : label(state[name]) || c3Copy("c3.label.not-read","未读取");
-    const blocked = state.blocked === "mercenary-launch-unconfirmed" ? c3Copy("c3.status.event.mercenary-launch-unconfirmed", messages["mercenary-launch-unconfirmed"]) : label(state.blocked);
+    const activity = globalThis.Cor3UiLanguage?.activity;
+    const value = name => state[name] === null ? c3Copy("c3.copy.idle","空闲")
+      : label(state[name]) && (activity?.('operation',state[name]) ?? label(state[name])) || c3Copy("c3.label.not-read","未读取");
+    const blocked = label(state.blocked) && (activity?.('blocked',state.blocked) ??
+      (state.blocked === "mercenary-launch-unconfirmed" ? c3Copy("c3.status.event.mercenary-launch-unconfirmed", messages["mercenary-launch-unconfirmed"]) : label(state.blocked)));
     return c3Copy("c3.status.running-queued-endpoint","执行 {value1} · 排队 {value2} · 端点 {value3}{value4}",{value1:value("active"),value2:countText(state.queued.length),value3:value("endpointOwner"),value4:blocked ? c3Copy('c3.status.waitReason',' · 等待 {reason}',{reason:blocked}) : ""});
   }
   function recentEvents(events, limit, format, category, stale = false) {
@@ -546,8 +549,13 @@
     if (result?.ok === true) confirmedPrefs = result.values ?? null;
     else if (result !== null) confirmedPrefs = null;
     const prefs = confirmedPrefs;
+    const solver=globalThis.Cor3ThreeAutomation?.status?.()?.code || "SOLVER_STARTING";
+    const identity=globalThis.Cor3CenterIdentity?.status?.()?.code || "CENTER_ACCOUNT_NOT_READY";
+    const activity=globalThis.Cor3UiLanguage?.activity;
     publish(connectionSummary,
-      c3Copy("c3.status.page-connection-account-connection","页面连接 {value1}\n账号连接 {value2}",{value1:globalThis.Cor3ThreeAutomation?.status?.()?.code || "SOLVER_STARTING",value2:globalThis.Cor3CenterIdentity?.status?.()?.code || "CENTER_ACCOUNT_NOT_READY"}));
+      c3Copy("c3.status.page-connection-account-connection","页面连接 {value1}\n账号连接 {value2}",{
+        value1:activity?.('solver',solver) ?? solver,value2:activity?.('identity',identity) ?? identity
+      }));
     publish(solverFlags,
       c3Copy("c3.status.decrypt-ice-wall-simple-decrypt-master-pause-page-permission","解密 {value1} · ICE Wall {value2} · 简易解密 {value3}\n总暂停 {value4} · 页面许可 {value5}{value6}",{value1:flag(prefs?.autoDecryptEnabled),value2:flag(prefs?.autoIceWallEnabled),value3:flag(prefs?.autoSimpleDecryptEnabled),value4:flag(prefs?.helperMode),value5:flag(globalThis.Cor3ThreeAutomation?.allowed?.()),value6:result === null && prefs ? c3Copy('c3.status.automationPreferencesStale','\n读取暂未确认，显示上次设置') : ""}));
   }
@@ -580,7 +588,11 @@
       return "Daily " + label(entry.step);
     };
     renderEvents([
-      ...recentEvents(operations, 24, entry => label(entry.code) && label(entry.code) + " " + label(entry.message), entry => eventCategory(entry.code), !cacheVerified),
+      ...recentEvents(operations, 24, entry => {
+        const message = label(entry.message);
+        const translated = globalThis.Cor3UiLanguage?.logText?.(entry.code, message);
+        return translated && translated !== message ? translated : [label(entry.code), message].filter(Boolean).join(" ");
+      }, entry => eventCategory(entry.code), !cacheVerified),
       ...recentEvents(cached?.dailyEvents, 5, dailyDescription, () => "daily", !cacheVerified),
       ...recentEvents(currentEntries(), 40, localizedLocalEvent, entry => eventCategory(entry.code, true))
     ].sort((a, b) => b.at - a.at));

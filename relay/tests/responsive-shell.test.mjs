@@ -127,8 +127,10 @@ test('tab changes reset scroll but showing the same tab preserves the reading po
 
 test('keyboard launch focuses the selected tab and only plain navigation keys switch tabs',()=>{
  const {shell,shadow}=fixture(),launcher=shadow.getElementById('launcher'),[tasks,operations,status]=shadow.tabs;
+ const panel=shadow.getElementById('window'),controlBody=shadow.getElementById('controls'),statusBody=shadow.getElementById('status');
  launcher.emit('click',{detail:0});
  assert.equal(shell.tab(),'tasks');assert.equal(tasks.focusCount,1);
+ assert.equal(panel.inert,false);assert.equal(controlBody.inert,false);assert.equal(statusBody.inert,true);
  const key=(tab,name,options={})=>{let handled=false;tab.emit('keydown',{key:name,preventDefault:()=>handled=true,...options});return handled;};
  assert.equal(key(tasks,'ArrowRight',{altKey:true}),false);
  assert.equal(key(tasks,'Home',{defaultPrevented:true}),false);
@@ -136,8 +138,10 @@ test('keyboard launch focuses the selected tab and only plain navigation keys sw
  assert.equal(shell.tab(),'tasks');
  assert.equal(key(tasks,'ArrowRight'),true);assert.equal(shell.tab(),'operations');assert.equal(operations.focusCount,1);
  assert.equal(key(operations,'End'),true);assert.equal(shell.tab(),'status');assert.equal(status.focusCount,1);
+ assert.equal(controlBody.inert,true);assert.equal(statusBody.inert,false);
  assert.equal(status.tabIndex,0);assert.equal(tasks.tabIndex,-1);
- launcher.emit('click',{detail:0});launcher.emit('click',{detail:0});assert.equal(status.focusCount,2);
+ launcher.emit('click',{detail:0});assert.equal(panel.inert,true);
+ launcher.emit('click',{detail:0});assert.equal(status.focusCount,2);
 });
 
 test('tab motion follows the current preference and never delays page changes or closing',()=>{

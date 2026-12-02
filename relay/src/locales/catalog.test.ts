@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createCatalog, type MessageTemplate } from './catalog.ts';
 import { createLocaleRegistry, localeRegistry, type LocaleMetadata } from './registry.ts';
 import { uiCatalog } from './index.ts';
+import { messages, type MessageId } from './en.ts';
 
 type TestLocale = 'en' | 'es' | 'es-419' | 'ar';
 const locales = [
@@ -73,4 +74,58 @@ test('the seven game locales each use their own interface and numeric formatting
     ]);
     assert.equal(uiCatalog.format('ja', 'popup.lootItemCount', { count: 5 }), '戦利品（5個）');
     assert.equal(localeRegistry.detect(['it-IT']), 'en');
+});
+
+test('shipped labels preserve distinct saved states and render as clean text', () => {
+    const keys = Object.keys(messages) as MessageId[];
+    const malformed = /&\s*#\d+;|&nbsp;|_{3,}|\uFFFD/;
+    for (const { id } of localeRegistry.locales) {
+        assert.notEqual(uiCatalog.format(id, 'c3.copy.saved-off'), uiCatalog.format(id, 'c3.copy.saved-on'), id);
+        for (const key of keys) {
+            const label = uiCatalog.format(id, key);
+            assert.doesNotMatch(label, malformed, id + '/' + key);
+            if (key !== 'extension.description') assert.doesNotMatch(label, /COR3 Helper/, id + '/' + key);
+        }
+    }
+});
+
+test('market lists retain the complete count and jobs use one term in each affected locale', () => {
+    assert.equal(uiCatalog.format('de', 'popup.itemsList') + '1)', 'Artikelliste (1)');
+    const cases = [
+        ['de', 'Aufträge', 'Auftragsliste (2/5)', 'Schalter ausblenden ▴', 'Erweiterung'],
+        ['fr', 'Contrats', 'Liste des contrats (2/5)', 'Masquer les options ▴', 'Extension'],
+        ['es', 'Contratos', 'Lista de contratos (2/5)', 'Ocultar opciones ▴', 'Extensión'],
+        ['ja', '依頼', '依頼一覧 (2/5)', '設定を隠す ▴', 'エクステンション'],
+        ['ru', 'Задания', 'Список заданий (2/5)', 'Скрыть настройки ▴', 'Расширение'],
+    ] as const;
+    for (const [id, jobs, jobListWithCount, hide, extension] of cases) {
+        assert.equal(uiCatalog.format(id, 'popup.jobs'), jobs, id);
+        assert.ok(uiCatalog.format(id, 'popup.jobs2').startsWith(jobs), id);
+        assert.equal(uiCatalog.format(id, 'popup.jobsList') + '2/5)', jobListWithCount, id);
+        assert.equal(uiCatalog.format(id, 'popup.hideToggles'), hide, id);
+        assert.equal(uiCatalog.format(id, 'popup.extension'), extension, id);
+    }
+});
+
+test('DevTools makes the live state explicit and names Discord as an import format', () => {
+    const cases = [
+        ['en', '● Live off', '● Live on'],
+        ['zh', '● 实时刷新已关闭', '● 实时刷新已开启'],
+        ['de', '● Live aus', '● Live ein'],
+        ['fr', '● Direct désactivé', '● Direct activé'],
+        ['es', '● En directo: no', '● En directo: sí'],
+        ['ja', '● 自動更新オフ', '● 自動更新オン'],
+        ['ru', '● Автообновление: выкл.', '● Автообновление: вкл.'],
+    ] as const;
+    for (const [id, liveOff, liveOn] of cases) {
+        assert.equal(uiCatalog.format(id, 'devtools.live.off'), liveOff, id);
+        assert.equal(uiCatalog.format(id, 'devtools.live.on'), liveOn, id);
+        assert.match(uiCatalog.format(id, 'devtools.import.title'), /Discord/, id);
+        assert.match(uiCatalog.format(id, 'devtools.import.invalid'), /Discord/, id);
+    }
+    assert.equal(uiCatalog.format('ja', 'popup.view'), '表示');
+    assert.equal(uiCatalog.format('ja', 'c3.copy.view'), '確認');
+    assert.equal(uiCatalog.format('ja', 'devtools.received'), '受信');
+    assert.equal(uiCatalog.format('ru', 'popup.fork'), 'Форк');
+    assert.match(uiCatalog.format('ru', 'c3.status.event.no-mercenary'), /предложений по цене/);
 });

@@ -3,6 +3,8 @@
 Chrome and Edge compatibility runtime. See the [architecture decision](../docs/architecture/relay-runtime-import.md)
 for its relationship to the upstream TypeScript rewrite.
 
+Run these commands from the repository root.
+
 ```sh
 npm ci
 npm run relay:check
@@ -26,10 +28,20 @@ on; saved explicit off values remain authoritative. Puzzles use their current
 page scope independently of account identification. Account actions require the
 matching account and document.
 
-Relay follows the selected in-game language across C3, the toolbar, the sidebar
-and diagnostics. The supported languages are English, Chinese, Russian, German,
-Japanese, French and Spanish. The view uses English before detecting a supported
-game language.
+Relay follows the game language. C3 follows its page, and the toolbar popup and
+side panel follow the active or only game tab in their window. DevTools follows
+the inspected tab. The independent log viewer follows its verified source tab or
+uses its own window when opened without a source. The supported languages are
+English, Simplified Chinese, Russian, German, Japanese, French and Spanish. The
+fallback is English.
+
+Expedition goals (including `Renown sprint` for mercenaries and
+`Endurance cycling` for drones), smart budgets, repair thresholds, reward
+retention rules, and loadout presets/suggestions live in the in-page **C3 →
+Operations** drawer. The toolbar popup and side panel surface quick status,
+cached market and expedition views, the saved expedition goal, and quick
+settings with save feedback. To confirm a departure, check an in-flight mission
+or the game's confirmation receipt.
 
 Opening C3 reuses successful reads: loadout and Daily for up to five minutes,
 expeditions and drone data for one minute, and markets for up to five minutes or

@@ -4,6 +4,12 @@
  function status(id,values){
   const node=root.document?.getElementById('centerAccountStatus')||root.document?.getElementById('centerConnectionStatus');
   if(node)root.Cor3UiLanguage?.setMessage?.(node,id,values);
+  const warning=root.document?.getElementById('centerAccountWarning');
+  if(warning){
+   const normal=id==='binding.accountVerified'||id==='binding.devtoolsAttached'||id==='binding.retrying';
+   warning.hidden=normal;
+   if(!normal)root.Cor3UiLanguage?.setMessage?.(warning,id,values);
+  }
  }
  const reasons={
   CENTER_RECEIVER_UNAVAILABLE:'binding.receiverUnavailable',

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
+import {bridge,flush} from './optimization-fixture.mjs';
 const src=name=>readFileSync(new URL('../extension/'+name,import.meta.url),'utf8');
 const context=vm.createContext({URL});vm.runInContext(src('loadout-details.js'),context);
 const project=(value,kind)=>JSON.parse(JSON.stringify(context.Cor3LoadoutDetails.project(value,kind)));
@@ -42,6 +43,33 @@ test('local category selection reuses only still-owned draft ids and never start
 test('resource ranges use the same allocated and no-allocation shapes as the native popup',()=>{const result=project({consuming:{cpu_cores:[1,2,6],cpu_frequency:[1.5,4.5],ram_memory:[3,4,8]}},'software');assert.deepEqual(result.demands.map(x=>[x.key,x.allocated,x.min,x.max]),[['cpuCores',1,2,6],['cpuFrequency',null,1.5,4.5],['ramMemory',3,4,8]]);});
 test('malformed payloads are bounded and do not expose arbitrary object properties',()=>{assert.deepEqual(project(null,'hardware').stats,[]);const result=project({specs:Array.from({length:100},()=>({type:'x'.repeat(200),power:['bad',Infinity]})),consuming:{cookie:'synthetic-only'},password:'synthetic-only'},'software');assert.equal(result.functions.length,32);assert.equal(result.functions[0].type.length,40);assert.equal(result.functions[0].min,null);assert.ok(!JSON.stringify(result).includes('synthetic-only'));});
 test('the page entry loads the details projection before the C3 controls',()=>{const manifest=JSON.parse(src('manifest.json')),scripts=manifest.content_scripts.find(x=>x.js.includes('inpage-controls-core.js')).js;assert.ok(scripts.indexOf('loadout-details.js')<scripts.indexOf('inpage-controls-core.js'));});
+
+test('C3 can read and refresh on a fresh document before any loadout packet arrives',async()=>{
+ const f=bridge(),client=f.makeClient(),scope=f.scope();
+ f.seed({autoSendMerc:{enabled:true},mercenariesData:[{id:'fixture-merc',name:'Fixture'}],droneData:{drone:null}});
+ const cold=await client.read(scope);
+ assert.equal(cold.scope.accountId,scope.accountId);
+ assert.equal(cold.allowed,true);
+ assert.ok(cold.queue);
+ assert.equal(cold.readStatus.coreMercenaries,'ready');
+ assert.equal(cold.readStatus.drone,'none');
+ assert.equal(cold.loadout.available,false);
+ assert.equal(cold.loadout.hardware.length+cold.loadout.software.length,0);
+ assert.equal((await client.refresh('loadout',scope)).phase,'requested');
+ const stillAbsent=await client.read(scope);
+ assert.equal(stillAbsent.loadout.software,cold.loadout.software);
+
+ await f.store.set({loadoutData:{ownedSoftware:[{id:'fixture-program',name:'Fixture Program'}]},loadoutUpdatedAt:100});
+ await flush();
+ const loaded=await client.read(scope);
+ assert.equal(loaded.loadout.available,true);
+ assert.equal(loaded.loadout.software[0].id,'fixture-program');
+ f.change();
+ const nextPage=await client.read(f.scope());
+ assert.equal(nextPage.scope.documentId,'doc-b');
+ assert.equal(nextPage.loadout.available,false);
+ assert.equal(nextPage.loadout.software.length,0);
+});
 
 test('system readings retain observed zero, PSU total and unknown measurements separately',()=>{
  const resources=context.Cor3LoadoutDetails.projectResources({supply:{cpu_cores:6,ram_memory:8,psu_power:3},demand:{cpu_cores:0,ram_memory:'invalid',psu_total:2.85,psu_power:1,gpu_memory:0.15,privateField:1}});
