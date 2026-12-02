@@ -45,9 +45,9 @@ export function AutoDailyCard({ status, enabled, daily, now, busy, expanded, onO
                     {tr('Next auto check:')}{' '}
                     <strong>
                         {status?.alarmAt !== null && status?.alarmAt !== undefined
-                            ? formatRemaining(new Date(status.alarmAt).toISOString(), now)
+                            ? formatRemaining(status.alarmAt, now)
                             : status?.nextRunAt !== null && status?.nextRunAt !== undefined
-                                ? formatRemaining(new Date(status.nextRunAt).toISOString(), now)
+                                ? formatRemaining(status.nextRunAt, now)
                                 : tr('not scheduled')}
                     </strong>
                     {status?.nextRunReason ? ` · ${nextRunReasonLabel(status.nextRunReason, tr)}` : ''}
@@ -55,7 +55,7 @@ export function AutoDailyCard({ status, enabled, daily, now, busy, expanded, onO
             ) : null}
             <div class="v2-market-summary-grid">
                 <article class="v2-market-summary-card">
-                    <div class="v2-market-summary-head"><strong>{tr('Today')}</strong><span>{daily?.hasClaimedToday ? tr('claimed') : tr('unclaimed')}</span></div>
+                    <div class="v2-market-summary-head"><strong>{tr('Today')}</strong><span>{daily === null ? tr('State unavailable') : daily.hasClaimedToday ? tr('claimed') : tr('unclaimed')}</span></div>
                 </article>
                 <article class="v2-market-summary-card">
                     <div class="v2-market-summary-head"><strong>{tr('Streak')}</strong><span>{daily?.currentStreak ?? '--'}</span></div>

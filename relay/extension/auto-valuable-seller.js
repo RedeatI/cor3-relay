@@ -8,7 +8,8 @@
   function createSendCmd(messageType) {
     messageType = messageType || "COR3_AUTOJOB_CMD";
     return function sendCmd2(cmd, data) {
-      window.postMessage({ type: messageType, cmd, data: data || {} }, "*");
+      if (isAborted()) throw new Error("Aborted");
+      window.postMessage({ type: messageType, cmd, data: data || {} }, location.origin);
     };
   }
 
@@ -42,7 +43,7 @@
           window.removeEventListener("message", handler);
         }
         function handler(evt) {
-          if (evt.data?.type !== eventType || (predicate && !predicate(evt.data))) return;
+          if (evt.source !== window || evt.origin !== location.origin || evt.data?.type !== eventType || (predicate && !predicate(evt.data))) return;
           cleanup();
           if (abortFlagFn?.()) reject(new Error("Aborted"));
           else resolve(evt.data);
@@ -65,8 +66,9 @@
   function createLogger(prefix, messageType) {
     return function log2(msg, level) {
       level = level || "info";
-      console.log(prefix, msg);
-      window.postMessage({ type: messageType, msg, level }, "*");
+      const safe = globalThis.Cor3RunLog?.diagnosticMessage(msg) ?? "[Diagnostic redaction unavailable]";
+      console.log(prefix, safe);
+      window.postMessage({ type: messageType, msg: safe, level }, location.origin);
     };
   }
 
@@ -123,6 +125,7 @@
         await new Promise(function(resolve, reject) {
           var done = false;
           function onEvent(evt) {
+            if (evt.source !== window || evt.origin !== location.origin) return;
             if (evt.data && evt.data.type === "COR3_AUTOJOB_SAI_UPDATE") {
               if (!done) {
                 done = true;
@@ -178,7 +181,7 @@
       if (saiUpdateReceived) {
         logFn("Hack completed (SAI update)", "success");
       } else if (canPollClose && !isHackMinigameOpen()) {
-        logFn("Hack completed (minigame closed)", "success");
+        logFn("Minigame closed; waiting for the game status.", "info");
       }
       if (isHackMinigameOpen()) {
         logFn("Waiting for hack minigame dialog to close...");
@@ -224,24 +227,25 @@
 
   // src/shared/server-map.js
   function ServerMap() {
-    this._servers = {};
-    this._adjacency = {};
+    this._servers = Object.create(null);
+    this._adjacency = Object.create(null);
     this._homeId = null;
     this._ready = false;
-    this._pathCache = {};
+    this._pathCache = Object.create(null);
     this._serverPriority = null;
   }
   ServerMap.prototype.update = function(mapData) {
     if (!mapData || !mapData.servers || !mapData.connections) return;
-    this._servers = {};
-    this._adjacency = {};
-    this._pathCache = {};
+    this._servers = Object.create(null);
+    this._adjacency = Object.create(null);
+    this._pathCache = Object.create(null);
     this._serverPriority = null;
     this._homeId = null;
     var servers = Array.isArray(mapData.servers) ? mapData.servers : [];
     var connections = Array.isArray(mapData.connections) ? mapData.connections : [];
     for (var i = 0; i < servers.length; i++) {
       var s = servers[i];
+      if (typeof s?.id !== "string" || !s.id || Object.hasOwn(this._servers, s.id)) continue;
       this._servers[s.id] = {
         id: s.id,
         name: s.serverName,
@@ -270,6 +274,7 @@
     }
     for (var j = 0; j < connections.length; j++) {
       var c = connections[j];
+      if (typeof c?.serverA !== "string" || typeof c?.serverB !== "string") continue;
       if (this._adjacency[c.serverA] && this._adjacency[c.serverB]) {
         this._adjacency[c.serverA].push({ targetId: c.serverB, connectionId: c.id, isHidden: !!c.isHidden });
         this._adjacency[c.serverB].push({ targetId: c.serverA, connectionId: c.id, isHidden: !!c.isHidden });
@@ -307,7 +312,7 @@
     var cacheKey = targetId + "|" + (skipMaintenance ? "sm:" + maintFp : "all");
     if (this._pathCache[cacheKey]) return this._pathCache[cacheKey];
     var allPaths = [];
-    var visited = {};
+    var visited = Object.create(null);
     var self = this;
     function dfs(currentId, path) {
       if (currentId === targetId) {
@@ -425,7 +430,7 @@
     return idx >= 0 ? idx : priority.length;
   };
   ServerMap.prototype.getMaintenanceInfo = function() {
-    var info = {};
+    var info = Object.create(null);
     for (var id in this._servers) {
       var s = this._servers[id];
       info[id] = {
@@ -438,7 +443,7 @@
     return info;
   };
   ServerMap.prototype.getServerTypeMap = function() {
-    var map = {};
+    var map = Object.create(null);
     for (var id in this._servers) {
       var s = this._servers[id];
       map[id] = {
@@ -463,7 +468,7 @@
     this._adjacency = json.adjacency || {};
     this._homeId = json.homeId || null;
     this._ready = !!json.ready;
-    this._pathCache = {};
+    this._pathCache = Object.create(null);
     this._serverPriority = null;
   };
   ServerMap.prototype.getPathForServer = function(serverName) {
@@ -710,14 +715,14 @@
     mode = v;
   }
   function isAborted() {
-    return !running;
+    return !running || !masterAllowed();
   }
   var _cachedMapData = null;
   var _lastServersData = null;
-  var _fileAnalysisCache = {};
-  var _loginStatusCache = {};
+  var _fileAnalysisCache = Object.create(null);
+  var _loginStatusCache = Object.create(null);
   var LOGIN_STATUS_CACHE_TTL = 3e3;
-  var _desktopToServerMap = {};
+  var _desktopToServerMap = Object.create(null);
   function setCachedMapData(v) {
     _cachedMapData = v;
   }
@@ -725,7 +730,7 @@
     _lastServersData = v;
   }
   function clearDesktopToServerMap() {
-    _desktopToServerMap = {};
+    _desktopToServerMap = Object.create(null);
   }
   var _cachedLoadout = null;
   var _cachedLoadoutAt = 0;
@@ -1112,30 +1117,36 @@
     setLastLoadoutFetchAt(Date.now());
     sendCmd("loadout.get", {});
     try {
-      var resp = await waitForEvent("COR3_AUTOJOB_LOADOUT", 15e3);
-      if (resp.data) {
+      var resp = await waitForEvent("COR3_AUTOJOB_LOADOUT", 15e3, reply => reply.action === "get.options");
+      if (!resp.error && resp.data) {
         setCachedLoadout(resp.data);
         return resp.data;
       }
     } catch (e) {
       log("Loadout: fetch timeout", "warn");
     }
-    return _cachedLoadout || null;
+    return forceRefresh ? null : _cachedLoadout || null;
   }
-  async function waitForEquippedSoftware(targetSwIds) {
+  async function waitForAppliedLoadout(targetHw, targetSwIds) {
     for (var attempt = 0; attempt < 3; attempt++) {
       var fresh = await getLoadoutData(true);
       var equipped = fresh && fresh.equippedSoftware || [];
       var ids = equipped.map(function(s) {
         return s.id;
       });
-      var ok = targetSwIds.every(function(id) {
+      const hardware = fresh?.equippedHardware;
+      const matchingHardware = Object.entries(targetHw).every(([slot, item]) => !item?.id || hardware?.[slot]?.id === item.id);
+      var ok = fresh && matchingHardware && ids.length === targetSwIds.length && targetSwIds.every(function(id) {
         return ids.indexOf(id) >= 0;
       });
       if (ok) return fresh;
       if (attempt < 2) await delay(1e3);
     }
     return null;
+  }
+  async function checkLoadoutReply(action) {
+    const reply = await waitForEvent("COR3_AUTOJOB_LOADOUT", 8000, result => result.action === action);
+    if (reply.error) throw new Error("Loadout change was rejected.");
   }
   async function applyLoadoutChange(loadout, targetHw, targetSwIds) {
     log("Loadout: applying change \u2014 target sw count: " + targetSwIds.length);
@@ -1156,7 +1167,7 @@
       }
       log("Loadout: unequipping software " + unequipName);
       sendCmd("loadout.unequip.software", { moduleConfigId: currentSwIds[ui] });
-      await waitForEvent("COR3_AUTOJOB_LOADOUT", 8e3);
+      await checkLoadoutReply("unequip.software");
       await delay(500);
       changed = true;
     }
@@ -1194,7 +1205,7 @@
       var hc = orderedHwChanges[hi];
       log("Loadout: equipping " + hc.slot.toUpperCase() + " \u2192 " + hc.name);
       sendCmd("loadout.equip.hardware", { moduleConfigId: hc.id });
-      await waitForEvent("COR3_AUTOJOB_LOADOUT", 8e3);
+      await checkLoadoutReply("equip.hardware");
       await delay(500);
       changed = true;
     }
@@ -1209,24 +1220,15 @@
       }
       log("Loadout: equipping software " + swName + " (" + targetSwIds[ei] + ")");
       sendCmd("loadout.equip.software", { moduleConfigId: targetSwIds[ei] });
-      await waitForEvent("COR3_AUTOJOB_LOADOUT", 8e3);
+      await checkLoadoutReply("equip.software");
       await delay(500);
       changed = true;
     }
     if (changed) {
-      var verified = await waitForEquippedSoftware(targetSwIds);
-      if (!verified) {
-        log("Loadout: target software not visible after apply \u2014 re-equipping once", "warn");
-        for (var rei = 0; rei < targetSwIds.length; rei++) {
-          sendCmd("loadout.equip.software", { moduleConfigId: targetSwIds[rei] });
-          await waitForEvent("COR3_AUTOJOB_LOADOUT", 5e3).catch(function() {
-          });
-          await delay(500);
-        }
-        verified = await waitForEquippedSoftware(targetSwIds);
-      }
-      if (verified) log("Loadout: verified target software is equipped");
-      return verified || await getLoadoutData(true);
+      var verified = await waitForAppliedLoadout(targetHw, targetSwIds);
+      if (!verified) throw new Error("Loadout change was not confirmed.");
+      log("Loadout: verified target hardware and software");
+      return verified;
     }
     return loadout;
   }
@@ -1528,12 +1530,15 @@
     return await new Promise(function(resolve) {
       var timer;
       function endpointHandler(evt) {
+        if (evt.source !== window || evt.origin !== location.origin) return;
         if (evt.data && evt.data.type === "COR3_WS_ENDPOINT_RESULT") {
+          const responseServer = evt.data.serverId ?? evt.data.data?.serverId;
+          if (responseServer != null && responseServer !== serverId) return;
           cleanup();
           if (evt.data.success === false && evt.data.error && (evt.data.error.message === "no-path-to-server" || evt.data.error.message === "server-in-maintenance")) {
             resolve({ ok: false, unreachable: true, errorMsg: evt.data.error.message });
           } else {
-            resolve({ ok: true, data: evt.data });
+            resolve({ ok: evt.data.success === true && !evt.data.error, data: evt.data });
           }
         }
         if (evt.data && (evt.data.type === "COR3_WS_DARK_MARKET_UNREACHABLE" || evt.data.type === "COR3_WS_SOYUZ_MARKET_UNREACHABLE" || evt.data.type === "COR3_WS_USOL_MARKET_UNREACHABLE")) {
@@ -1548,7 +1553,7 @@
       window.addEventListener("message", endpointHandler);
       timer = setTimeout(function() {
         window.removeEventListener("message", endpointHandler);
-        resolve({ ok: true, timeout: true });
+        resolve({ ok: false, timeout: true });
       }, 1e4);
     });
   }
@@ -1593,6 +1598,7 @@
           log("\u26A1 Path-through: " + intMsg, "warn");
           return false;
         }
+        if (!intResult.ok) throw new Error("Endpoint change was not confirmed for " + intermediate.name);
         await delay(humanDelay());
         if (!await loginOrHack(intermediate.id)) {
           log("\u26A1 Path-through: login/hack failed on " + intermediate.name, "warn");
@@ -1617,9 +1623,7 @@
         return false;
       }
     }
-    if (raceResult.timeout) {
-      log("Endpoint set timeout (may already be set)", "warn");
-    }
+    if (!raceResult.ok) throw new Error("Endpoint change was not confirmed for " + name);
     await delay(humanDelay());
     return true;
   }
@@ -1640,6 +1644,10 @@
     } catch (e) {
       return null;
     }
+  }
+  async function confirmLoginReceipt() {
+    const receipt = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 10000).catch(() => null);
+    if (receipt?.data?.success !== true || receipt.error) throw new Error("Login outcome was not confirmed.");
   }
   async function _attemptHack(serverId, name) {
     log("Starting hack on " + name);
@@ -1682,12 +1690,9 @@
       var fallbackLogin = await getLoginStatus(serverId, true);
       if (fallbackLogin && fallbackLogin.activeAccesses && fallbackLogin.activeAccesses.length > 0) {
         var fbAccess = fallbackLogin.activeAccesses[0];
-        log("Hack already completed (found " + (fbAccess.accessType || fbAccess.type || "unknown") + " access after timeout) \u2014 logging in", "success");
+        log("Found " + (fbAccess.accessType || fbAccess.type || "unknown") + " access after timeout; awaiting login confirmation");
         sendCmd("login.with-access", { serverId, accessGrantId: fbAccess.id });
-        try {
-          await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-        } catch (e2) {
-        }
+        await confirmLoginReceipt();
         await delay(humanDelay());
         return true;
       }
@@ -1700,12 +1705,9 @@
       var errLogin = await getLoginStatus(serverId, true);
       if (errLogin && errLogin.activeAccesses && errLogin.activeAccesses.length > 0) {
         var errAccess = errLogin.activeAccesses[0];
-        log("Already have " + (errAccess.accessType || errAccess.type || "unknown") + " access despite hack error \u2014 logging in", "success");
+        log("Found " + (errAccess.accessType || errAccess.type || "unknown") + " access after an error; awaiting login confirmation");
         sendCmd("login.with-access", { serverId, accessGrantId: errAccess.id });
-        try {
-          await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-        } catch (e2) {
-        }
+        await confirmLoginReceipt();
         await delay(humanDelay());
         return true;
       }
@@ -1731,10 +1733,7 @@
         var postHackAccess = postHackLogin.activeAccesses[0];
         var postHackType = postHackAccess.accessType || postHackAccess.type || "unknown";
         sendCmd("login.with-access", { serverId, accessGrantId: postHackAccess.id });
-        try {
-          await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-        } catch (e) {
-        }
+        await confirmLoginReceipt();
         log("Logged in to " + name + " (" + postHackType + ")", "success");
         return true;
       } else {
@@ -1960,15 +1959,15 @@
   async function downloadFile(serverId, fileId) {
     var desktopFileId = null;
     function onUpdateFile(evt) {
+      if (evt.source !== window || evt.origin !== location.origin || isAborted()) return;
       if (evt.data && evt.data.type === "COR3_AUTOJOB_DESKTOP_UPDATE_FILE" && evt.data.data && evt.data.data.file) {
         desktopFileId = evt.data.data.file.id;
       }
     }
     window.addEventListener("message", onUpdateFile);
-    sendCmd("file.download", { serverId, fileId });
     try {
+      sendCmd("file.download", { serverId, fileId });
       var resp = await waitForEvent("COR3_AUTOJOB_SAI_FILE_DOWNLOAD", 3e4);
-      window.removeEventListener("message", onUpdateFile);
       if (resp.error) {
         log("File download error: " + JSON.stringify(resp.error), "error");
         return false;
@@ -1978,23 +1977,24 @@
       }
       return true;
     } catch (e) {
-      window.removeEventListener("message", onUpdateFile);
       log("File download timeout", "warn");
       return false;
+    } finally {
+      window.removeEventListener("message", onUpdateFile);
     }
   }
   async function downloadLog(serverId, logSeq) {
     var desktopFileId = null;
     function onUpdateFile(evt) {
+      if (evt.source !== window || evt.origin !== location.origin || isAborted()) return;
       if (evt.data && evt.data.type === "COR3_AUTOJOB_DESKTOP_UPDATE_FILE" && evt.data.data && evt.data.data.file) {
         desktopFileId = evt.data.data.file.id;
       }
     }
     window.addEventListener("message", onUpdateFile);
-    sendCmd("log.download", { serverId, seq: logSeq });
     try {
+      sendCmd("log.download", { serverId, seq: logSeq });
       var resp = await waitForEvent("COR3_AUTOJOB_SAI_LOG_DOWNLOAD", 3e4);
-      window.removeEventListener("message", onUpdateFile);
       if (resp.error) {
         log("Log download error: " + JSON.stringify(resp.error), "error");
         return false;
@@ -2004,9 +2004,10 @@
       }
       return true;
     } catch (e) {
-      window.removeEventListener("message", onUpdateFile);
       log("Log download timeout", "warn");
       return false;
+    } finally {
+      window.removeEventListener("message", onUpdateFile);
     }
   }
   async function getSellableItems(marketId) {
@@ -2032,25 +2033,33 @@
     var sold = 0;
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
+      if (isAborted()) throw new Error("Aborted");
+      const response = waitForEvent("COR3_VALUABLE_SELL_RESULT", 15e3);
       sendCmd("sell.items", { marketId, items: [{ itemType: item.itemType, itemId: item.itemId }] });
+      let resp;
       try {
-        var resp = await waitForEvent("COR3_VALUABLE_SELL_RESULT", 15e3);
-        if (resp.error) {
-          log("Sell item error (" + item.itemId + "): " + JSON.stringify(resp.error), "error");
-          continue;
-        }
-        sold++;
-        if (onSold) onSold(item);
+        resp = await response;
       } catch (e) {
-        log("Sell item timeout (" + item.itemId + ")", "warn");
+        if (isAborted()) throw new Error("Aborted");
+        throw new Error("Sale outcome unconfirmed. Check market inventory before retrying.");
+      }
+      if (resp.error) {
+        log("Sell item error (" + item.itemId + "): " + JSON.stringify(resp.error), "error");
         continue;
       }
+      sold++;
+      if (onSold) onSold(item);
       if (i < items.length - 1) await delay(humanDelay());
     }
     return sold;
   }
 
   // src/auto-valuable-seller/maintenance.js
+  function confirmedMaintenanceEnd(servers, serverId) {
+    if (!servers || !Object.hasOwn(servers, serverId)) return null;
+    const until = servers[serverId]?.maintenanceEndsAt;
+    return typeof until === "string" && Date.parse(until) > Date.now() ? until : null;
+  }
   async function fetchMaintenanceData() {
     log("Fetching maintenance data...");
     setCachedMapData(null);
@@ -2081,6 +2090,7 @@
       });
       log("Maintenance: " + maintServers.length + " server(s) with upcoming/active maintenance");
       updateMaintenanceUI({ servers: maintServers });
+      return mapData.servers;
     } catch (e) {
       log("Maintenance data fetch timeout", "warn");
     }
@@ -2103,9 +2113,17 @@
     }).join(", "));
     var completed = 0;
     var failed = [];
+    const pendingEvidence = [];
+    function reportConfirmed(srv, until) {
+      completed++;
+      log(srv.name + " is in maintenance (confirmed by the network map)", "success");
+      window.postMessage({
+        type: "COR3_VALUABLE_FORCE_MAINT_SERVER_DONE", serverId: srv.id, maintenanceEndsAt: until
+      }, location.origin);
+    }
     for (var i = 0; i < servers.length; i++) {
       var srv = servers[i];
-      window.postMessage({ type: "COR3_VALUABLE_FORCE_MAINT_BATCH_PROGRESS", currentServerId: srv.id, serverIds }, "*");
+      window.postMessage({ type: "COR3_VALUABLE_FORCE_MAINT_BATCH_PROGRESS", currentServerId: srv.id, serverIds }, location.origin);
       log("\u{1F527} Batch [" + (i + 1) + "/" + servers.length + "]: " + srv.name + " \u2014 equipping search software...");
       try {
         var searchPower = await ensureSearchOnlyLoadout(srv.id);
@@ -2117,7 +2135,8 @@
         }
         log("\u{1F527} Batch [" + (i + 1) + "/" + servers.length + "]: " + srv.name + " \u2014 sending search-valuable requests...");
         var MAX_ATTEMPTS = 50;
-        var maintStarted = false;
+        let confirmedUntil = null;
+        let awaitingEvidence = false;
         for (var j = 0; j < MAX_ATTEMPTS; j++) {
           if (!running) {
             log("Batch force maintenance stopped", "warn");
@@ -2133,7 +2152,14 @@
               resolve("timeout");
             }, 15e3);
             function onMsg(evt) {
-              if (done) return;
+              if (done || evt.source !== window || evt.origin !== location.origin) return;
+              if (isAborted()) {
+                done = true;
+                clearTimeout(timer);
+                window.removeEventListener("message", onMsg);
+                resolve("cancelled");
+                return;
+              }
               if (evt.data && evt.data.type === "COR3_WS_MAINTENANCE_STARTED") {
                 done = true;
                 clearTimeout(timer);
@@ -2153,8 +2179,10 @@
             }
             window.addEventListener("message", onMsg);
           });
+          if (searchResult === "cancelled") break;
           if (searchResult === "maintenance") {
-            maintStarted = true;
+            awaitingEvidence = true;
+            pendingEvidence.push(srv);
             break;
           }
           if (searchResult === "access-denied") {
@@ -2163,11 +2191,8 @@
             try {
               var mapCheck = await waitForEvent("COR3_WS_NETWORK_MAP", 1e4);
               setCachedMapData(mapCheck);
-              if (mapCheck && mapCheck.servers && mapCheck.servers[srv.id] && mapCheck.servers[srv.id].maintenanceEndsAt) {
-                log("\u{1F527} Batch [" + (i + 1) + "/" + servers.length + "]: " + srv.name + " \u2014 confirmed in maintenance", "success");
-                maintStarted = true;
-                break;
-              }
+              confirmedUntil = confirmedMaintenanceEnd(mapCheck?.servers, srv.id);
+              if (confirmedUntil) break;
               var reachOk = await setEndpoint(srv.id);
               if (!reachOk) {
                 var pathBlock = await checkPathMaintenance(getServerName(srv.id));
@@ -2189,11 +2214,9 @@
           }
           await delay(humanDelay());
         }
-        if (maintStarted) {
-          completed++;
-          log("\u{1F527} Batch [" + (i + 1) + "/" + servers.length + "]: " + srv.name + " \u2014 maintenance started!", "success");
-          window.postMessage({ type: "COR3_VALUABLE_FORCE_MAINT_SERVER_DONE", serverId: srv.id, serverName: srv.name }, "*");
-        } else if (running) {
+        if (confirmedUntil && !isAborted()) {
+          reportConfirmed(srv, confirmedUntil);
+        } else if (!awaitingEvidence && running) {
           log("\u{1F527} Batch [" + (i + 1) + "/" + servers.length + "]: " + srv.name + " \u2014 did not trigger after " + MAX_ATTEMPTS + " attempts", "warn");
           failed.push(srv.name + " (max attempts)");
         }
@@ -2204,12 +2227,21 @@
       if (!running) break;
       if (i < servers.length - 1) await delay(2e3);
     }
-    log("\u{1F527} Batch force maintenance complete: " + completed + "/" + servers.length + " succeeded" + (failed.length > 0 ? " \u2014 failed: " + failed.join(", ") : ""), completed === servers.length ? "success" : "warn");
-    await delay(1500);
-    await fetchMaintenanceData();
-    setForceMaintenanceRunning(false);
-    setRunning(false);
-    window.postMessage({ type: "COR3_VALUABLE_FORCE_MAINT_DONE", success: failed.length === 0 }, "*");
+    if (!isAborted()) {
+      await delay(1500);
+      if (!isAborted()) {
+        const latest = await fetchMaintenanceData();
+        if (!isAborted()) {
+          for (const srv of pendingEvidence) {
+            const until = confirmedMaintenanceEnd(latest, srv.id);
+            if (until) reportConfirmed(srv, until);
+            else failed.push(srv.name + " (maintenance unconfirmed)");
+          }
+        }
+      }
+    }
+    log("\u{1F527} Batch force maintenance complete: " + completed + "/" + servers.length + " verified" + (failed.length > 0 ? " \u2014 unconfirmed or failed: " + failed.join(", ") : ""), completed === servers.length ? "success" : "warn");
+    return running && completed === servers.length;
   }
 
   // src/auto-valuable-seller/search-mode.js
@@ -2354,6 +2386,14 @@
   }
 
   // src/auto-valuable-seller/seller-mode.js
+  function selectedSaleItems(items, selected) {
+    const byId = new Map();
+    for (const item of items) {
+      const id = item?.itemId || item?.id || item?.fileId;
+      if (selected.has(id) && !byId.has(id)) byId.set(id, { itemType: item.itemType || "file", itemId: id });
+    }
+    return [...byId.values()];
+  }
   async function runSeller(selectedServers, selectedDownloads) {
     log("=== Valuable Seller Started ===", "info");
     setCachedMapData(null);
@@ -2366,6 +2406,7 @@
       return pathB.length - pathA.length;
     });
     log("Selected: " + selectedServers.length + " server(s), " + selectedDownloads.length + " download(s) (processing furthest first)");
+    const selectedSales = new Set(selectedDownloads.filter(id => typeof id === "string" && id));
     var _sellerDownloadsData = { files: [] };
     for (var si = 0; si < selectedServers.length; si++) {
       if (!running) {
@@ -2490,7 +2531,7 @@
         var ltagLabels = (vl.tags || []).map(function(t) {
           return typeof t === "string" ? t : t.label || t.key;
         }).join(", ");
-        log(serverName + ': downloading log "' + vl.message + '" (tags: ' + ltagLabels + ", price: " + vl.basePrice + ")");
+        log(serverName + ": downloading selected log (tags: " + ltagLabels + ", price: " + vl.basePrice + ")");
         var dlLogOk = await downloadLog(serverId, vl.seq);
         if (dlLogOk) {
           log(serverName + ": log downloaded \u2713", "success");
@@ -2544,19 +2585,18 @@
       log(serverName + ": downloads folder has " + _sellerDownloadsData.files.length + " valuable file(s)");
       log(serverName + ": done processing");
     }
-    var grandTotalCredits = 0;
-    var grandTotalRep = 0;
     var grandTotalSold = 0;
-    if (running) {
+    if (running && selectedSales.size) {
       log("--- Selling valuables at markets ---");
       for (var mi = 0; mi < MARKET_SELL_ORDER2.length; mi++) {
-        if (!running) break;
+        if (isAborted() || !selectedSales.size) break;
         var market = MARKET_SELL_ORDER2[mi];
         log("Checking " + market.name + " market for sellable items...");
         if (market.serverId) {
           log(market.name + ": setting endpoint to market server...");
           var epOk = await _sendSetEndpoint(market.serverId);
-          if (!epOk) {
+          if (epOk.timeout) throw new Error("Market endpoint change was not confirmed for " + market.name);
+          if (!epOk.ok) {
             log(market.name + ": failed to set endpoint \u2014 skipping", "warn");
             continue;
           }
@@ -2569,19 +2609,14 @@
           await delay(humanDelay());
           continue;
         }
-        var items = sellableItems.map(function(item) {
-          var id = item.itemId || item.id || item.fileId;
-          var type = item.itemType || "file";
-          return id ? { itemType: type, itemId: id } : null;
-        }).filter(Boolean);
-        var marketCredits = sellableResult.totalPrice;
-        var marketRep = sellableResult.totalRepGain;
-        log(market.name + ": found " + items.length + " sellable item(s) (\u{1F4B0}" + marketCredits + " \u2B50" + marketRep + ")");
+        var items = selectedSaleItems(sellableItems, selectedSales);
+        log(market.name + ": found " + items.length + " selected item(s) available for sale");
         if (items.length > 0) {
           await delay(humanDelay());
           log(market.name + ": selling " + items.length + " item(s)...");
           var sold = await sellItems(market.id, items, function(soldItem) {
             var sid = soldItem.itemId;
+            selectedSales.delete(sid);
             _sellerDownloadsData.files = _sellerDownloadsData.files.filter(function(f) {
               return f.id !== sid;
             });
@@ -2614,8 +2649,6 @@
           });
           if (sold > 0) {
             log(market.name + ": sold " + sold + "/" + items.length + " item(s) \u2713", "success");
-            grandTotalCredits += marketCredits;
-            grandTotalRep += marketRep;
             grandTotalSold += sold;
           } else {
             log(market.name + ": sell failed", "error");
@@ -2625,7 +2658,10 @@
       }
     }
     if (grandTotalSold > 0) {
-      log("=== Total: " + grandTotalSold + " item(s) sold \u2014 \u{1F4B0}" + grandTotalCredits + " credits, \u2B50" + grandTotalRep + " reputation ===", "success");
+      log("=== Total: " + grandTotalSold + " confirmed sale(s) ===", "success");
+    }
+    if (running && selectedServers.length) {
+      log("Review and select any new downloads before selling them.");
     }
     await fetchMaintenanceData();
     log("=== Valuable Seller Complete ===", "success");
@@ -2633,35 +2669,36 @@
   }
 
   // src/auto-valuable-seller/index.js
+  let runInFlight = false;
+  function startRun(mode, run) {
+    runInFlight = true;
+    setRunning(true);
+    setMode(mode);
+    void run().catch(function(err) {
+      if (err.message !== "Stopped") log((mode === "search" ? "Search" : "Seller") + " error: " + err.message, "error");
+      signalDone();
+    }).finally(() => { runInFlight = false; });
+  }
   window.addEventListener("message", function(event) {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== location.origin) return;
     if (event.data && event.data.type === "COR3_VALUABLE_START_SEARCH") {
       if (!masterAllowed()) return;
-      if (running) {
+      if (running || runInFlight) {
         log("Already running \u2014 ignoring start request", "warn");
         return;
       }
-      setRunning(true);
-      setMode("search");
-      runSearch().catch(function(err) {
-        if (err.message !== "Stopped") log("Search error: " + err.message, "error");
-        signalDone();
-      });
+      startRun("search", runSearch);
     }
     if (event.data && event.data.type === "COR3_VALUABLE_START_SELLER") {
       if (!masterAllowed()) return;
-      if (running) {
+      if (running || runInFlight) {
         log("Already running \u2014 ignoring start request", "warn");
         return;
       }
-      setRunning(true);
-      setMode("seller");
-      var sServers = event.data.selectedServers || [];
-      var sDownloads = event.data.selectedDownloads || [];
-      runSeller(sServers, sDownloads).catch(function(err) {
-        if (err.message !== "Stopped") log("Seller error: " + err.message, "error");
-        signalDone();
-      });
+      var sServers = Array.isArray(event.data.selectedServers) ? event.data.selectedServers.filter(id => typeof id === "string" && id) : [];
+      var sDownloads = Array.isArray(event.data.selectedDownloads) ? event.data.selectedDownloads.filter(id => typeof id === "string" && id) : [];
+      if (!sServers.length && !sDownloads.length) return;
+      startRun("seller", () => runSeller(sServers, sDownloads));
     }
     if (event.data && event.data.type === "COR3_VALUABLE_STOP") {
       if (running) {
@@ -2672,9 +2709,22 @@
     if (event.data && event.data.type === "COR3_VALUABLE_FORCE_MAINTENANCE_BATCH") {
       if (!masterAllowed()) return;
       var fmServers = event.data.servers;
-      if (fmServers && fmServers.length > 0) {
-        forceMaintenanceBatch(fmServers);
-      }
+      if (running || runInFlight || _forceMaintenanceRunning) return;
+      if (!Array.isArray(fmServers) || !fmServers.length) return;
+      void forceMaintenanceBatch(fmServers).then(success => {
+        window.postMessage({
+          type: "COR3_VALUABLE_FORCE_MAINT_DONE",
+          success,
+          ...(!success ? {error: "Maintenance batch outcome unconfirmed"} : {})
+        }, location.origin);
+      }, () => {
+        window.postMessage({
+          type: "COR3_VALUABLE_FORCE_MAINT_DONE", success: false, error: "Maintenance batch outcome unconfirmed"
+        }, location.origin);
+      }).finally(() => {
+        setForceMaintenanceRunning(false);
+        setRunning(false);
+      });
     }
   });
   log("Auto Valuable Seller engine loaded", "info");

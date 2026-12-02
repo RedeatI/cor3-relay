@@ -94,8 +94,8 @@ export const tabCommandSchemas = {
 export type TabCommandType = keyof typeof tabCommandSchemas;
 
 export function parseTabCommand(type: string, payload: unknown): Record<string, unknown> | null {
+    if (!Object.hasOwn(tabCommandSchemas, type)) return null;
     const schema = tabCommandSchemas[type as TabCommandType];
-    if (!schema) return null;
     const parsed = schema.safeParse(payload);
     return parsed.success ? parsed.data as Record<string, unknown> : null;
 }
@@ -113,8 +113,8 @@ export const contentNoticeSchemas = {
 export type ContentNoticeType = keyof typeof contentNoticeSchemas;
 
 export function parseContentNotice(type: string, payload: unknown): Record<string, unknown> | null {
+    if (!Object.hasOwn(contentNoticeSchemas, type)) return null;
     const schema = contentNoticeSchemas[type as ContentNoticeType];
-    if (!schema) return null;
     const parsed = schema.safeParse(payload);
     return parsed.success ? parsed.data as Record<string, unknown> : null;
 }

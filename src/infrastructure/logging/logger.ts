@@ -15,12 +15,17 @@ export interface Logger {
     error(scope: string, message: string, data?: unknown): void;
 }
 
-const SENSITIVE_KEY = /^(authorization|proxy-authorization|cookie|set-cookie|token|access[_-]?token|refresh[_-]?token|id[_-]?token|jwt[_-]?token|jwt|session(?:id)?|password|secret|api[_-]?key|bearer)$/i;
+const SENSITIVE_FIELD = /authorization|proxy-authorization|cookie|set-cookie|token|access[_-]?token|refresh[_-]?token|id[_-]?token|jwt[_-]?token|jwt|session(?:[_-]?id)?|password|secret|client[_-]?secret|api[_-]?key|bearer(?:[_-]?token)?/i;
+const SENSITIVE_KEY = new RegExp('^(?:' + SENSITIVE_FIELD.source + ')$', 'i');
+const JSON_CREDENTIAL = new RegExp('("(?:' + SENSITIVE_FIELD.source + ')"[ \\t]*:[ \\t]*)"(?:[^"\\\\]|\\\\.)*"', 'gi');
+const CREDENTIAL_HEADER = /((?:^|[^\w"-])(?:(?:proxy-)?authorization|set-cookie|cookie)[ \t]*:)[ \t]*[^\r\n]*/gim;
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 
 export function redactText(input: string): string {
     return input
+        .replace(JSON_CREDENTIAL, '$1"[REDACTED]"')
+        .replace(CREDENTIAL_HEADER, '$1 [REDACTED]')
         .replace(BEARER, 'Bearer [REDACTED]')
         .replace(JWT, '[REDACTED_JWT]');
 }
@@ -36,16 +41,23 @@ export function redact(input: unknown): unknown {
         seen.add(value);
         if (Array.isArray(value)) return value.map((entry) => visit(entry));
         if (value instanceof Error) {
-            return { name: value.name, message: redactText(value.message), stack: value.stack ? redactText(value.stack) : undefined };
+            return { name: redactText(value.name), message: redactText(value.message), stack: value.stack ? redactText(value.stack) : undefined };
         }
-        const result: Record<string, unknown> = {};
-        for (const [childKey, childValue] of Object.entries(value)) {
-            result[childKey] = visit(childValue, childKey);
-        }
-        return result;
+        return Object.fromEntries(Object.entries(value)
+            .map(([childKey, childValue]) => [childKey, visit(childValue, childKey)]));
     }
 
     return visit(input);
+}
+
+function safeLogEvent(at: number, level: LogLevel, scope: string, message: string, data: unknown): LogEvent {
+    return {
+        at,
+        level,
+        scope: redactText(scope),
+        message: redactText(message),
+        ...(data !== undefined ? { data: redact(data) } : {}),
+    };
 }
 
 export class ConsoleLogger implements Logger {
@@ -68,15 +80,7 @@ export class ConsoleLogger implements Logger {
     }
 
     private write(level: LogLevel, scope: string, message: string, data?: unknown): void {
-        const event: LogEvent = {
-            at: this.clock.now(),
-            level,
-            scope,
-            message: redactText(message),
-        };
-        if (data !== undefined) {
-            (event as { data?: unknown }).data = redact(data);
-        }
+        const event = safeLogEvent(this.clock.now(), level, scope, message, data);
         const method = level === 'debug' ? 'debug' : level === 'info' ? 'info' : level === 'warn' ? 'warn' : 'error';
         console[method]('[cor3-helper 2.0]', event);
     }
@@ -93,15 +97,7 @@ export class CapturingLogger implements Logger {
     error(scope: string, message: string, data?: unknown): void { this.capture('error', scope, message, data); }
 
     private capture(level: LogLevel, scope: string, message: string, data?: unknown): void {
-        const event: LogEvent = {
-            at: this.clock.now(),
-            level,
-            scope,
-            message: redactText(message),
-        };
-        if (data !== undefined) {
-            (event as { data?: unknown }).data = redact(data);
-        }
+        const event = safeLogEvent(this.clock.now(), level, scope, message, data);
         this.events.push(event);
     }
 }
@@ -138,7 +134,8 @@ export class BufferedLogger implements Logger {
 
     hydrate(events: readonly LogEvent[]): void {
         if (events.length === 0) return;
-        const merged = [...events, ...this.buffer]
+        const restored = events.map(({ at, level, scope, message, data }) => safeLogEvent(at, level, scope, message, data));
+        const merged = [...restored, ...this.buffer]
             .sort((left, right) => left.at - right.at)
             .slice(-this.maxEntries);
         this.buffer.splice(0, this.buffer.length, ...merged);
@@ -146,19 +143,10 @@ export class BufferedLogger implements Logger {
     }
 
     private capture(level: LogLevel, scope: string, message: string, data?: unknown): void {
-        const event: LogEvent = {
-            at: Date.now(),
-            level,
-            scope,
-            message: redactText(message),
-        };
-        if (data !== undefined) (event as { data?: unknown }).data = redact(data);
+        const event = safeLogEvent(Date.now(), level, scope, message, data);
         this.buffer.push(event);
         if (this.buffer.length > this.maxEntries) this.buffer.splice(0, this.buffer.length - this.maxEntries);
         this.onChange?.(this.buffer);
-        if (level === 'debug') this.inner.debug(scope, message, data);
-        else if (level === 'info') this.inner.info(scope, message, data);
-        else if (level === 'warn') this.inner.warn(scope, message, data);
-        else this.inner.error(scope, message, data);
+        this.inner[level](event.scope, event.message, event.data);
     }
 }

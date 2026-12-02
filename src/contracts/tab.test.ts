@@ -24,6 +24,13 @@ describe('tab protocol envelope', () => {
         expect(decodeTabRequest({ type: 'V2_STASH_GET' })).toBeNull();
     });
 
+    it('rejects nested request types and unregistered dispatcher names without throwing', () => {
+        const request = encodeTabRequest({ type: 'V2_STASH_GET' })!;
+        expect(decodeTabRequest({ ...request, payload: { type: 'unknown-fixture' } })).toBeNull();
+        expect(parseTabCommand('toString', {})).toBeNull();
+        expect(parseContentNotice('constructor', {})).toBeNull();
+    });
+
     it('validates command payloads by type', () => {
         expect(parseTabCommand('V2_STASH_GET', {})).toEqual({});
         expect(parseTabCommand('V2_STASH_SELL', { itemId: 'a', quantity: 1 })).toEqual({ itemId: 'a', quantity: 1 });

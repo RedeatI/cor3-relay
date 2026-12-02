@@ -103,10 +103,11 @@ export function chooseExpeditionMercenary(mercenaries: readonly ExpeditionMercen
 }
 
 
+const COMPLETE_STATUSES = new Set([
+    'COMPLETE', 'COMPLETED', 'READY', 'READY_TO_CLAIM', 'CLAIMABLE', 'CLAIMED', 'SUCCESS', 'FULL_SUCCESS',
+]);
+
 export function isExpeditionReady(expedition: ActiveExpedition): boolean {
-    const status = expedition.status.toUpperCase();
-    return status.includes('COMPLETE')
-        || status.includes('READY')
-        || status.includes('CLAIM')
-        || status.includes('SUCCESS');
+    const status = expedition.status.trim().toUpperCase().replace(/[\s-]+/g, '_');
+    return COMPLETE_STATUSES.has(status);
 }

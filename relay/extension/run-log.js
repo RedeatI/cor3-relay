@@ -1,8 +1,70 @@
 /* Redaction adapted from SaltApocalypse/cor3-helper v2.0.0-salta; see LICENSE.upstream. */
 (function(root){'use strict';
- const sensitive=/authorization|cookie|(?:^|[_-])(?:token|jwt|session(?:id)?|password|secret|api.?key)(?:$|[_-])|bearerToken|accessToken|refreshToken/i;
- function text(value){return String(value).replace(/\bBearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]+/gi,'Bearer [REDACTED]').replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,'[REDACTED_JWT]').replace(/(["']?(?:authorization|cookie|password|secret|token|session(?:id)?|access[_-]?token|refresh[_-]?token|bearerToken|api[_-]?key)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)/gi,'$1[REDACTED]');}
- function redact(input){const seen=new WeakSet();function visit(v,key='',depth=0){if(sensitive.test(key))return '[REDACTED]';if(typeof v==='string')return text(v).slice(0,2000);if(v==null||typeof v!=='object')return typeof v==='function'?'[Function]':v;if(depth>8)return '[Depth]';if(seen.has(v))return '[Circular]';seen.add(v);if(v instanceof Error)return {name:v.name,message:text(v.message),stack:text(v.stack||'').slice(0,2000)};if(Array.isArray(v))return v.slice(0,80).map(x=>visit(x,'',depth+1));return Object.fromEntries(Object.entries(v).slice(0,80).map(([k,x])=>[k,visit(x,k,depth+1)]));}try{return visit(input);}catch{return '[Unserializable]';}}
+ const sensitive=/^sid$|authorization|cookie|(?:^|[_-])(?:token|jwt|session(?:[_-]?id)?|password|secret|api[_-]?key)(?:$|[_-])|(?:bearer|access|refresh|auth|id|api|csrf|xsrf)[_-]?token|client[_-]?secret/i;
+ const headers=/(^|[\s,])((?:set-cookie|cookie|proxy-authorization|authorization)[ \t]*:[ \t]*)[^\r\n]*/gi;
+ const fields=/(\b(?:authorization|cookie|password|secret|token|jwt|session(?:[_-]?id)?|sid|(?:bearer|access|refresh|auth|id|api|csrf|xsrf)[_-]?token|client[_-]?secret|api[_-]?key)["']?\s*[:=]\s*)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|"[^\r\n]*|'[^\r\n]*|\[REDACTED\]|[^\s,;}&\]]+)/gi;
+ function text(value){
+  return String(value).replace(headers,'$1$2[REDACTED]')
+   .replace(/\bBearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]+/gi,'Bearer [REDACTED]')
+   .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,'[REDACTED_JWT]')
+   .replace(fields,(_,label,raw)=>label+((raw[0]==='"'||raw[0]==="'")?raw[0]+'[REDACTED]'+raw[0]:'[REDACTED]'));
+ }
+ function redact(input){
+  const seen=new WeakSet();let remaining=500;
+  function visit(v,key='',depth=0){
+   if(sensitive.test(key))return '[REDACTED]';
+   if(--remaining<0)return '[Truncated]';
+   if(typeof v==='string')return text(v).slice(0,2000);
+   if(typeof v==='bigint')return String(v).slice(0,2000);
+   if(typeof v==='symbol')return '[Symbol]';
+   if(v==null||typeof v!=='object')return typeof v==='function'?'[Function]':v;
+   if(depth>8)return '[Depth]';
+   if(seen.has(v))return '[Circular]';
+   seen.add(v);
+   if(v instanceof Error)return {name:text(v.name).slice(0,200),message:text(v.message).slice(0,2000),stack:text(v.stack||'').slice(0,2000)};
+   if(Array.isArray(v)){
+    if(v.length===2&&typeof v[0]==='string'&&sensitive.test(v[0]))return [text(v[0]).slice(0,200),'[REDACTED]'];
+    return v.slice(0,80).map(x=>visit(x,'',depth+1));
+   }
+   return Object.fromEntries(Object.entries(v).slice(0,80).map(([k,x])=>[k,visit(x,k,depth+1)]));
+  }
+  try{return visit(input);}catch{return '[Unserializable]';}
+ }
+ const diagnosticLimit=64*1024;
+ function diagnosticMessage(value){
+  if(value==null)return '';
+  if(typeof value!=='string')return diagnosticMessage(JSON.stringify(redact(value)));
+  if(value.length>diagnosticLimit)return '[Diagnostic message exceeds size limit]';
+  const raw=value.trimStart();
+  const frame=raw.match(/^\d+(?:\/[^,]*,)?(?=[\[{])/)?.[0]||'';
+  const body=raw.slice(frame.length);
+  if(body.startsWith('{')||body.startsWith('[')){
+   try{return frame+JSON.stringify(redact(JSON.parse(body)));}catch{}
+  }
+  return text(value);
+ }
+ function diagnosticRows(entries,{network=false,limit=2000}={}){
+  if(!Array.isArray(entries))return [];
+  const label=(value,max)=>typeof value==='string'?text(value).slice(0,max):'';
+  return entries.slice(-limit).flatMap(row=>{
+   if(!row||typeof row!=='object'||Array.isArray(row))return [];
+   const timestamp=label(row.timestamp??row.ts,64);
+   const message=diagnosticMessage(row.message??row.raw??row.args??row.msg);
+   const id=Number.isSafeInteger(row.id)&&row.id>0?{id:row.id}:{};
+   if(network)return [{...id,timestamp,direction:row.direction==='sent'?'sent':'received',message}];
+   return [{...id,timestamp,message,level:label(row.level,40)||'info',category:label(row.category,40),source:label(row.source,80)}];
+  });
+ }
+ function errorRows(entries){
+  if(!Array.isArray(entries))return [];
+  return entries.slice(-200).flatMap(entry=>{
+   if(!entry||typeof entry!=='object'||Array.isArray(entry))return [];
+   const safe=redact(entry);
+   if(!safe||typeof safe!=='object')return [];
+   if(JSON.stringify(safe).length<=8192)return [safe];
+   return [{timestamp:safe.timestamp,source:safe.source,message:safe.message,stack:safe.stack,context:'[Truncated]'}];
+  });
+ }
  function create({scope=()=>null,now=()=>Date.now(),sink=()=>{}}={}){
   let key=null,entries=[],pending=null,flight=null;const stats={accepted:0,persisted:0,coalesced:0,discarded:0};
   function drain(){if(flight)return flight;const run=async()=>{while(pending){const payload=pending;pending=null;const s=scope();if(s?.accountId!==payload.accountId||s.documentId!==payload.documentId){++stats.discarded;continue;}try{await sink(payload);++stats.persisted;}catch{++stats.discarded;}}};flight=Promise.resolve().then(run).finally(()=>{flight=null;if(pending)void drain();});flight.catch(()=>{});return flight;}
@@ -10,14 +72,17 @@
    const current=scope();if(!current?.documentId||!current?.accountId)return;
    const nextKey=current.accountId+':'+current.documentId;if(nextKey!==key){key=nextKey;entries=[];}
    if(!/^[a-z][a-z0-9.-]{0,63}$/.test(code))return;
-   const at=now(),previous=entries.at(-1),safeMessage=text(message).slice(0,240),safeData=redact(data),safeLevel=['info','warn','error','debug'].includes(level)?level:'info';
-   if(previous?.code===code&&previous.level===safeLevel&&previous.message===safeMessage&&JSON.stringify(previous.data)===JSON.stringify(safeData)&&at-previous.at<1000)return;
-   entries=entries.filter(x=>x.at>at-8*3600000).slice(-119);
+   const at=now(),previous=entries.at(-1),safeMessage=text(message).slice(0,240),scrubbed=redact(data),safeLevel=['info','warn','error','debug'].includes(level)?level:'info';
+   const encoded=JSON.stringify(scrubbed);
+   const safeData=encoded?.length>8192?'[Truncated]':scrubbed;
+   if(previous?.code===code&&previous.level===safeLevel&&previous.message===safeMessage&&at>=previous.at&&at-previous.at<1000&&JSON.stringify(previous.data)===JSON.stringify(safeData))return;
+   entries=entries.filter(x=>x.at<=at&&x.at>at-8*3600000).slice(-119);
    entries.push({at,code,level:safeLevel,message:safeMessage,data:safeData});++stats.accepted;
    const payload={accountId:current.accountId,documentId:current.documentId,entries:entries.map(x=>({...x}))};
    if(pending)++stats.coalesced;pending=payload;void drain();
   }
-  return Object.freeze({log,flush:async()=>{while(flight||pending){if(!flight)drain();await flight;}},snapshot:()=>entries.map(x=>({...x})),stats:()=>({...stats})});
+  function snapshot(){const current=scope();return current?.accountId&&current?.documentId&&current.accountId+':'+current.documentId===key?entries.map(x=>({...x})):[];}
+  return Object.freeze({log,flush:async()=>{while(flight||pending){if(!flight)drain();await flight;}},snapshot,stats:()=>({...stats})});
  }
- root.Cor3RunLog=Object.freeze({text,redact,create});
+ root.Cor3RunLog=Object.freeze({text,redact,diagnosticMessage,diagnosticRows,errorRows,create});
 })(globalThis);

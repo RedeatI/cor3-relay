@@ -10,8 +10,9 @@ An independent public fork of **SaltApocalypse/cor3-helper**, originally based
 on **Femtoce11/cor3-helper**. Upstream history and copyright notices are retained.
 This is not an official COR3 or Salta release.
 
-Relay **2.3.8** lives in [`relay/`](relay/README.md). The upstream **2.0.5**
-TypeScript rewrite remains in `src/` as a separately buildable reference.
+The Relay runtime lives in [`relay/`](relay/README.md), with its source version
+recorded in [`relay/package.json`](relay/package.json). The TypeScript reference
+in `src/` is based on upstream **2.0.5** and builds separately.
 The [architecture decision](docs/architecture/relay-runtime-import.md) explains
 the compatibility boundary and remaining technical debt. Only **Chrome and
 Edge** distributions are published here.
@@ -34,9 +35,11 @@ changing the path or uninstalling can separate or remove saved configuration.
 No personal profiles, account data, logs or extension signing keys are included.
 Publishing this source does not update existing installations.
 
-## Relay 2.3
+## Relay 2.4
 
-[2.3.8 release notes](relay/RELEASE-2.3.8.md)
+[Download Chrome and Edge from GitHub Releases](https://github.com/RedeatI/cor3-relay/releases)
+
+[2.4.0 release notes](relay/RELEASE-2.4.0.md) · [2.3.8 release notes](relay/RELEASE-2.3.8.md)
 
 - Account/document isolation, persistent browser-account binding and serialized
   settings writes. Explicit off values remain authoritative.
@@ -50,11 +53,12 @@ Publishing this source does not update existing installations.
 - Coalesced reads, compact summaries, bounded log persistence, correlated progress
   and responsive in-page controls.
 
-2.1.1 adds a remembered **CN / EN** choice at the end of the toolbar popup,
-reuses fresh C3 reads and displays hardware comparisons, software abilities and
-resource demands. Selected 2.0.5 job-claim, decrypt-analysis, plan-cache and slow
-loadout fixes are adapted alongside scoped Simple Decrypt improvements from
-1.11.0n. See the [review](relay/UPSTREAM-REVIEW.md).
+- C3, the toolbar and the sidebar follow the game's selected language. Seven
+  languages are supported, with English used until the game language is known.
+- Manage mercenary and drone expeditions independently, use goal-based selection
+  within confirmed budgets, and switch between saved loadouts from C3.
+
+See the [upstream review](relay/UPSTREAM-REVIEW.md) for adaptations from the parent project.
 
 Tests use isolated fixtures and production functions. They do not prove live
 rewards, real CPU/FPS improvements, long background operation or OS sleep recovery.

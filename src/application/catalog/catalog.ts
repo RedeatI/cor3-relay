@@ -65,11 +65,8 @@ export function buildCatalog(source: CatalogSource): ItemCatalog {
 function stable(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(stable);
     if (value && typeof value === 'object') {
-        const result: Record<string, unknown> = {};
-        for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-            result[key] = stable((value as Record<string, unknown>)[key]);
-        }
-        return result;
+        const record = value as Record<string, unknown>;
+        return Object.fromEntries(Object.keys(record).sort().map((key) => [key, stable(record[key])]));
     }
     return value;
 }

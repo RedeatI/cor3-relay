@@ -10,19 +10,18 @@ export class ChromeTabMarketDataAdapter implements MarketSnapshotPort {
 
     constructor(private readonly tabs: TabMessagePort) {}
 
-    fetchMarket(marketId: string): Promise<Result<RawMarketSnapshot, GameError>> {
-        const existing = this.pending.get(marketId);
-        if (existing) return existing;
-        const pending = this.readMarket(marketId);
-        this.pending.set(marketId, pending);
-        return pending.finally(() => {
-            if (this.pending.get(marketId) === pending) this.pending.delete(marketId);
-        });
-    }
-
-    private async readMarket(marketId: string): Promise<Result<RawMarketSnapshot, GameError>> {
+    async fetchMarket(marketId: string): Promise<Result<RawMarketSnapshot, GameError>> {
         const tabId = await this.tabs.findCor3Tab();
         if (tabId === null) return err({ code: 'NO_COR3_TAB', message: 'No cor3.gg tab found' });
+        const key = `${tabId}:${marketId}`;
+        const existing = this.pending.get(key);
+        if (existing) return existing;
+        const pending = this.readMarket(tabId, marketId).finally(() => this.pending.delete(key));
+        this.pending.set(key, pending);
+        return pending;
+    }
+
+    private async readMarket(tabId: number, marketId: string): Promise<Result<RawMarketSnapshot, GameError>> {
         try {
             const response = await this.tabs.send(tabId, { type: 'V2_FETCH_MARKET', marketId });
             if (!response || typeof response !== 'object') {

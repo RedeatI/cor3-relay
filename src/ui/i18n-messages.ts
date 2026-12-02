@@ -454,6 +454,7 @@ export const ZH_MESSAGES: Readonly<Record<string, string>> = {
     'Inspected page storage': '被检查页面存储',
     'Offline log viewer': '离线日志查看器',
     'Import JSON': '导入 JSON',
+    'Choose a log file up to 8 MiB.': '请选择不超过 8 MiB 的日志文件。',
     'Choose a DevTools JSON export to inspect it offline.': '选择一个 DevTools JSON 导出文件进行离线查看。',
     'Logs': '日志',
     'Filter': '筛选',

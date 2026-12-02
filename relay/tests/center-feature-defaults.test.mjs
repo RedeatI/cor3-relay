@@ -2,9 +2,9 @@ import test from 'node:test';import assert from 'node:assert/strict';import vm f
 const src=readFileSync(new URL('../extension/center-feature-defaults.js',import.meta.url),'utf8');
 const account='FREEL_FF000009-0009',other='FREEL_FF00000A-000A',prefix='center:'+account+':';
 function fixture(){const data={},writes=[];const storage={async get(keys){return Object.fromEntries((typeof keys==='string'?[keys]:keys).filter(k=>k in data).map(k=>[k,data[k]]))},async set(values){writes.push({...values});Object.assign(data,values)}};const c={};vm.runInNewContext(src,c);return{data,writes,create:()=>c.Cor3CenterFeatureDefaultsFactory.create(storage)}}
-test('upgrade enables only Daily and Markets for this verified account and preserves every other setting',async()=>{
+test('first binding preserves saved Daily and Markets choices even without a migration marker',async()=>{
  const f=fixture();Object.assign(f.data,{[prefix+'autoUpdateMarkets']:false,[prefix+'autoDailyHackEnabled']:false,[prefix+'autoJobSolverEnabled']:false,[prefix+'autoIceWallEnabled']:false,['center:'+other+':autoDailyHackEnabled']:false,helperMode:true});
- await f.create().apply(account,async()=>{});assert.equal(f.data[prefix+'autoUpdateMarkets'],true);assert.equal(f.data[prefix+'autoDailyHackEnabled'],true);
+ await f.create().apply(account,async()=>{});assert.equal(f.data[prefix+'autoUpdateMarkets'],false);assert.equal(f.data[prefix+'autoDailyHackEnabled'],false);
  assert.equal(f.data[prefix+'autoJobSolverEnabled'],false);assert.equal(f.data[prefix+'autoIceWallEnabled'],false);assert.equal(f.data.helperMode,true);assert.equal(f.data['center:'+other+':autoDailyHackEnabled'],false);assert.equal(f.writes.length,1);
 });
 test('page/background recreation preserves enabled values and does not rewrite a later manual off',async()=>{
@@ -17,4 +17,14 @@ test('unverified or changed page cannot initialize any settings',async()=>{
 });
 test('concurrent startup calls commit defaults once',async()=>{
  const f=fixture(),defaults=f.create();await Promise.all([defaults.apply(account,async()=>{}),defaults.apply(account,async()=>{})]);assert.equal(f.writes.length,1);
+});
+
+test('defaults initialize only missing switches and leave the global pause alone',async()=>{
+ const f=fixture(),daily=prefix+'autoDailyHackEnabled',markets=prefix+'autoUpdateMarkets';
+ Object.assign(f.data,{[markets]:false,helperMode:true});
+ await f.create().apply(account,async()=>{});
+ assert.equal(f.data[daily],true);
+ assert.equal(f.data[markets],false);
+ assert.equal(f.data.helperMode,true);
+ assert.deepEqual(Object.keys(f.writes[0]).sort(),[daily,prefix+'featureDefaultsDailyMarketsV1'].sort());
 });

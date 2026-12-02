@@ -94,7 +94,7 @@
           window.removeEventListener("message", handler);
         }
         function handler(evt) {
-          if (evt.data?.type !== eventType || (predicate && !predicate(evt.data))) return;
+          if (evt.source !== window || evt.origin !== location.origin || evt.data?.type !== eventType || (predicate && !predicate(evt.data))) return;
           cleanup();
           if (abortFlagFn?.()) reject(new Error("Aborted"));
           else resolve(evt.data);
@@ -117,8 +117,9 @@
   function createLogger(prefix, messageType) {
     return function log2(msg, level) {
       level = level || "info";
-      console.log(prefix, msg);
-      window.postMessage({ type: messageType, msg, level }, "*");
+      const safe = globalThis.Cor3RunLog?.diagnosticMessage(msg) ?? "[Diagnostic redaction unavailable]";
+      console.log(prefix, safe);
+      window.postMessage({ type: messageType, msg: safe, level }, location.origin);
     };
   }
 
@@ -183,6 +184,7 @@
         await new Promise(function(resolve, reject) {
           var done = false;
           function onEvent(evt) {
+            if (evt.source !== window || evt.origin !== location.origin) return;
             if (evt.data && evt.data.type === "COR3_AUTOJOB_SAI_UPDATE") {
               if (!done) {
                 done = true;
@@ -238,7 +240,7 @@
       if (saiUpdateReceived) {
         logFn("Hack completed (SAI update)", "success");
       } else if (canPollClose && !isHackMinigameOpen()) {
-        logFn("Hack completed (minigame closed)", "success");
+        logFn("Minigame closed; waiting for the game status.", "info");
       }
       if (isHackMinigameOpen()) {
         logFn("Waiting for hack minigame dialog to close...");
@@ -305,24 +307,25 @@
 
   // src/shared/server-map.js
   function ServerMap() {
-    this._servers = {};
-    this._adjacency = {};
+    this._servers = Object.create(null);
+    this._adjacency = Object.create(null);
     this._homeId = null;
     this._ready = false;
-    this._pathCache = {};
+    this._pathCache = Object.create(null);
     this._serverPriority = null;
   }
   ServerMap.prototype.update = function(mapData) {
     if (!mapData || !mapData.servers || !mapData.connections) return;
-    this._servers = {};
-    this._adjacency = {};
-    this._pathCache = {};
+    this._servers = Object.create(null);
+    this._adjacency = Object.create(null);
+    this._pathCache = Object.create(null);
     this._serverPriority = null;
     this._homeId = null;
     var servers = Array.isArray(mapData.servers) ? mapData.servers : [];
     var connections = Array.isArray(mapData.connections) ? mapData.connections : [];
     for (var i = 0; i < servers.length; i++) {
       var s = servers[i];
+      if (typeof s?.id !== "string" || !s.id || Object.hasOwn(this._servers, s.id)) continue;
       this._servers[s.id] = {
         id: s.id,
         name: s.serverName,
@@ -351,6 +354,7 @@
     }
     for (var j = 0; j < connections.length; j++) {
       var c = connections[j];
+      if (typeof c?.serverA !== "string" || typeof c?.serverB !== "string") continue;
       if (this._adjacency[c.serverA] && this._adjacency[c.serverB]) {
         this._adjacency[c.serverA].push({ targetId: c.serverB, connectionId: c.id, isHidden: !!c.isHidden });
         this._adjacency[c.serverB].push({ targetId: c.serverA, connectionId: c.id, isHidden: !!c.isHidden });
@@ -388,7 +392,7 @@
     var cacheKey = targetId + "|" + (skipMaintenance ? "sm:" + maintFp : "all");
     if (this._pathCache[cacheKey]) return this._pathCache[cacheKey];
     var allPaths = [];
-    var visited = {};
+    var visited = Object.create(null);
     var self = this;
     function dfs(currentId, path) {
       if (currentId === targetId) {
@@ -506,7 +510,7 @@
     return idx >= 0 ? idx : priority.length;
   };
   ServerMap.prototype.getMaintenanceInfo = function() {
-    var info = {};
+    var info = Object.create(null);
     for (var id in this._servers) {
       var s = this._servers[id];
       info[id] = {
@@ -519,7 +523,7 @@
     return info;
   };
   ServerMap.prototype.getServerTypeMap = function() {
-    var map = {};
+    var map = Object.create(null);
     for (var id in this._servers) {
       var s = this._servers[id];
       map[id] = {
@@ -544,7 +548,7 @@
     this._adjacency = json.adjacency || {};
     this._homeId = json.homeId || null;
     this._ready = !!json.ready;
-    this._pathCache = {};
+    this._pathCache = Object.create(null);
     this._serverPriority = null;
   };
   ServerMap.prototype.getPathForServer = function(serverName) {
@@ -845,6 +849,7 @@
   var SERVER_PRIORITY = FALLBACK_SERVER_PRIORITY;
   var SERVER_PATH_MAP = FALLBACK_PATH_MAP;
   window.addEventListener("message", function(evt) {
+    if (evt.source !== window || evt.origin !== location.origin) return;
     if (evt.data && evt.data.type === "COR3_WS_MAP_DATA" && evt.data.servers) {
       serverMap.update({ servers: evt.data.servers, connections: evt.data.connections || [] });
     }
@@ -1116,6 +1121,7 @@
     var fullDataPromise = new Promise(function(resolve) {
       var t;
       function onFullMap(evt) {
+        if (evt.source !== window || evt.origin !== location.origin || state.abortFlag || !masterAllowed()) return;
         if (evt.data && evt.data.type === "COR3_WS_MAP_DATA" && evt.data.servers) {
           window.removeEventListener("message", onFullMap);
           clearTimeout(t);
@@ -1474,7 +1480,7 @@
         }
       }, timeoutMs);
       function onDesktopFile(evt) {
-        if (!evt.data || done) return;
+        if (evt.source !== window || evt.origin !== location.origin || !evt.data || done || state.abortFlag || !masterAllowed()) return;
         if (evt.data.type === "COR3_AUTOJOB_DESKTOP_FILE" && evt.data.error) {
           done = true;
           cleanup();
@@ -1482,7 +1488,7 @@
         }
       }
       function onMinigame(evt) {
-        if (!evt.data || done) return;
+        if (evt.source !== window || evt.origin !== location.origin || !evt.data || done || state.abortFlag || !masterAllowed()) return;
         if (evt.data.type === "COR3_AUTOJOB_MINIGAME_LOCKED") {
           done = true;
           cleanup();
@@ -1519,12 +1525,15 @@
     return await new Promise(function(resolve) {
       var timer;
       function endpointHandler(evt) {
+        if (evt.source !== window || evt.origin !== location.origin) return;
         if (evt.data && evt.data.type === "COR3_WS_ENDPOINT_RESULT") {
+          const responseServer = evt.data.serverId ?? evt.data.data?.serverId;
+          if (responseServer != null && responseServer !== serverId) return;
           cleanup();
           if (evt.data.success === false && evt.data.error && (evt.data.error.message === "no-path-to-server" || evt.data.error.message === "server-in-maintenance")) {
             resolve({ ok: false, unreachable: true, errorMsg: evt.data.error.message });
           } else {
-            resolve({ ok: true, data: evt.data });
+            resolve({ ok: evt.data.success === true && !evt.data.error, data: evt.data });
           }
         }
         if (evt.data && (evt.data.type === "COR3_WS_DARK_MARKET_UNREACHABLE" || evt.data.type === "COR3_WS_SOYUZ_MARKET_UNREACHABLE" || evt.data.type === "COR3_WS_USOL_MARKET_UNREACHABLE")) {
@@ -1539,7 +1548,7 @@
       window.addEventListener("message", endpointHandler);
       timer = safeTimeout(function() {
         window.removeEventListener("message", endpointHandler);
-        resolve({ ok: true, timeout: true });
+        resolve({ ok: false, timeout: true });
       }, 1e4);
     });
   }
@@ -1549,6 +1558,7 @@
       log("Endpoint already set to " + endpointLabel + " \u2014 skipping duplicate set.endpoint");
       return;
     }
+    state._lastEndpointServerId = null;
     await fetchMapData(true);
     log("Setting endpoint to " + endpointLabel);
     var raceResult = await _sendSetEndpoint(serverId);
@@ -1601,6 +1611,7 @@
           var intermediate = currentPath[pi];
           log("\u26A1 Path-through: setting endpoint to " + intermediate.name + " (" + (pi + 1) + "/" + (currentPath.length - 1) + ")");
           var intResult = await _sendSetEndpoint(intermediate.id);
+          if (!intResult.ok && !intResult.unreachable) throw new Error("Endpoint change was not confirmed for " + intermediate.name);
           if (intResult.unreachable) {
             otherPathFailure = true;
             var intMsg = intermediate.name + " unreachable on this path";
@@ -1628,10 +1639,11 @@
         if (pathFailed) continue;
         log("\u26A1 Path-through complete \u2014 retrying endpoint to target server");
         raceResult = await _sendSetEndpoint(serverId);
-        if (!raceResult.unreachable) {
+        if (raceResult.ok) {
           pathThroughSuccess = true;
           break;
         }
+        if (!raceResult.unreachable) throw new Error("Endpoint change was not confirmed for " + endpointLabel);
         otherPathFailure = true;
         if (raceResult.errorMsg === "server-in-maintenance") {
           var maintCheck = serverMap.isReady() ? serverMap.getServer(serverId) : null;
@@ -1652,11 +1664,13 @@
         throw new Error(endpointLabel + " still unreachable after " + triedPathCount + " path attempt(s)");
       }
     }
-    if (raceResult.timeout) {
-      log("Endpoint set timeout (may already be set)", "warn");
-    }
+    if (!raceResult.ok) throw new Error("Endpoint change was not confirmed for " + endpointLabel);
     state._lastEndpointServerId = serverId;
     await delay(humanDelay());
+  }
+  async function confirmLoginReceipt() {
+    const receipt = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 10000).catch(() => null);
+    if (receipt?.data?.success !== true || receipt.error) throw new Error("Login outcome was not confirmed.");
   }
   async function stepLogin(serverId) {
     var serverLabel = getServerNameById(serverId) || serverId;
@@ -1753,22 +1767,16 @@
         } catch (e) {
           log("Hack start event timed out \u2014 checking if hack already completed...", "warn");
           sendCmd("get.login.status", { serverId });
-          try {
-            var fallbackLogin = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4);
-            if (fallbackLogin.data && fallbackLogin.data.activeAccesses && fallbackLogin.data.activeAccesses.length > 0) {
-              var fbAccess = fallbackLogin.data.activeAccesses[0];
-              var fbAccessId = fbAccess.id;
-              var fbType = fbAccess.accessType || fbAccess.type || "unknown";
-              log("Hack already completed (found " + fbType + " access after timeout) \u2014 logging in", "success");
-              sendCmd("login.with-access", { serverId, accessGrantId: fbAccessId });
-              try {
-                await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-              } catch (e2) {
-              }
-              await delay(humanDelay());
-              return;
-            }
-          } catch (e2) {
+          var fallbackLogin = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4).catch(() => null);
+          if (fallbackLogin?.data?.activeAccesses?.length) {
+            var fbAccess = fallbackLogin.data.activeAccesses[0];
+            var fbAccessId = fbAccess.id;
+            var fbType = fbAccess.accessType || fbAccess.type || "unknown";
+            log("Found " + fbType + " access after timeout; awaiting login confirmation");
+            sendCmd("login.with-access", { serverId, accessGrantId: fbAccessId });
+            await confirmLoginReceipt();
+            await delay(humanDelay());
+            return;
           }
           if (hackAttempt < MAX_HACK_ATTEMPTS) {
             log("Hack timed out \u2014 will retry", "warn");
@@ -1780,22 +1788,16 @@
         if (hackResult.error) {
           log("Hack returned error: " + friendlyError(hackResult.error.message || JSON.stringify(hackResult.error)) + " \u2014 checking access...", "warn");
           sendCmd("get.login.status", { serverId });
-          try {
-            var errLogin = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4);
-            if (errLogin.data && errLogin.data.activeAccesses && errLogin.data.activeAccesses.length > 0) {
-              var errAccess = errLogin.data.activeAccesses[0];
-              var errAccessId = errAccess.id;
-              var errType = errAccess.accessType || errAccess.type || "unknown";
-              log("Already have " + errType + " access despite hack error \u2014 logging in", "success");
-              sendCmd("login.with-access", { serverId, accessGrantId: errAccessId });
-              try {
-                await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-              } catch (e2) {
-              }
-              await delay(humanDelay());
-              return;
-            }
-          } catch (e2) {
+          var errLogin = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4).catch(() => null);
+          if (errLogin?.data?.activeAccesses?.length) {
+            var errAccess = errLogin.data.activeAccesses[0];
+            var errAccessId = errAccess.id;
+            var errType = errAccess.accessType || errAccess.type || "unknown";
+            log("Found " + errType + " access after an error; awaiting login confirmation");
+            sendCmd("login.with-access", { serverId, accessGrantId: errAccessId });
+            await confirmLoginReceipt();
+            await delay(humanDelay());
+            return;
           }
           var hackErrMsg = hackResult.error.message || JSON.stringify(hackResult.error);
           if (hackErrMsg.indexOf("sai-no-hack-software") >= 0 || hackErrMsg.indexOf("sai-hack-impossible") >= 0) {
@@ -1847,10 +1849,7 @@
             var aid = postHackAccess.id;
             var postHackType = postHackAccess.accessType || postHackAccess.type || "unknown";
             sendCmd("login.with-access", { serverId, accessGrantId: aid });
-            try {
-              await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-            } catch (e) {
-            }
+            await confirmLoginReceipt();
             loggedIn = true;
             log("Logged in to " + serverLabel + " (" + postHackType + ")", "success");
             break;
@@ -1879,6 +1878,7 @@
     log("Taking job: " + jobLabel(job));
     var depositPaid = 0;
     var depositHandler = function(evt) {
+      if (evt.source !== window || evt.origin !== location.origin || state.abortFlag || !masterAllowed()) return;
       if (evt.data && evt.data.type === "COR3_AUTOJOB_PROFILE_CREDITS" && evt.data.data) {
         if (evt.data.data.amount < 0) {
           depositPaid = Math.abs(evt.data.data.amount);
@@ -1888,66 +1888,66 @@
     window.addEventListener("message", depositHandler);
     var capturedFileInfo = null;
     var fileHandler = function(evt) {
+      if (evt.source !== window || evt.origin !== location.origin || state.abortFlag || !masterAllowed()) return;
       if (evt.data && evt.data.type === "COR3_AUTOJOB_DESKTOP_FILE" && evt.data.data && evt.data.data.file) {
         var fileData = evt.data.data.file;
+        if (!job.jobId || (fileData.jobId ?? evt.data.data.jobId) !== job.jobId) return;
         capturedFileInfo = fileData;
         log("Captured file info: " + fileData.name + " (id: " + fileData.id + ")");
         // A file event may belong to another folder; discover Downloads by its own options.
       }
     };
     window.addEventListener("message", fileHandler);
-    sendCmd("job.take", { marketId: job.marketId, jobId: job.jobId });
     try {
-      var result = await waitForEvent("COR3_AUTOJOB_JOB_TAKEN", 1e4);
-      if (result.error) {
+      try {
+        sendCmd("job.take", { marketId: job.marketId, jobId: job.jobId });
+        var result = await waitForEvent("COR3_AUTOJOB_JOB_TAKEN", 1e4);
+        if (result.error) throw new Error("Job take error: " + friendlyError(result.error.message || JSON.stringify(result.error)));
+      } catch (e) {
+        throw new Error("Failed to take job: " + e.message);
+      } finally {
         window.removeEventListener("message", depositHandler);
-        window.removeEventListener("message", fileHandler);
-        throw new Error("Job take error: " + friendlyError(result.error.message || JSON.stringify(result.error)));
       }
-    } catch (e) {
-      window.removeEventListener("message", depositHandler);
-      window.removeEventListener("message", fileHandler);
-      throw new Error("Failed to take job: " + e.message);
-    }
-    window.removeEventListener("message", depositHandler);
-    if (depositPaid > 0) {
-      job.depositPaid = depositPaid;
-      log("Job taken (deposit: " + depositPaid + " credits)", "success");
-    } else {
-      log("Job taken successfully", "success");
-    }
-    await delay(humanDelay());
-    log("Refreshing market data for job conditions...");
-    sendCmd("get.jobs", { marketId: job.marketId });
-    var updatedConditions = await new Promise(function(resolve) {
-      var timer;
-      function handler(evt) {
-        if (evt.data && (evt.data.type === "COR3_WS_MARKET" || evt.data.type === "COR3_WS_DARK_MARKET" || evt.data.type === "COR3_WS_SOYUZ_MARKET" || evt.data.type === "COR3_WS_USOL_MARKET")) {
-          var md = evt.data.market;
-          if (md && md.recentJobs) {
-            var rj = md.recentJobs.find(function(j) {
-              return j.id === job.jobId;
-            });
-            if (rj) {
-              cleanup();
-              resolve(rj);
-              return;
+      if (depositPaid > 0) {
+        job.depositPaid = depositPaid;
+        log("Job taken (deposit: " + depositPaid + " credits)", "success");
+      } else {
+        log("Job taken successfully", "success");
+      }
+      await delay(humanDelay());
+      log("Refreshing market data for job conditions...");
+      sendCmd("get.jobs", { marketId: job.marketId });
+      var updatedConditions = await new Promise(function(resolve) {
+        var timer;
+        function handler(evt) {
+          if (evt.source !== window || evt.origin !== location.origin || state.abortFlag || !masterAllowed()) return;
+          if (evt.data && (evt.data.type === "COR3_WS_MARKET" || evt.data.type === "COR3_WS_DARK_MARKET" || evt.data.type === "COR3_WS_SOYUZ_MARKET" || evt.data.type === "COR3_WS_USOL_MARKET")) {
+            var md = evt.data.market;
+            if (Array.isArray(md?.recentJobs)) {
+              var rj = md.recentJobs.find(function(j) {
+                return j?.id === job.jobId;
+              });
+              if (rj) {
+                cleanup();
+                resolve(rj);
+              }
             }
           }
         }
-      }
-      function cleanup() {
-        window.removeEventListener("message", handler);
-        safeClearTimeout(timer);
-      }
-      window.addEventListener("message", handler);
-      timer = safeTimeout(function() {
-        window.removeEventListener("message", handler);
-        resolve(null);
-      }, 5e3);
-    });
-    window.removeEventListener("message", fileHandler);
-    if (capturedFileInfo) {
+        function cleanup() {
+          window.removeEventListener("message", handler);
+          safeClearTimeout(timer);
+        }
+        window.addEventListener("message", handler);
+        timer = safeTimeout(function() {
+          cleanup();
+          resolve(null);
+        }, 5e3);
+      });
+    } finally {
+      window.removeEventListener("message", fileHandler);
+    }
+    if (capturedFileInfo && !job.fileInfo) {
       job.fileInfo = capturedFileInfo;
     }
     if (updatedConditions) {
@@ -1965,7 +1965,7 @@
     var earnedCredits = 0;
     var earnedRenown = 0;
     var profileHandler = function(evt) {
-      if (!evt.data) return;
+      if (evt.source !== window || evt.origin !== location.origin || !evt.data || state.abortFlag || !masterAllowed()) return;
       if (evt.data.type === "COR3_AUTOJOB_PROFILE_PROGRESS" && evt.data.data) {
         earnedRenown = evt.data.data.amount || 0;
       }
@@ -1973,7 +1973,6 @@
         earnedCredits = evt.data.data.amount || 0;
       }
     };
-    window.addEventListener("message", profileHandler);
     if (getMarketNameById(job.marketId) === "D4RK") {
       await stepSetEndpoint(DARK_MARKET_SERVER_ID);
     } else if (getMarketNameById(job.marketId) === "SOYUZ") {
@@ -1983,14 +1982,14 @@
     }
     var completeRetries = 0;
     var MAX_COMPLETE_RETRIES = 2;
-    while (true) {
-      sendCmd("job.complete", { marketId: job.marketId, jobId: job.jobId });
-      try {
+    window.addEventListener("message", profileHandler);
+    try {
+      while (true) {
+        sendCmd("job.complete", { marketId: job.marketId, jobId: job.jobId });
         var result = await waitForEvent("COR3_AUTOJOB_JOB_COMPLETED", 2e4);
         if (result.error) {
           var errMsg = result.error.message || "";
           if (errMsg.indexOf("not found") >= 0) {
-            window.removeEventListener("message", profileHandler);
             log("Job not found (stale ID) \u2014 skipping this job", "error");
             throw new Error("job-not-found");
           }
@@ -2005,12 +2004,10 @@
             await delay(500);
             continue;
           }
-          window.removeEventListener("message", profileHandler);
           var friendlyMsg = friendlyError(errMsg, result.error.failedConditions) || "Unknown completion error";
           log("Job completion error: " + friendlyMsg, "error");
           throw new Error(errMsg);
         }
-        window.removeEventListener("message", profileHandler);
         var grossCredits = earnedCredits || job.rewardCredits || 0;
         var deposit = job.depositPaid || 0;
         var netCredits = grossCredits - deposit;
@@ -2024,11 +2021,12 @@
           grossCredits,
           deposit
         };
-      } catch (e) {
-        window.removeEventListener("message", profileHandler);
-        log("Job completion timed out: " + e.message, "error");
-        throw e;
       }
+    } catch (e) {
+      log("Job completion was not confirmed: " + e.message, "error");
+      throw e;
+    } finally {
+      window.removeEventListener("message", profileHandler);
     }
   }
   async function stepDiscoverDownloadFolder() {
@@ -2203,11 +2201,12 @@
     return window.Cor3LoadoutAlgorithms.selectDownloaded(window.Cor3LoadoutAlgorithms.folderContents(folderData).files, job,
       {fileId:latestFileId,fileName:latestFileName,serverFileName:serverFileName});
   }
-  function createFileUpdateListener() {
+  function createFileUpdateListener(job) {
     var latestFileId = null;
     var latestFileName = null;
     var handler = function(evt) {
       if (evt.source===window && evt.origin===location.origin && masterAllowed() && !state.abortFlag && evt.data && evt.data.type === "COR3_AUTOJOB_DESKTOP_FILE" && evt.data.data && evt.data.data.file) {
+        if (!job?.jobId || (evt.data.data.file.jobId ?? evt.data.data.jobId) !== job.jobId) return;
         latestFileId = evt.data.data.file.id;
         latestFileName = evt.data.data.file.name;
         log("File updated: " + evt.data.data.file.name + " (new id: " + latestFileId + ")");
@@ -2276,23 +2275,11 @@
   }
   async function solveFileDecryption(job) {
     log("=== File Decryption: " + jobLabel(job) + " ===");
-    var fileListener = createFileUpdateListener();
+    var fileListener = createFileUpdateListener(job);
     try {
       await stepTakeJob(job);
       var earlyReward = await tryEarlyCompletion(job, "decrypt steps");
       if (earlyReward) return earlyReward;
-      var fileInfo = job.fileInfo || null;
-      if (fileListener.fileId && fileInfo) {
-        fileInfo.id = fileListener.fileId;
-      }
-      if (!fileInfo) {
-        var condFile = extractFileInfoFromConditions(job);
-        if (condFile) {
-          fileInfo = condFile;
-          if (fileListener.fileId) fileInfo.id = fileListener.fileId;
-          log("Got file info from conditions: " + condFile.name + " (id: " + condFile.id + ")");
-        }
-      }
       var targetFile = await openFolderAndFindFile(job, fileListener.fileId, fileListener.fileName, null, function(){return {fileId:fileListener.fileId,fileName:fileListener.fileName};});
       return await runDecryptFlow(targetFile.id, targetFile.name, job, targetFile.isEncrypted);
     } finally {
@@ -2371,7 +2358,7 @@
   }
   async function solveDataDownload(job) {
     log("=== Data Download: " + jobLabel(job) + " ===");
-    var fileListener = createFileUpdateListener();
+    var fileListener = createFileUpdateListener(job);
     try {
       await stepTakeJob(job);
       if (!job.serverId) {
@@ -2475,7 +2462,7 @@
       log("Job log not found on server (may already be deleted)", "warn");
       return await stepCompleteJob(job);
     }
-    log("Deleting log seq " + jobLog.seq + ": " + jobLog.message);
+    log("Deleting the matched task log");
     sendCmd("log.delete", { serverId: job.serverId, seq: jobLog.seq });
     try {
       var delResult = await waitForEvent("COR3_AUTOJOB_SAI_LOG_DELETE", 1e4);
@@ -2520,23 +2507,24 @@
       log("Job log not found on server (may already be downloaded)", "warn");
       return await stepCompleteJob(job);
     }
-    log("Downloading log seq " + jobLog.seq + ": " + jobLog.message);
+    log("Downloading the matched task log");
     sendCmd("log.download", { serverId: job.serverId, seq: jobLog.seq });
     try {
       var dlResult = await waitForEvent("COR3_AUTOJOB_SAI_LOG_DOWNLOAD", 1e4);
       if (dlResult.error) {
         log("Log download response: " + friendlyError(dlResult.error.message || JSON.stringify(dlResult.error)), "warn");
+      } else {
+        log("Log download acknowledged", "success");
       }
     } catch (e) {
       log("Log download timed out (may already be downloaded)", "warn");
     }
-    log("Log downloaded", "success");
     await delay(humanDelay());
     return await stepCompleteJob(job);
   }
   async function solveDecryptExtract(job) {
     log("=== Decrypt & Extract: " + jobLabel(job) + " ===");
-    var fileListener = createFileUpdateListener();
+    var fileListener = createFileUpdateListener(job);
     try {
       await stepTakeJob(job);
       if (!job.serverId) {
@@ -2619,20 +2607,12 @@
         }
       }
     }
-    if (filesData.data && filesData.data.files) {
-      jobFile = filesData.data.files.find(function(f) {
-        return f.jobId === job.jobId;
-      });
-      if (!jobFile && targetFileIds.length > 0) {
-        jobFile = filesData.data.files.find(function(f) {
-          return targetFileIds.indexOf(f.fileId) >= 0;
-        });
-      }
-      if (!jobFile) {
-        jobFile = filesData.data.files.find(function(f) {
-          return f.source === "job";
-        });
-      }
+    if (Array.isArray(filesData.data?.files)) {
+      const candidates = filesData.data.files.filter(f => f?.fileId &&
+        (f.jobId ? f.jobId === job.jobId : Array.isArray(targetFileIds) && targetFileIds.includes(f.fileId)));
+      const unique = new Map(candidates.map(f => [f.fileId, f]));
+      if (unique.size > 1) throw new Error("File deletion target is ambiguous.");
+      jobFile = unique.values().next().value;
     }
     if (!jobFile) {
       log("Job file not found on server (may already be deleted)", "warn");
@@ -2685,8 +2665,9 @@
     log("Uploading file: " + uploadFile.name);
     sendCmd("file.upload", { serverId: job.serverId, name: uploadFile.name, sizeMb: 0 });
     try {
-      await waitForEvent("COR3_AUTOJOB_SAI_FILE_UPLOAD", 1e4);
-      log("File upload confirmed by server", "success");
+      const upload = await waitForEvent("COR3_AUTOJOB_SAI_FILE_UPLOAD", 1e4);
+      if (upload.error) log("File upload rejected: " + friendlyError(upload.error.message || upload.error.kind), "warn");
+      else log("File upload acknowledged", "success");
     } catch (e) {
       log("File upload response not received (trying to complete anyway)", "warn");
     }
@@ -2782,6 +2763,14 @@
   }
 
   // src/auto-job-solver/main-loop.js
+  async function refreshJobMarkets() {
+    if (!masterAllowed() || state.abortFlag) return false;
+    const settled = waitForEvent("COR3_ALL_MARKETS_REFRESHED", 30000)
+      .then(result => result.status === "ok", () => false);
+    window.postMessage({ type: "COR3_REFRESH_ALL_MARKETS_SEQ", skipLots: true }, location.origin);
+    return settled;
+  }
+
   async function processQueue() {
     if (state.running) {
       log("Auto Job Solver already running \u2014 ignoring duplicate start", "warn");
@@ -2990,19 +2979,11 @@
             updateTracker();
             saveCompletedResultsIncremental();
             log("Refreshing all market data after stale job detected...");
-            window.postMessage({ type: "COR3_REFRESH_ALL_MARKETS_SEQ", skipLots: true }, "*");
-            await new Promise(function(resolve) {
-              var refreshTimer = setTimeout(resolve, 3e4);
-              function onRefreshDone(evt) {
-                if (evt.data && evt.data.type === "COR3_ALL_MARKETS_REFRESHED") {
-                  window.removeEventListener("message", onRefreshDone);
-                  clearTimeout(refreshTimer);
-                  resolve();
-                }
-              }
-              window.addEventListener("message", onRefreshDone);
-            });
-            log("All market data refreshed \u2014 continuing with remaining jobs");
+            if (await refreshJobMarkets()) {
+              log("All market data refreshed \u2014 continuing with remaining jobs");
+            } else if (masterAllowed() && !state.abortFlag) {
+              log("Market refresh after a stale job was not confirmed.", "warn");
+            }
             state._currentJobRef = null;
             continue;
           }
@@ -3173,23 +3154,11 @@
       });
       window.postMessage({ type: "COR3_AUTOJOB_SAVE_COMPLETED", jobs: completedResults }, "*");
       if (!state.abortFlag && !state.solverSettings.skipFinalRefresh) {
-        await new Promise(function(r) {
-          setTimeout(r, 500);
-        });
+        await delay(500);
+        if (!masterAllowed() || state.abortFlag) return;
         log("Refreshing all markets sequentially...");
-        window.postMessage({ type: "COR3_REFRESH_ALL_MARKETS_SEQ", skipLots: true }, "*");
-        await new Promise(function(resolve) {
-          var timer = setTimeout(resolve, 3e4);
-          function onDone(evt) {
-            if (evt.data && evt.data.type === "COR3_ALL_MARKETS_REFRESHED") {
-              window.removeEventListener("message", onDone);
-              clearTimeout(timer);
-              resolve();
-            }
-          }
-          window.addEventListener("message", onDone);
-        });
-        log("Market refresh complete.");
+        if (await refreshJobMarkets()) log("Market refresh complete.");
+        else if (masterAllowed() && !state.abortFlag) log("Final market refresh was not confirmed.", "warn");
       }
     } catch (queueErr) {
       if (queueErr && queueErr.message !== "Aborted") {
@@ -3203,7 +3172,7 @@
   // src/auto-job-solver/index.js
   (function() {
     window.addEventListener("message", function(event) {
-      if (event.source !== window) return;
+      if (event.source !== window || event.origin !== location.origin) return;
       if (event.data && event.data.type === "COR3_AUTOJOB_START") {
         if (!masterAllowed() || state.running) return;
         state.abortFlag=false;state.runTicket=event.data.runTicket;

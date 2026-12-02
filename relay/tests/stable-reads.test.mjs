@@ -1,24 +1,174 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
 const src=n=>readFileSync(new URL('../extension/'+n,import.meta.url),'utf8');
-function fixture(){let epoch=1,allowed=true,at=0,n=0,transport=true;const listeners=new Set(),timers=new Map(),packets=[],events=[],configured=[];
+function fixture({send,notify,setPending,pickConfig,failUnlisten=false}={}){let epoch=1,allowed=true,at=0,n=0,transport=true;const listeners=new Set(),timers=new Map(),packets=[],events=[],configured=[],marketObservers=[];
  const c=vm.createContext({setTimeout,clearTimeout});vm.runInContext(src('read-runtime.js'),c);
- const emit=d=>{for(const fn of [...listeners])fn(d);};const runtime=c.Cor3ReadRuntimeFactory.create({epoch:()=>epoch,allowed:()=>allowed,listen:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},send:p=>{packets.push(JSON.parse(p.slice(2))[1]);return transport;},configure:(id,marketId)=>{configured.push({id,marketId});return transport;},pickConfig:()=>({locationConfigId:'location',zoneConfigId:'zone',goalId:'goal'}),notify:x=>events.push(x),setTimer:(fn,ms)=>{const id=++n;timers.set(id,{fn,at:at+ms});return id;},clearTimer:id=>timers.delete(id)});
+ const emit=d=>{for(const fn of [...listeners])fn(d);};const runtime=c.Cor3ReadRuntimeFactory.create({epoch:()=>epoch,allowed:()=>allowed,listen:fn=>{listeners.add(fn);return()=>{if(failUnlisten)throw Error('unlisten failed');listeners.delete(fn);};},send:(p,...callbacks)=>{packets.push(JSON.parse(p.slice(2))[1]);if(callbacks[2])marketObservers.push(callbacks[2]);return send?send(p,...callbacks):transport;},configure:(id,marketId)=>{configured.push({id,marketId});return transport;},pickConfig:pickConfig||(()=>({locationConfigId:'location',zoneConfigId:'zone',goalId:'goal'})),notify:x=>{events.push(x);notify?.(x);},setPending,setTimer:(fn,ms)=>{const id=++n;timers.set(id,{fn,at:at+ms});return id;},clearTimer:id=>timers.delete(id)});
  function advance(ms){const end=at+ms;for(let i=0;i<1000;i++){const next=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;const[id,t]=next;timers.delete(id);at=t.at;t.fn();}at=end;}
- return {runtime,packets,events,configured,emit,advance,listeners,timers,revoke:()=>{epoch++;allowed=false;runtime.cancelAll();},resume:()=>{epoch++;allowed=true;},transport:x=>transport=x};
+ return {runtime,packets,events,configured,marketObservers,emit,advance,listeners,timers,revoke:()=>{epoch++;allowed=false;runtime.cancelAll();},resume:()=>{epoch++;allowed=true;},transport:x=>transport=x};
 }
 const home={marketType:'home',marketId:'home'},remote={marketType:'usol',marketId:'usol',serverId:'server-usol',unreachableType:'COR3_WS_USOL_MARKET_UNREACHABLE'};
 const merc={...home,mercType:'MERC',configType:'CONFIG'};
+function expeditionFixture(expeditions,{blocked=false,enabled=true,autoClaim=true}={}){
+ const timers=[],posts=[],finished=[];
+ const context=vm.createContext({
+  cor3AutomationAllowed:()=>true,autoSendInProgress:false,_initialFetchDone:true,mercLaunchTask:null,
+  autoSendExpeditionBlocked:blocked,initialMercsReady:true,_collectedExpeditionIds:new Set(),
+  creditFloorBlocks:()=>false,getAutomationActive:()=>({type:'auto-send'}),
+  _broadcastQueueStatus(){},expeditionLog(){},setTimeout:fn=>timers.push(fn),
+  console:{log(){}},location:{origin:'https://cor3.gg'},window:{postMessage:msg=>posts.push(msg)},
+  Cor3CenterStore:{get:(_key,callback)=>callback({autoSendMerc:{enabled,autoClaim}}),remove(){}},
+  _automationFinish:(owner,ticket)=>finished.push([owner,ticket]),
+ });
+ const script=src('content.js');
+ vm.runInContext(script.slice(script.indexOf('  function checkAutoSendExclusive('),script.indexOf('  function proceedWithMerc(')),context);
+ context.checkAutoSendExclusive(expeditions,{id:'exp-ticket',valid:()=>true,onRelease() {}});
+ for(const fn of timers)fn();
+ return {context,posts,finished};
+}
+test('failed and expired expedition rows no longer block an empty slot',()=>{
+ const f=expeditionFixture([{id:'failed',status:'FAILED'},{id:'expired',status:'EXPIRED'}],{blocked:true});
+ assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_REQUEST_MERCENARIES']);
+ assert.equal(f.context.autoSendExpeditionBlocked,false);
+ assert.deepEqual(f.finished,[]);
+});
+test('an active, unclaimed, or unknown slot cannot launch another expedition',()=>{
+ for(const row of [{status:'IN_PROGRESS'},{status:'COMPLETED'},{status:'FUTURE_STATE'},null]){
+  const f=expeditionFixture([{status:'FAILED'},row],{blocked:true,autoClaim:false});
+  assert.deepEqual(f.posts,[]);
+  assert.deepEqual(f.finished,[['auto-send','exp-ticket']]);
+ }
+ const f=expeditionFixture([{status:'EXPIRED'}],{enabled:false});
+ assert.deepEqual(f.posts,[]);
+});
+function mercRewardFixture({expeditionContainerAttempt, autoClaim, paid=false, spendingHeld=false, failReconciliation}={}) {
+ const posts=[],timers=new Map(),logs=[];
+ const expedition={id:'exp-one',status:'COMPLETED',containerOpenedAt:paid?'2030-01-01T00:00:00Z':null};
+ const state={expeditionContainerAttempt,autoSendMerc:{enabled:true,autoClaim},expeditionsData:[expedition]};
+ let scope={accountId:'FREEL_FF000001-0001',documentId:'document-one'},finished=0,release,serial=0,busy=false;
+ const task={id:'ticket',valid:()=>!!scope&&!finished,finish:()=>{if(!finished++)release?.();},onRelease:fn=>{release=fn;}};
+ const context=vm.createContext({mercClaim:null,mercClaimReadAt:0,autoSendInProgress:false,
+  autoSendExpeditionBlocked:false,_initialFetchDone:true,_collectedExpeditionIds:new Set(),
+  cor3AutomationAllowed:()=>!!scope,networkScope:()=>scope,sameRecoveryScope:(a,b)=>!!a&&a===b,
+  timedActivityRunning:()=>busy,checkAutoSendOnExpeditionData:()=>{},creditFloorBlocks:()=>false,
+  confirmMercConnectionRead:()=>{},confirmMercLaunchFromExpeditions:()=>{},
+  console:{log(){}},location:{origin:'https://cor3.gg'},window:{postMessage:msg=>posts.push(msg)},expeditionLog:code=>logs.push(code),
+  setTimeout:(fn,ms)=>{timers.set(++serial,{fn,ms});return serial;},clearTimeout:id=>timers.delete(id),
+  Cor3CenterStore:{
+   get:(_keys,callback)=>callback?callback(state):Promise.resolve(state),
+   set(value){
+    if(failReconciliation==='write'&&Array.isArray(value.expeditionsData)&&!value.expeditionsData.length){failReconciliation=null;throw Error('cache write failed');}
+    Object.assign(state,value);
+   },
+   remove(key){
+    if(failReconciliation==='remove'&&key==='expeditionContainerAttempt'){failReconciliation=null;throw Error('hold removal failed');}
+    delete state[key];
+   }
+  },
+  _automationFinish:()=>task.finish(),deferMercCredits:async()=>{}
+ });
+ const script=src('content.js');
+ const section=(start,end)=>script.slice(script.indexOf(start),script.indexOf(end));
+ vm.runInContext(section('  function currentMercClaim(', '  function setInitialFetchDone(')+
+  section('  function checkAutoSendExclusive(', '  function currentMercDispatch(')+
+  `function receive(event){${section("      if (event.origin === location.origin && event.data?.type === 'COR3_WS_CONTAINER_OPENED')", '      if (event.data && event.data.type === "COR3_WS_INSUFFICIENT_CREDITS")')}
+   ${section("      if (event.origin === location.origin && event.data?.type === 'COR3_MAIL_CLAIMED'", '      if (event.data && event.data.type === "COR3_WS_GAMEPLAY")')}}`,context);
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ context.checkAutoSendExclusive([expedition],task,spendingHeld);
+ return {state,posts,logs,busy:()=>{busy=true;},revoke:()=>{scope=null;release?.();},finished:()=>finished,
+  recoveryAt:()=>context.mercClaimReadAt,
+  receive:async data=>{context.receive({origin:'https://cor3.gg',data});await settle();},
+  observe:(rows,authoritative,partial)=>context.observeMercExpeditions(rows,authoritative,partial,Date.now()),
+  time:async (ms)=>{for(const [id,timer] of [...timers])if(timer.ms<=ms){timers.delete(id);timer.fn();}await settle();}};
+}
+test('claim defaults on, preserves explicit off, and rechecks settings and timed activity before payment',async()=>{
+ const on=mercRewardFixture();await on.time(11000);
+ assert.equal(on.state.expeditionContainerAttempt,'exp-one');assert.equal(on.posts[0].type,'COR3_OPEN_CONTAINER');
+ const off=mercRewardFixture({autoClaim:false});await off.time(11000);assert.equal(off.posts.length,0);
+ const switched=mercRewardFixture();switched.state.autoSendMerc.autoClaim=false;await switched.time(11000);assert.equal(switched.posts.length,0);
+ const busy=mercRewardFixture();busy.busy();await busy.time(11000);assert.equal(busy.posts.length,0);
+ const old=mercRewardFixture();old.revoke();await old.time(11000);assert.equal(old.posts.length,0);
+});
+test('uncorrelated and ambiguous open responses cannot claim or issue another payment',async()=>{
+ const f=mercRewardFixture();await f.time(11000);
+ await f.receive({type:'COR3_WS_CONTAINER_OPENED',expeditionId:'exp-other',data:{id:'exp-other'}});
+ assert.equal(f.posts.length,1);
+ await f.receive({type:'COR3_WS_CONTAINER_OPENED',expeditionId:'exp-one',error:{message:'operation pending'}});
+ await f.time(60000);assert.equal(f.posts.length,1);assert.equal(f.finished(),1);
+ const next=mercRewardFixture({expeditionContainerAttempt:f.state.expeditionContainerAttempt});
+ await next.time(60000);assert.equal(next.posts.length,0);
+});
+test('only the matching confirmed mailbox result advances a paid expedition',async()=>{
+ const f=mercRewardFixture({paid:true,expeditionContainerAttempt:'exp-one',spendingHeld:true});
+ assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_CHECK_MAIL']);
+ await f.receive({type:'COR3_MAIL_CLAIMED',source:'EXPEDITION',sourceId:'exp-one',assumed:true});
+ await f.receive({type:'COR3_MAIL_CLAIMED',source:'EXPEDITION',sourceId:'exp-other'});
+ assert.equal(f.finished(),0);
+ await f.receive({type:'COR3_MAIL_CLAIMED',source:'EXPEDITION',sourceId:'exp-one',assumed:false});
+ assert.equal(f.finished(),1);assert.equal(f.state.expeditionContainerAttempt,undefined);
+});
+test('a proven unsent open is released only for the matching automation ticket',async()=>{
+ const f=mercRewardFixture();await f.time(11000);
+ await f.receive({type:'COR3_CONTAINER_NOT_SENT',expeditionId:'exp-one',claimTicket:'other'});
+ assert.equal(f.finished(),0);
+ await f.receive({type:'COR3_CONTAINER_NOT_SENT',expeditionId:'exp-one',claimTicket:'ticket'});
+ assert.equal(f.finished(),1);assert.equal(f.state.expeditionContainerAttempt,undefined);
+});
+test('a late confirmed mailbox completion settles its previous payment after the queue lease is released',async()=>{
+ const f=mercRewardFixture();await f.time(11000);await f.time(45000);
+ assert.equal(f.finished(),1);assert.equal(f.state.expeditionContainerAttempt,'exp-one');
+ await f.receive({type:'COR3_MAIL_CLAIMED',source:'EXPEDITION',sourceId:'exp-one',assumed:false});
+ assert.equal(f.finished(),1);assert.equal(f.state.expeditionContainerAttempt,undefined);
+});
+for(const failure of ['write','remove'])test('a completed mercenary reward releases its hold after a local '+failure+' failure',async()=>{
+ const f=mercRewardFixture({paid:true,expeditionContainerAttempt:'exp-one',spendingHeld:true,failReconciliation:failure});
+ const retained=f.state.expeditionsData[0];
+ await f.time(45000);
+ await f.receive({type:'COR3_MAIL_CLAIMED',source:'EXPEDITION',sourceId:'exp-one',assumed:false});
+ assert.equal(f.state.expeditionContainerAttempt,'exp-one');
+ assert.ok(f.recoveryAt()>Date.now());
+ await f.observe([retained],true,true);
+ assert.equal(f.state.expeditionContainerAttempt,'exp-one');
+ await f.observe([retained],true,false);
+ assert.equal(f.state.expeditionContainerAttempt,undefined);
+ assert.deepEqual(f.posts.map(post=>post.type),['COR3_CHECK_MAIL']);
+});
+test('a partial update cannot discard other occupied expeditions or release an unknown payment',async()=>{
+ const f=mercRewardFixture({expeditionContainerAttempt:'exp-one'});
+ await f.observe([{id:'exp-other',status:'IN_PROGRESS'}],false,true);
+ assert.deepEqual(Array.from(f.state.expeditionsData,row=>row.id),['exp-one','exp-other']);
+ assert.equal(f.state.expeditionContainerAttempt,'exp-one');
+ await f.observe([{id:'exp-other',status:'IN_PROGRESS'}],true,false);
+ assert.equal(f.state.expeditionContainerAttempt,undefined);
+});
 test('duplicate mercenary readers share one request and both callbacks settle exactly once',()=>{const f=fixture(),a=[],b=[];f.runtime.mercenaries(merc,x=>a.push(x));f.runtime.mercenaries(merc,x=>b.push(x));assert.equal(f.packets.length,1);f.emit({type:'MERC',data:{mercenaries:[]}});f.advance(500);f.emit({type:'CONFIG',data:{locations:[]}});assert.equal(a.length,1);assert.equal(b.length,1);assert.equal(a[0].status,'ok');assert.equal(f.runtime.active(),0);assert.equal(f.timers.size,0);assert.equal(f.listeners.size,0);});
 test('late data timeout is partial and cannot become a false empty success',()=>{const f=fixture(),r=[];f.runtime.mercenaries(merc,x=>r.push(x));f.advance(30000);assert.equal(r[0].status,'partial');assert.equal(r[0].code,'MERC_DATA_TIMEOUT');assert.equal(f.listeners.size,0);});
 test('remote endpoint rejection never starts market reads or path-through',()=>{const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:false,error:{message:'no-path'}});assert.equal(r[0].status,'unavailable');assert.equal(f.packets.length,1);assert.equal(f.listeners.size,0);});
-test('an unacknowledged endpoint holds the attempt and resumes on its late acknowledgement',()=>{const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.advance(10000);assert.equal(r.length,0);assert.equal(f.packets.length,1);assert.equal(f.events.at(-1).code,'ENDPOINT_UNCONFIRMED');f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:'server-usol'});assert.equal(f.packets.length,4);f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'usol',marketId:'usol'});assert.equal(r[0].status,'ok');assert.equal(f.runtime.active(),0);});
+test('an unacknowledged endpoint holds the attempt and resumes on its late acknowledgement',()=>{const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.advance(10000);assert.equal(r.length,0);assert.equal(f.packets.length,1);assert.equal(f.events.at(-1).code,'ENDPOINT_UNCONFIRMED');f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:'server-usol'});assert.equal(f.packets.length,4);f.marketObservers.at(-1).confirm(11);assert.equal(r[0].status,'ok');assert.equal(f.runtime.active(),0);});
 test('another endpoint or market cannot settle the current read',()=>{const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:'other'});assert.equal(f.packets.length,1);f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'home',marketId:'home'});assert.equal(r.length,0);});
-test('jobs-only refresh omits lots and settles only its matching market',()=>{const f=fixture(),r=[];f.runtime.market({...home,jobsOnly:true},x=>r.push(x));assert.deepEqual(f.packets.map(p=>p.event.action),['get.options','get.jobs']);f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'home',marketId:'home'});assert.equal(r[0].status,'ok');});
+test('jobs-only refresh omits lots and settles only its matching market',()=>{const f=fixture(),r=[];f.runtime.market({...home,jobsOnly:true},x=>r.push(x));assert.deepEqual(f.packets.map(p=>p.event.action),['get.options','get.jobs']);f.marketObservers.at(-1).confirm(11);assert.equal(r[0].status,'ok');});
 test('a missing socket reports unavailable and stops the read without more packets',()=>{const f=fixture(),r=[];f.transport(false);f.runtime.market(home,x=>r.push(x));f.advance(30000);assert.equal(r[0].status,'unavailable');assert.equal(f.packets.length,1);assert.equal(f.listeners.size,0);});
 test('mercenary configure acknowledgements must match the individual mercenary',()=>{const f=fixture(),r=[];f.runtime.mercenaries(merc,x=>r.push(x));f.emit({type:'MERC',data:{mercenaries:[{id:'one'},{id:'two'}]}});f.emit({type:'CONFIG',data:{locations:[]}});assert.equal(f.configured.length,1);f.emit({type:'COR3_WS_MERC_CONFIGURE',mercenaryId:'other',data:{}});f.advance(6000);assert.equal(f.configured.length,1);assert.equal(r.length,0);assert.equal(f.events.at(-1).code,'MERC_CONFIGURE_UNCONFIRMED');f.emit({type:'COR3_WS_MERC_CONFIGURE',mercenaryId:'one',data:{}});f.advance(200);assert.equal(f.configured.length,2);f.emit({type:'COR3_WS_MERC_CONFIGURE',mercenaryId:'two',data:{}});f.advance(200);assert.equal(r[0].status,'ok');});
 test('epoch revocation cancels waiters and removes timers; resume cannot revive old reads',()=>{const f=fixture(),r=[];f.runtime.mercenaries(merc,x=>r.push(x));f.revoke();assert.equal(r[0].status,'cancelled');assert.equal(f.listeners.size,0);assert.equal(f.timers.size,0);f.resume();f.advance(60000);f.emit({type:'CONFIG',data:{locations:[]}});assert.equal(f.packets.length,1);assert.equal(f.configured.length,0);});
-test('one read instance cannot cancel another browser/account instance',()=>{const a=fixture(),b=fixture(),results=[];a.runtime.market(home,()=>{});b.runtime.market(home,x=>results.push(x));a.revoke();b.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'home',marketId:'home'});assert.equal(results[0].status,'ok');});
-test('callback failure does not prevent another waiter or cleanup',()=>{const f=fixture(),results=[];f.runtime.market(home,()=>{throw Error('caller-failed');});f.runtime.market(home,x=>results.push(x));f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'home',marketId:'home'});assert.equal(results[0].status,'ok');assert.equal(f.runtime.active(),0);});
+test('one read instance cannot cancel another browser/account instance',()=>{const a=fixture(),b=fixture(),results=[];a.runtime.market(home,()=>{});b.runtime.market(home,x=>results.push(x));a.revoke();b.marketObservers.at(-1).confirm(11);assert.equal(results[0].status,'ok');});
+test('callback failure does not prevent another waiter or cleanup',()=>{const f=fixture(),results=[];f.runtime.market(home,()=>{throw Error('caller-failed');});f.runtime.market(home,x=>results.push(x));f.marketObservers.at(-1).confirm(11);assert.equal(results[0].status,'ok');assert.equal(f.runtime.active(),0);});
+test('read telemetry cannot prevent dispatch or any joined completion callback',()=>{
+ const f=fixture({notify:()=>{throw Error('telemetry-unavailable');}}),results=[];
+ f.runtime.droneOptions(x=>results.push(x));f.runtime.droneOptions(x=>results.push(x));
+ assert.equal(f.packets.length,1);
+ f.emit({type:'COR3_WS_DRONE_OPTIONS',action:'get.options'});
+ assert.deepEqual(results.map(x=>x.status),['ok','ok']);
+ assert.equal(f.runtime.active(),0);assert.equal(f.timers.size,0);assert.equal(f.listeners.size,0);
+});
+test('finishing a remote read does not clear a later endpoint wait after the first wait was acknowledged',()=>{
+ const pending=[],f=fixture({setPending:(type,value)=>pending.push([type,value])});
+ f.runtime.market(remote,()=>{});
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:'server-usol'});
+ f.runtime.market({...remote,jobsOnly:true},()=>{});
+ f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'usol',marketId:'usol'});
+ assert.deepEqual(pending,[['usol',true],['usol',false],['usol',true]]);
+ f.revoke();
+ assert.deepEqual(pending.slice(3),[['usol',false]]);
+});
 test('overlapping drone status readers share one packet and a timeout allows a later read',()=>{
  const f=fixture(),replies=[];for(let i=0;i<10;i++)f.runtime.droneOptions(result=>replies.push(result));
  assert.equal(f.packets.length,1);assert.equal(f.packets[0].event.action,'get.options');
@@ -30,8 +180,8 @@ test('overlapping drone status readers share one packet and a timeout allows a l
 
 test('the real drone polling adapter skips fresh responses and in-flight callbacks from a previous document',()=>{
  const code=src('content.js');let at=100000,scope={accountId:'FREEL_FF000009-0009',documentId:'first'},reply,reads=0;const messages=[];
- const c={networkScope:()=>scope,isContextValid:()=>true,cor3AutomationAllowed:()=>true,Date:{now:()=>at},lastDroneOptionsRead:{...scope,at},Cor3CenterStore:{get(_key,callback){++reads;reply=callback;}},window:{postMessage:m=>messages.push(m)}};
- vm.runInNewContext(code.slice(code.indexOf('  function pollDroneOptions()'),code.indexOf('  setInterval(pollDroneOptions')),c);
+ const c={networkScope:()=>scope,isContextValid:()=>true,cor3AutomationAllowed:()=>true,Date:{now:()=>at},lastDroneOptionsRead:{...scope,at},_droneRateLimit:null,Cor3CenterStore:{get(_key,callback){++reads;reply=callback;}},window:{postMessage:m=>messages.push(m)}};
+ vm.runInNewContext(code.slice(code.indexOf('  function pollDroneOptions('),code.indexOf('  setInterval(pollDroneOptions')),c);
  c.pollDroneOptions();assert.equal(reads,0);
  at+=60000;c.pollDroneOptions();assert.equal(reads,1);scope={...scope,documentId:'second'};
  reply({autoDrone:{enabled:true}});assert.equal(messages.length,0);
@@ -39,10 +189,139 @@ test('the real drone polling adapter skips fresh responses and in-flight callbac
 });
 test('the real configure adapter removes an unsent pending ID instead of waiting forever',()=>{const code=src('content-early.js'),w={__cor3PendingMercConfigures:[]},c={window:w,HOME_MARKET_ID:'home',wsSend:()=>false,console:{log(){}}};vm.runInNewContext(code.slice(code.indexOf('  window.__cor3RequestMercConfigure ='),code.indexOf('  window.__cor3RequestUsolMercenaries =')),c);assert.equal(w.__cor3RequestMercConfigure('merc','home','location','zone','goal'),false);assert.equal(w.__cor3PendingMercConfigures.length,0);});
 function transportFixture(){let at=10000,epoch=1,abort=1,socket=true;const sent=[],warnings=[],scheduled=[];const ws={readyState:1,send:m=>sent.push(m)};
- const c=vm.createContext({window:{__cor3MasterGate:{snapshot:()=>({generation:epoch}),permitsPacket:()=>true},postMessage:m=>warnings.push(m)},location:{origin:'https://cor3.gg'},Cor3MasterCore:{isReadOnlyPacket:m=>m==='read'},Date:{now:()=>at},getMarketRefreshAbortId:()=>abort,getActiveSocket:()=>socket?ws:null,setActiveSocket(){},OrigWebSocket:{OPEN:1},trackedSockets:[],socketLastActivity:new Map(),WS_THROTTLE_MS:200,WS_QUEUE_MAX:3,wsSendLastTime:0,wsSendQueue:[],wsSendFlushTimer:null,scheduleFlush:ms=>scheduled.push(ms),relaySocketSends:new WeakSet(),noteMarketJobsRequest(){}});
+ const c=vm.createContext({window:{__cor3MasterGate:{snapshot:()=>({generation:epoch}),permitsPacket:()=>true},postMessage:m=>warnings.push(m)},location:{origin:'https://cor3.gg'},Cor3MasterCore:{isReadOnlyPacket:m=>m==='read'},Date:{now:()=>at},getMarketRefreshAbortId:()=>abort,getActiveSocket:()=>socket?ws:null,setActiveSocket(){},OrigWebSocket:{OPEN:1},trackedSockets:[],socketLastActivity:new Map(),WS_THROTTLE_MS:200,WS_QUEUE_MAX:3,wsSendLastTime:0,wsSendQueue:[],wsSendFlushTimer:null,scheduleFlush:ms=>scheduled.push(ms),relaySocketSends:new WeakSet(),noteMarketReadRequest(){}});
  const code=src('content-early.js');vm.runInContext(code.slice(code.indexOf('  function packetStamp('),code.indexOf('  function queueRetryOp(')),c);return {c,sent,warnings,advance:ms=>at+=ms,pause:()=>epoch++,change:()=>abort++,disconnect:()=>socket=false,ws};
 }
 test('old queued packets cannot cross a pause/resume generation',()=>{const f=transportFixture();f.c.wsSendLastTime=10000;f.c.wsSend('mutation');f.pause();f.advance(500);f.c.wsSendFlush();assert.equal(f.sent.length,0);assert.equal(f.warnings.at(-1).code,'PACKET_EXPIRED');});
+test('queued wallet-sensitive mutations are authorized at transport flush, not when enqueued',()=>{
+ const f=transportFixture();let budgetValid=true,checks=0,unsent=0;
+ f.c.wsSendLastTime=10000;
+ assert.equal(f.c.wsSend('mutation',()=>{unsent++;},undefined,undefined,()=>{checks++;return budgetValid;}),true);
+ assert.equal(checks,0);
+ budgetValid=false;
+ f.advance(250);f.c.wsSendFlush();
+ assert.deepEqual(f.sent,[]);assert.equal(checks,1);assert.equal(unsent,1);
+});
+test('a queued USOL roster endpoint that never left releases its read and queue ticket',()=>{
+ const transport=transportFixture(),results=[];
+ const f=fixture({send:transport.c.wsSend});
+ const c=vm.createContext({});
+ vm.runInContext(src('network-coordinator.js'),c);
+ const queue=c.Cor3NetworkCoordinator.create({
+  scope:()=>({accountId:'FREEL_FF000009-0009',documentId:'fixture-document'}),
+  allowed:()=>true
+ });
+ transport.c.wsSendLastTime=10000;
+ queue.enqueue('manual-market:roster-usol',ticket=>{
+  f.runtime.mercenaries({...merc,...remote,rosterOnly:true},result=>{
+   results.push(result);
+   ticket.finish();
+  });
+ });
+ let nextReadStarted=false;
+ queue.enqueue('status-refresh',ticket=>{nextReadStarted=true;ticket.finish();});
+ f.advance(5100);
+ assert.equal(f.events.at(-1).code,'ENDPOINT_UNCONFIRMED');
+ assert.equal(nextReadStarted,false);
+ transport.advance(5100);transport.c.wsSendFlush();
+ assert.equal(transport.warnings.at(-1).code,'PACKET_EXPIRED');
+ assert.equal(transport.sent.length,0);
+ assert.equal(results.length,1);
+ assert.equal(results[0].code,'TRANSPORT_UNAVAILABLE');
+ assert.equal(nextReadStarted,true);
+ assert.equal(queue.current(),null);
+ assert.equal(f.runtime.active(),0);
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:remote.serverId});
+ assert.equal(f.packets.length,1);
+ assert.equal(f.listeners.size,0);
+ assert.equal(f.timers.size,0);
+});
+test('a roster endpoint with an uncertain send holds until its matching acknowledgement',()=>{
+ const transport=transportFixture(),results=[];
+ const originalSend=transport.ws.send;
+ transport.ws.send=()=>{throw Error('outcome unknown');};
+ const f=fixture({send:transport.c.wsSend});
+ f.runtime.mercenaries({...merc,...remote,rosterOnly:true},result=>results.push(result));
+ assert.equal(transport.warnings.at(-1).code,'SEND_UNCONFIRMED');
+ transport.ws.send=originalSend;
+ f.advance(10000);
+ assert.equal(f.events.at(-1).code,'ENDPOINT_UNCONFIRMED');
+ assert.equal(results.length,0);
+ assert.equal(f.runtime.active(),1);
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:'another-server'});
+ assert.equal(f.packets.length,1);
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:remote.serverId});
+ f.emit({type:'MERC',data:{mercenaries:[]}});
+ transport.advance(500);f.advance(500);
+ f.emit({type:'CONFIG',data:{locations:[]}});
+ assert.equal(results.length,1);
+ assert.equal(results[0].status,'ok');
+ assert.equal(f.configured.length,0);
+});
+test('a queued remote market endpoint that expires never reports a market receipt',()=>{
+ const transport=transportFixture(),results=[];
+ const f=fixture({send:transport.c.wsSend});
+ transport.c.wsSendLastTime=10000;
+ f.runtime.market(remote,result=>results.push(result));
+ f.advance(5100);
+ assert.equal(f.events.at(-1).code,'ENDPOINT_UNCONFIRMED');
+ transport.advance(5100);transport.c.wsSendFlush();
+ assert.equal(transport.warnings.at(-1).code,'PACKET_EXPIRED');
+ assert.equal(transport.sent.length,0);
+ assert.equal(results.length,1);
+ assert.equal(results[0].code,'TRANSPORT_UNAVAILABLE');
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:remote.serverId});
+ f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:remote.marketType,marketId:remote.marketId,jobsReadId:12});
+ assert.equal(results.length,1);
+ assert.equal(f.packets.length,1);
+ assert.equal(f.listeners.size,0);
+ assert.equal(f.timers.size,0);
+});
+test('an uncertain remote market endpoint holds until a correlated acknowledgement',()=>{
+ const transport=transportFixture(),results=[];
+ const originalSend=transport.ws.send;
+ transport.ws.send=()=>{throw Error('outcome unknown');};
+ const f=fixture({send:transport.c.wsSend});
+ f.runtime.market({...remote,jobsOnly:true},result=>results.push(result));
+ assert.equal(transport.warnings.at(-1).code,'SEND_UNCONFIRMED');
+ transport.ws.send=originalSend;
+ f.advance(15000);
+ assert.equal(results.length,0);
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:'other-market'});
+ assert.equal(f.packets.length,1);
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:remote.serverId});
+ f.marketObservers.at(-1).confirm(12);
+ assert.equal(results[0].status,'ok');
+ assert.equal(results[0].jobsReadId,12);
+});
+test('a queued drone options read ends when its socket vanished before send',()=>{
+ const transport=transportFixture(),results=[];
+ const f=fixture({send:transport.c.wsSend});
+ transport.c.wsSendLastTime=10000;
+ f.runtime.droneOptions(result=>results.push(result));
+ transport.disconnect();transport.advance(250);transport.c.wsSendFlush();
+ assert.equal(transport.warnings.at(-1).code,'SOCKET_UNAVAILABLE');
+ assert.equal(results[0].code,'TRANSPORT_UNAVAILABLE');
+ assert.equal(f.runtime.active(),0);
+ assert.equal(f.timers.size,0);
+ assert.equal(f.listeners.size,0);
+});
+test('an uncertain drone options send stays attached to its read until acknowledgement',()=>{
+ const transport=transportFixture(),results=[];
+ transport.ws.send=()=>{throw Error('outcome unknown');};
+ const f=fixture({send:transport.c.wsSend});
+ f.runtime.droneOptions(result=>results.push(result));
+ assert.equal(transport.warnings.at(-1).code,'SEND_UNCONFIRMED');
+ f.advance(10000);
+ f.emit({type:'COR3_WS_DRONE_OPTIONS',action:'repair'});
+ assert.equal(results.length,0);
+ f.runtime.droneOptions(result=>results.push(result));
+ assert.equal(f.packets.length,1);
+ f.emit({type:'COR3_WS_DRONE_OPTIONS',action:'get.options'});
+ assert.equal(results.length,2);
+ assert.equal(results[0].status,'ok');
+ assert.equal(f.runtime.active(),0);
+});
 test('queued packets retain original session generation and finite lifetime',()=>{for(const change of ['change','expire']){const f=transportFixture();f.c.wsSendLastTime=10000;f.c.wsSend('mutation');if(change==='change')f.change();f.advance(change==='expire'?6000:500);f.c.wsSendFlush();assert.equal(f.sent.length,0);}});
 test('missing sockets fail rather than replaying commands when another socket appears',()=>{const f=transportFixture();f.disconnect();assert.equal(f.c.wsSend('mutation'),false);assert.equal(f.c.wsSendQueue.length,0);assert.equal(f.sent.length,0);});
 test('a thrown send stays unconfirmed and never enters a retry queue',()=>{const f=transportFixture();f.ws.send=()=>{throw Error('unknown-socket-outcome');};assert.equal(f.c.wsSend('mutation'),false);assert.equal(f.c.wsSendQueue.length,0);assert.equal(f.warnings.at(-1).code,'SEND_UNCONFIRMED');assert.ok(!JSON.stringify(f.warnings).includes('mutation'));});
@@ -79,7 +358,7 @@ test('session expiry affects only the reporting game socket and repeated or puzz
 test('a market jobs receipt carries the list revision into the verified completion event',()=>{
  const f=fixture(),finished=[];
  f.runtime.market(home,x=>finished.push(x));
- f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'home',marketId:'home',jobsReadId:413});
+ f.marketObservers.at(-1).confirm(413);
  assert.equal(finished[0].jobsReadId,413);
  assert.equal(f.events.at(-1).jobsReadId,413);
  assert.equal(f.events.at(-1).status,'ok');
@@ -89,7 +368,7 @@ test('a market jobs receipt carries the list revision into the verified completi
 test('a jobs reply follows its own socket request even if a different market was opened meanwhile',()=>{
  const source=src('content-early.js');
  const end=source.indexOf('  function installWebSocketProxy(');
- const isolated=source.slice(source.indexOf('  const marketJobsRequests'),end);
+ const isolated=source.slice(source.indexOf('  const marketReadRequests'),end);
  const marketRules=source.slice(source.indexOf('    if (eventName === "market" && payload && payload.data)'),source.indexOf('    if (eventName === "updater"'));
  const ids={
   home:'019d3ea4-85bd-7389-904d-8f7c85841134',
@@ -107,9 +386,9 @@ test('a jobs reply follows its own socket request even if a different market was
   HOME_MARKET_ID:ids.home,DARK_MARKET_ID:ids.dark,SOYUZ_MARKET_ID:ids.soyuz,USOL_MARKET_ID:ids.usol});
  vm.runInContext(isolated+'let marketJobsReadSerial=0; function publish(eventName,payload,socket){'+marketRules+'}',c);
  const first={},second={};
- const request=(socket,id)=>c.noteMarketJobsRequest(socket,'42'+JSON.stringify(['event',{event:{name:'market',action:'get.jobs'},data:{marketId:id}}]));
+ const request=(socket,id)=>c.noteMarketReadRequest(socket,'42'+JSON.stringify(['event',{event:{name:'market',action:'get.jobs'},data:{marketId:id}}]));
  request(first,ids.home);
- assert.equal(c.matchMarketJobsReply(second,{}),null);
+ assert.equal(c.matchMarketReadReply(second,'get.jobs',{}),null);
  c.publish('market',{event:{action:'get.jobs'},data:{jobs:[{id:'synthetic-home'}]}},first);
  assert.equal(sent.at(-1).marketType,'home');
  assert.equal(sent.at(-1).jobsReadId,sent.at(-2).market.relayJobsReadId);
@@ -121,9 +400,43 @@ test('a jobs reply follows its own socket request even if a different market was
 
  request(first,ids.home);
  request(first,ids.usol);
- assert.equal(c.matchMarketJobsReply(first,{}),null);
- assert.equal(c.matchMarketJobsReply(first,{}),null);
- assert.equal(c.matchMarketJobsReply(first,{marketId:ids.usol}),ids.usol);
+ assert.equal(c.matchMarketReadReply(first,'get.jobs',{}),null);
+ assert.equal(c.matchMarketReadReply(first,'get.jobs',{}),null);
+ assert.equal(c.matchMarketReadReply(first,'get.jobs',{marketId:ids.usol})?.marketId,ids.usol);
+});
+
+test('lots respect their own socket and stale or malformed lists do not alter market freshness',()=>{
+ const source=src('content-early.js'),sent=[];
+ const ids={home:'019d3ea4-85bd-7389-904d-908ba9194a99',dark:'019d3ea4-85bd-7389-904d-908ba9194aa0',
+   soyuz:'019da731-2db5-7d76-9447-1ea3b9b78001',usol:'019e4065-6ae8-760d-8724-58ab4f2cf7d7'};
+ const fixtureWindow={__cor3CurrentMarketFetch:ids.usol, __cor3HomeMarketCache:{jobs:[{id:'existing'}]},
+   __cor3UsolMarketCache:{},postMessage:event=>sent.push(event)};
+ const ctx={window:fixtureWindow,location:{origin:'https://fixture.invalid'},HOME_MARKET_ID:ids.home,
+   DARK_MARKET_ID:ids.dark,SOYUZ_MARKET_ID:ids.soyuz,USOL_MARKET_ID:ids.usol,Date};
+ const rules=source.slice(source.indexOf('  const marketReadRequests'),source.indexOf('  function installWebSocketProxy('));
+ const handler=source.slice(source.indexOf('    if (eventName === "market" && payload && payload.data) {'),source.indexOf('    if (eventName === "updater"'));
+ vm.runInNewContext(rules+'let marketJobsReadSerial=0; function publish(eventName,payload,socket){'+handler+'}',ctx);
+ const request=(socket,action,marketId)=>ctx.noteMarketReadRequest(socket,'42'+JSON.stringify(['event',{event:{name:'market',action},data:{marketId}}]));
+ const socket={},other={};
+ request(socket,'get.lots',ids.home);
+ request(socket,'get.jobs',ids.usol);
+ const lots={event:{action:'get.lots'},data:{lots:[{id:'lot'}]}};
+ ctx.publish('market',lots,other);
+ assert.equal(sent.length,0);
+ ctx.publish('market',lots,socket);
+ assert.equal(fixtureWindow.__cor3HomeMarketCache.lots[0].id,'lot');
+ assert.equal(fixtureWindow.__cor3UsolMarketCache.lots,undefined);
+
+ const before=sent.length;
+ request(socket,'get.jobs',ids.home);
+ for(const data of [{marketId:ids.home},{marketId:ids.home,jobs:{}},{marketId:ids.home,jobs:[],recentJobs:{}}])
+  ctx.publish('market',{event:{action:'get.jobs'},data},socket);
+ ctx.publish('market',{event:{action:'get.jobs'},data:{marketId:ids.home,jobs:[]},error:{message:'fixture'}},socket);
+ assert.equal(sent.length,before);
+ assert.equal(fixtureWindow.__cor3HomeMarketCache.jobs[0].id,'existing');
+ ctx.publish('market',{event:{action:'get.jobs'},data:{marketId:ids.home,jobs:[]}},socket);
+ assert.equal(sent.at(-1).type,'COR3_MARKET_FETCH_COMPLETE');
+ assert.equal(fixtureWindow.__cor3HomeMarketCache.jobs.length,0);
 });
 
 
@@ -158,17 +471,17 @@ test('MessagePack market traffic retains request identity through the actual sen
 
  assert.equal(c.wsSendRaw(packet(ids.home)),true);
  assert.equal(typeof active.sent[0],'object');
- assert.equal(c.matchMarketJobsReply(active,{}),ids.home);
- assert.equal(c.matchMarketJobsReply(active,{}),null);
+ assert.equal(c.matchMarketReadReply(active,'get.jobs',{})?.marketId,ids.home);
+ assert.equal(c.matchMarketReadReply(active,'get.jobs',{}),null);
 
  active.send(c.__cor3MsgpackCodec.stringToPacketBuffer(packet(ids.dark)));
- assert.equal(c.matchMarketJobsReply(active,{}),ids.dark);
- assert.equal(c.matchMarketJobsReply(active,{}),null);
+ assert.equal(c.matchMarketReadReply(active,'get.jobs',{})?.marketId,ids.dark);
+ assert.equal(c.matchMarketReadReply(active,'get.jobs',{}),null);
 
  const send=active.send;
  active.send=()=>{throw Error('not sent');};
  assert.equal(c.wsSendRaw(packet(ids.usol)),false);
- assert.equal(c.matchMarketJobsReply(active,{}),null);
+ assert.equal(c.matchMarketReadReply(active,'get.jobs',{}),null);
  active.send=send;
 });
 
@@ -247,4 +560,114 @@ test('expedition decision inputs retain explicit zero and accept current and leg
  assert.equal(c.optionLoot({...a,lootModifier:null}), 5);
  assert.equal(c.pickBestOption([b,a],true).id, 'a');
  assert.equal(c.pickBestOption([a,b],false).id, 'b');
+});
+
+test('a malformed optional elite roster ends the read and releases every waiter',()=>{
+ const f=fixture(),results=[];
+ f.runtime.mercenaries(merc,result=>results.push(result));
+ f.runtime.mercenaries(merc,result=>results.push(result));
+ f.emit({type:'MERC',data:{mercenaries:[{id:'fixture'}],eliteSlots:{unexpected:[]}}});
+ f.advance(500);
+ assert.doesNotThrow(()=>f.emit({type:'CONFIG',data:{locations:[]}}));
+ assert.deepEqual(results.map(r=>[r.status,r.code]),[['partial','MERC_DATA_INVALID'],['partial','MERC_DATA_INVALID']]);
+ assert.equal(f.runtime.active(),0);
+ assert.equal(f.listeners.size,0);
+ assert.equal(f.timers.size,0);
+ assert.equal(f.configured.length,0);
+});
+
+test('passive and incomplete notices cannot verify a newer market read',()=>{
+ const f=fixture(),results=[];
+ f.runtime.market(home,result=>results.push(result));
+ const old=f.marketObservers.at(-1);
+ f.advance(15000);
+ assert.equal(results[0].status,'partial');
+ f.runtime.market(home,result=>results.push(result));
+ const current=f.marketObservers.at(-1);
+ assert.equal(old.valid(),false);
+ assert.equal(current.valid(),true);
+ f.emit({type:'COR3_MARKET_FETCH_COMPLETE',marketType:'home',marketId:'home',jobsReadId:21});
+ old.confirm(21);
+ current.confirm(0);
+ assert.equal(results.length,1);
+ current.confirm(22);
+ assert.equal(results.length,2);
+ assert.equal(results[1].jobsReadId,22);
+});
+
+test('expired, competing and order-reversed market requests cannot refresh the wrong cache',()=>{
+ const source=src('content-early.js');
+ const ids={home:'HOME',dark:'DARK',soyuz:'SOYUZ',usol:'USOL'};
+ let time=0;
+ const ctx=vm.createContext({performance:{now:()=>time},HOME_MARKET_ID:ids.home,DARK_MARKET_ID:ids.dark,
+  SOYUZ_MARKET_ID:ids.soyuz,USOL_MARKET_ID:ids.usol});
+ vm.runInContext(source.slice(source.indexOf('  const marketReadRequests'),source.indexOf('  function installWebSocketProxy(')),ctx);
+ const request=(socket,action,marketId)=>ctx.noteMarketReadRequest(socket,'42'+JSON.stringify(['event',{event:{name:'market',action},data:{marketId}}]));
+ const current={},older={},reconnected={};
+ request(current,'get.jobs',ids.home);
+ time=46000;
+ request(current,'get.jobs',ids.usol);
+ assert.equal(ctx.matchMarketReadReply(current,'get.jobs',{}),null);
+ assert.equal(ctx.matchMarketReadReply(current,'get.jobs',{marketId:ids.usol})?.marketId,ids.usol);
+ assert.equal(ctx.matchMarketReadReply(current,'get.jobs',{marketId:ids.home}),null);
+ assert.equal(ctx.matchMarketReadReply(reconnected,'get.jobs',{marketId:ids.home}),null);
+ request(current,'get.lots',ids.home);
+ request(current,'get.lots',ids.home);
+ assert.equal(ctx.matchMarketReadReply(current,'get.lots',{marketId:ids.home}),null);
+ assert.equal(ctx.matchMarketReadReply(current,'get.lots',{marketId:ids.home}),null);
+ request(older,'get.jobs',ids.home);
+ request(current,'get.jobs',ids.home);
+ assert.equal(ctx.acceptMarketRead(ctx.matchMarketReadReply(current,'get.jobs',{}),'get.jobs'),true);
+ assert.equal(ctx.acceptMarketRead(ctx.matchMarketReadReply(older,'get.jobs',{}),'get.jobs'),false);
+});
+
+test('cancelled or partial market attempts release busy UI without advancing the last successful refresh',()=>{
+ const source=src('content.js'),writes=[],busy=[];
+ const ctx={location:{origin:'https://fixture.invalid'},setMarketRefreshInProgress:value=>busy.push(value),
+   Cor3CenterStore:{set:record=>writes.push(record)},Date:{now:()=>12345}};
+ const start=source.indexOf('      if (event.origin === location.origin && event.data?.type === "COR3_ALL_MARKETS_REFRESHED"');
+ const end=source.indexOf('      if (event.data && event.data.type === "COR3_TOKEN_EXPIRED")',start);
+ assert.ok(start>=0&&end>start);
+ vm.runInNewContext('function receive(event){'+source.slice(start,end)+'}',ctx);
+ for(const [origin,status] of [['https://elsewhere.invalid','ok'],['https://fixture.invalid','unknown'],['https://fixture.invalid','partial'],['https://fixture.invalid','cancelled']]){
+  ctx.receive({origin,data:{type:'COR3_ALL_MARKETS_REFRESHED',status}});
+ }
+ assert.deepEqual(busy,[false,false]);assert.equal(writes.length,0);
+ ctx.receive({origin:'https://fixture.invalid',data:{type:'COR3_ALL_MARKETS_REFRESHED',status:'ok'}});
+ assert.equal(writes[0]._allMarketsRefreshed,12345);
+});
+
+test('malformed expedition config settles each waiting roster reader with a partial result',()=>{
+ for(const [data,pickConfig] of [[{locations:'bad'},()=>assert.fail('malformed array')],[{locations:[null]},()=>{throw Error('bad location')}]]){
+  const f=fixture({pickConfig}),results=[];
+  f.runtime.mercenaries({...merc,rosterOnly:true},r=>results.push(r));
+  f.runtime.mercenaries({...merc,rosterOnly:true},r=>results.push(r));
+  f.emit({type:'MERC',data:{mercenaries:[]}});
+  f.advance(500);
+  f.emit({type:'CONFIG',data});
+  assert.deepEqual(results.map(r=>r.code),['CONFIG_READ_FAILED','CONFIG_READ_FAILED']);
+  assert.equal(f.runtime.active(),0);
+  assert.equal(f.timers.size,0);
+ }
+});
+test('a failed cleanup cannot retain an active read or consume a later callback through its old listener',()=>{
+ const f=fixture({failUnlisten:true}),results=[];
+ f.runtime.droneOptions(r=>results.push(r));
+ f.runtime.droneOptions(r=>results.push(r));
+ f.emit({type:'COR3_WS_DRONE_OPTIONS',action:'get.options'});
+ assert.deepEqual(results.map(r=>r.status),['ok','ok']);
+ assert.equal(f.runtime.active(),0);
+ assert.equal(f.timers.size,0);
+ f.runtime.droneOptions(r=>results.push(r));
+ f.advance(15000);
+ assert.deepEqual(results.map(r=>r.code),[undefined,undefined,'DRONE_OPTIONS_TIMEOUT']);
+});
+test('the actual default-location selector tolerates missing rows and retains named precedence',()=>{
+ const content=src('content-early.js'),window={};
+ vm.runInNewContext(content.slice(content.indexOf('  var DEFAULT_LOCATION_NAMES ='),content.indexOf('  window.__cor3WebVersion = null;')), {window});
+ const fallback={id:'valid',name:'Custom'},preferred={id:'sky',name:'Skylift Remains'};
+ assert.equal(window.__cor3PickDefaultLocation([null,{},fallback]),fallback);
+ assert.equal(window.__cor3PickDefaultLocation([null,fallback,preferred]),preferred);
+ assert.equal(window.__cor3PickDefaultLocation([null,'invalid',{}]),null);
+ assert.equal(window.__cor3PickDefaultLocation({length:2}),null);
 });

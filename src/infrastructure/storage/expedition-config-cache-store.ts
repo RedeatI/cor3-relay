@@ -19,6 +19,8 @@ type ExpeditionConfigCache = z.infer<typeof cacheSchema>;
 
 export class ExpeditionConfigCacheStore {
     private memory: ExpeditionConfigCache | null = null;
+    private loading: Promise<ExpeditionConfigCache> | null = null;
+    private writeQueue: Promise<void> = Promise.resolve();
     private readonly repository: VersionedRepository<ExpeditionConfigCache>;
 
     constructor(area: StorageArea) {
@@ -36,31 +38,43 @@ export class ExpeditionConfigCacheStore {
 
     private async load(): Promise<ExpeditionConfigCache> {
         if (this.memory) return this.memory;
-        this.memory = (await this.repository.get()) ?? {};
-        return this.memory;
+        this.loading ??= this.repository.get().then(stored => {
+            this.memory = stored ?? {};
+            return this.memory;
+        }).finally(() => { this.loading = null; });
+        return this.loading;
     }
 
     async get(marketKey: string): Promise<readonly ExpeditionLocation[] | null> {
         const cache = await this.load();
-        const entry = cache[marketKey];
+        const entry = Object.hasOwn(cache, marketKey) ? cache[marketKey] : undefined;
         return entry && entry.locations.length > 0 ? entry.locations : null;
     }
 
     async set(marketKey: string, locations: readonly ExpeditionLocation[]): Promise<void> {
         if (locations.length === 0) return;
-        const cache = await this.load();
-        cache[marketKey] = {
-            at: Date.now(),
-            locations: locations.map((location) => ({
-                id: location.id,
-                name: location.name,
-                zones: location.zones.map((zone) => ({
-                    id: zone.id,
-                    name: zone.name,
-                    goals: zone.goals.map((goal) => ({ id: goal.id, name: goal.name })),
-                })),
-            })),
+        const run = async (): Promise<void> => {
+            const cache = await this.load();
+            const next = {
+                ...cache,
+                [marketKey]: {
+                    at: Date.now(),
+                    locations: locations.map((location) => ({
+                        id: location.id,
+                        name: location.name,
+                        zones: location.zones.map((zone) => ({
+                            id: zone.id,
+                            name: zone.name,
+                            goals: zone.goals.map((goal) => ({ id: goal.id, name: goal.name })),
+                        })),
+                    })),
+                },
+            };
+            await this.repository.set(next);
+            this.memory = next;
         };
-        await this.repository.set(cache);
+        const next = this.writeQueue.then(run);
+        this.writeQueue = next.catch(() => {});
+        return next;
     }
 }

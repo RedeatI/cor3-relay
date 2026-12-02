@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>COR3 Helper — Log Viewer</title>
+    <title data-i18n-key="devtools.viewer.title">COR3 Relay — Log Viewer</title>
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -375,22 +375,22 @@
 <body>
 <!-- Toolbar -->
 <div class="toolbar">
-    <label><input type="checkbox" id="filterSent" checked> Sent</label>
-    <label><input type="checkbox" id="filterReceived" checked> Received</label>
+    <label><input type="checkbox" id="filterSent" checked> <span data-i18n-key="devtools.sent">Sent</span></label>
+    <label><input type="checkbox" id="filterReceived" checked> <span data-i18n-key="devtools.received">Received</span></label>
     <div class="separator"></div>
-    <select id="categorySelect" title="Log category">
-        <option value="ws-messages">WS Messages</option>
-        <option value="auto-jobs">Auto Job Solver</option>
-        <option value="auto-valuable">Auto Valuable Seller</option>
-        <option value="error-logs">Error Logs</option>
-        <option value="page-console">Page Console Logs</option>
-        <option value="ext-console">Extension Console Logs</option>
+    <select id="categorySelect" title="Log category" data-i18n-title-key="devtools.category" data-i18n-aria-label-key="devtools.category">
+        <option value="ws-messages" data-i18n-key="devtools.category.wire">WS Messages</option>
+        <option value="auto-jobs" data-i18n-key="devtools.category.jobs">Auto Job Solver</option>
+        <option value="auto-valuable" data-i18n-key="devtools.category.valuables">Auto Valuable Seller</option>
+        <option value="error-logs" data-i18n-key="devtools.category.errors">Error Logs</option>
+        <option value="page-console" data-i18n-key="devtools.category.page">Page Console Logs</option>
+        <option value="ext-console" data-i18n-key="devtools.category.extension">Extension Console Logs</option>
     </select>
-    <input type="text" id="searchInput" placeholder="Filter by event or content..." style="min-width:120px;">
+    <input type="text" id="searchInput" placeholder="Filter by event or content…" data-i18n-placeholder-key="devtools.filter.placeholder" data-i18n-aria-label-key="devtools.filter.placeholder" style="min-width:120px;">
     <div class="separator"></div>
-    <button id="btnImport" title="Import log file (JSON, MD, or Discord clipboard format)">📂 Import</button>
+    <button id="btnImport" title="Import log file (JSON, MD, or Discord clipboard format)" data-i18n-key="devtools.import" data-i18n-title-key="devtools.import.title">📂 Import</button>
     <input type="file" id="importFileInput" accept=".json,.md,.txt,.log">
-    <select id="pageSelector" title="Log section"></select>
+    <select id="pageSelector" title="Log section" data-i18n-title-key="devtools.section" data-i18n-aria-label-key="devtools.section"></select>
     <span class="stats" id="statsLabel">(▲0 ▼0)</span>
 </div>
 
@@ -398,22 +398,22 @@
 <div class="main-content">
     <div class="message-list-container">
         <div class="message-list-header" id="listHeader">
-            <span class="col-header" data-col="dir"></span>
-            <span class="col-header" data-col="time">Time<span class="col-resize" data-col="time"></span></span>
-            <span class="col-header" data-col="event">Event<span class="col-resize" data-col="event"></span></span>
-            <span class="col-header" data-col="action">Action<span class="col-resize" data-col="action"></span></span>
-            <span class="col-header" data-col="server">Server<span class="col-resize" data-col="server"></span></span>
-            <span class="col-header">Preview</span>
-            <span class="col-header" style="text-align:right">Size</span>
+            <span class="col-header" data-col="dir" data-i18n-aria-label-key="devtools.column.direction"></span>
+            <span class="col-header" data-col="time"><span data-i18n-key="devtools.column.time">Time</span><span class="col-resize" data-col="time"></span></span>
+            <span class="col-header" data-col="event"><span data-i18n-key="devtools.column.event">Event</span><span class="col-resize" data-col="event"></span></span>
+            <span class="col-header" data-col="action"><span data-i18n-key="devtools.column.action">Action</span><span class="col-resize" data-col="action"></span></span>
+            <span class="col-header" data-col="server"><span data-i18n-key="devtools.column.server">Server</span><span class="col-resize" data-col="server"></span></span>
+            <span class="col-header" data-i18n-key="devtools.column.preview">Preview</span>
+            <span class="col-header" style="text-align:right" data-i18n-key="devtools.column.size">Size</span>
         </div>
         <div class="log-header" id="logHeader">
-            <span>Time</span>
-            <span>Level</span>
-            <span>Message</span>
+            <span data-i18n-key="devtools.column.time">Time</span>
+            <span data-i18n-key="devtools.column.level">Level</span>
+            <span data-i18n-key="devtools.column.message">Message</span>
         </div>
         <div class="message-list" id="messageList">
-            <div class="empty-state" id="emptyState">
-                No logs loaded.<br>Click "📂 Import" to load an exported log file.
+            <div class="empty-state" id="emptyState" data-i18n-key="devtools.viewer.empty">
+                No logs loaded. Import an exported log file to begin.
             </div>
         </div>
     </div>
@@ -421,26 +421,26 @@
         <div class="detail-resize-handle" id="detailResizeHandle"></div>
         <div class="detail-header">
             <div class="detail-header-actions" style="gap:6px;">
-                <span style="font-weight:bold;font-size:11px;">Message Detail</span>
-                <select class="detail-format-select" id="detailFormatSelect" title="Display format">
-                    <option value="raw">Raw</option>
-                    <option value="pretty" selected>JSON-pretty</option>
-                    <option value="tree">Tree View</option>
+                <span style="font-weight:bold;font-size:11px;" data-i18n-key="devtools.detail">Message Detail</span>
+                <select class="detail-format-select" id="detailFormatSelect" title="Display format" data-i18n-title-key="devtools.detail.format" data-i18n-aria-label-key="devtools.detail.format">
+                    <option value="raw" data-i18n-key="devtools.detail.raw">Raw</option>
+                    <option value="pretty" selected data-i18n-key="devtools.detail.pretty">Formatted JSON</option>
+                    <option value="tree" data-i18n-key="devtools.detail.tree">Tree View</option>
                 </select>
             </div>
-            <button class="detail-close" id="detailClose">✕</button>
+            <button class="detail-close" id="detailClose" type="button" data-i18n-title-key="devtools.detail.close" data-i18n-aria-label-key="devtools.detail.close">✕</button>
         </div>
         <div class="detail-search-bar">
-            <input type="text" id="detailSearchInput" placeholder="Search in message...">
-            <button id="detailSearchBtn" title="Find next (Enter)">🔍</button>
+            <input type="text" id="detailSearchInput" placeholder="Search in message…" data-i18n-placeholder-key="devtools.detail.search" data-i18n-aria-label-key="devtools.detail.search">
+            <button id="detailSearchBtn" title="Find next (Enter)" data-i18n-title-key="devtools.detail.next" data-i18n-aria-label-key="devtools.detail.next">🔍</button>
             <span class="search-count" id="detailSearchCount"></span>
         </div>
         <div class="detail-meta" id="detailMeta"></div>
-        <div class="detail-body"><pre id="detailBody"></pre></div>
+        <div class="detail-body"><pre id="detailBody" data-language-raw dir="ltr"></pre></div>
     </div>
 </div>
 
-<script src="ui-language.js"></script><script src="devtools-log-viewer.js"></script>
+<script src="ui-language.js"></script><script src="run-log.js"></script><script src="devtools-log-viewer.js"></script>
 </body>
 </html>
 

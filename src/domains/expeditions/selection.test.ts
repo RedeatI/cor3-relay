@@ -53,6 +53,13 @@ describe('chooseDecisionOption', () => {
 });
 
 describe('selectMercenary', () => {
+    it('does not bypass expedition limits on malformed fee values', () => {
+        const candidates = [candidate('negative', 'core', -1), candidate('unknown', 'core', NaN), candidate('valid', 'core', 100)];
+        const options = { mode: 'global', marketOrder: ['core'], maxPrice: 200 } as const;
+        expect(selectMercenary(candidates, options)?.mercenary.id).toBe('valid');
+        expect(selectMercenary(candidates, { ...options, maxPrice: NaN })).toBeNull();
+    });
+
     it('uses the first market in the configured order', () => {
         const candidates = [
             candidate('core-expensive', 'core', 12000),

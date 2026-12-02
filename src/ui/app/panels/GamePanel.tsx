@@ -46,8 +46,9 @@ export function GamePanel({ portal, inventory, loadout, mail, settings, now }: G
                     onApply={() => loadout.applyLoadout('best')}
                     onApplyWeakest={() => loadout.applyLoadout('weakest')}
                     onCopyLoadout={async (text) => {
-                        const copied = await portal.copyText(text);
+                        const copied = await portal.copyText(text).catch(() => false);
                         loadout.setLoadoutFeedback({ scope: 'recommend', message: copied ? tt('Loadout copied') : tt('Copy failed'), tone: copied ? 'ok' : 'error' });
+                        return copied;
                     }}
                     onEquipHardware={loadout.equipLoadoutHardware}
                     onEquipSoftware={loadout.equipLoadoutSoftware}

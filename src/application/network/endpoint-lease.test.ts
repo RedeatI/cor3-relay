@@ -35,3 +35,15 @@ describe('InMemoryEndpointLeaseService', () => {
         expect(leases.current()).toBeNull();
     });
 });
+
+it('does not let invalid deadlines replace a finite lease or make ownership indefinite', () => {
+    const clock = new FakeClock(10);
+    const leases = new InMemoryEndpointLeaseService(clock, 2000);
+    expect(leases.acquire('owner', 'test').ok).toBe(true);
+    expect(leases.renew('owner', Number.NaN).ok).toBe(false);
+    expect(leases.current()?.expiresAt).toBe(2010);
+    expect(leases.acquire('other', 'test').ok).toBe(false);
+    clock.advance(2001);
+    expect(leases.acquire('other', 'test', Number.POSITIVE_INFINITY).ok).toBe(false);
+    expect(leases.current()).toBeNull();
+});

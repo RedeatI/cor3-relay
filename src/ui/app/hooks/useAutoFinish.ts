@@ -139,12 +139,14 @@ export function useAutoFinish(portal: PopupPortal, deps: AutoFinishDeps): AutoFi
         if (autoCompleteCountdown === null) return;
         if (autoCompleteCountdown <= 0) {
             setAutoCompleteCountdown(null);
-            void runAutoFinishNow();
+            void portal.autoFinishStatus().then((status) => {
+                if (status.ok && status.value.enabled) return runAutoFinishNow();
+            }).catch(() => {});
             return;
         }
         const timer = setTimeout(() => setAutoCompleteCountdown((value) => value === null ? null : value - 1), 1000);
         return () => clearTimeout(timer);
-    }, [autoCompleteCountdown, runAutoFinishNow]);
+    }, [autoCompleteCountdown, portal, runAutoFinishNow]);
 
     const cancelAutoFinish = useCallback(async () => {
         if (autoFinishCanceling) return;

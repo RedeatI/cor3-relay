@@ -6,6 +6,7 @@ export interface DailyHackResult {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 let abort = false;
+let active = false;
 
 const VALID_TYPES = new Set(['AUTH', 'TEMP-SYNC', 'SCAN', 'ROUTE-CHECK', 'RADIO-TEST', 'PING', 'SYNC']);
 const VALID_STATUSES = new Set(['OK', 'WARN', 'ERROR']);
@@ -379,12 +380,26 @@ async function solveSystemLogs(): Promise<DailyHackResult> {
 }
 
 export async function solveDailyHack(timeoutMs = 120000): Promise<DailyHackResult> {
+    if (active) return { solved: false, puzzle: 'none', message: 'another Daily session is already active' };
+    active = true;
     abort = false;
+    try {
+        return await runDailySession(timeoutMs);
+    } finally {
+        active = false;
+    }
+}
+
+async function runDailySession(timeoutMs: number): Promise<DailyHackResult> {
     const started = Date.now();
-    if (!(await openDailyOps())) {
+    const opened = await openDailyOps();
+    if (abort) return { solved: false, puzzle: 'none', message: 'aborted' };
+    if (!opened) {
         return { solved: false, puzzle: 'none', message: 'Daily Ops window not found' };
     }
-    if (!(await startTask())) {
+    const taskStarted = await startTask();
+    if (abort) return { solved: false, puzzle: 'none', message: 'aborted' };
+    if (!taskStarted) {
         const title = puzzleTitle();
         return {
             solved: false,

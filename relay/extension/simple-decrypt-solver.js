@@ -176,9 +176,9 @@
 			const found = findApp();
 			if (!found) {
 				if (clicked) {
-					log('Simple Decrypt completed (game closed)');
-					postStatus('Decryption completed (game closed)', 'success');
-					return 'complete';
+					log('Simple Decrypt view closed before its result was confirmed');
+					postStatus('Decryption view closed; result unconfirmed', 'warn');
+					return 'unconfirmed';
 				}
 				await sleep(POLL_MS);
 				continue;
@@ -201,7 +201,8 @@
 					btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 				} catch (e) {
 					if (!masterAllowed()) return 'stopped';
-                    btn.click();
+					postStatus('Decryption input not confirmed', 'warn');
+					return 'unconfirmed';
 				}
 				clicked = true;
 				clickedAt = Date.now();

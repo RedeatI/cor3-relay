@@ -270,7 +270,7 @@ export function AutoJobsCard(props: AutoJobsCardProps) {
                             ) : null}
                             {autoFinish.nextRetryAt !== null ? (
                                 <p class="v2-muted">
-                                    {tr('Retry in {time}', { time: formatRemaining(new Date(autoFinish.nextRetryAt).toISOString(), now) })}
+                                    {tr('Retry in {time}', { time: formatRemaining(autoFinish.nextRetryAt, now) })}
                                     {autoFinish.retryReason ? ` · ${autoFinish.retryReason}` : ''}
                                 </p>
                             ) : null}

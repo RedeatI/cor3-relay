@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
 const src=n=>readFileSync(new URL('../extension/'+n,import.meta.url),'utf8');
 function fixture(){
- let scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},permitted=true,minigame=false,current=null,q=null,claimFailure=false,onRead=null,beginFailure=null,at=10000;
+ let scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},permitted=true,minigame=false,current=null,q={...scope,active:null,queued:[]},claimFailure=false,onRead=null,beginFailure=null,at=10000;
  const data={},calls=[],timers=new Map();let seq=0;const c=vm.createContext({setTimeout,clearTimeout});vm.runInContext(src('job-batch.js'),c);vm.runInContext(src('auto-market-jobs.js'),c);
  const check=async expected=>{if(!permitted||expected.accountId!==scope.accountId||expected.documentId!==scope.documentId)throw Error('PAGE_CHANGED');return {...scope};};
  const make=()=>c.Cor3AutoMarketFactory.create({scope:()=>scope,check,allowed:()=>permitted,busy:()=>minigame,read:async()=>{if(onRead){const fn=onRead;onRead=null;fn();}return structuredClone(data);},claim:async patch=>{if(claimFailure)throw Error('CENTER_STORE_UNAVAILABLE');Object.assign(data.autoMarketJobsSeenV1||=( {}),structuredClone(patch));},begin:async(s,fresh)=>{if(beginFailure)throw Object.assign(Error(beginFailure),{code:beginFailure});calls.push({scope:structuredClone(s),fresh:structuredClone(fresh)});current={phase:'queued'};return {id:'1'};},batch:()=>current,queue:()=>q,now:()=>at,setTimer:fn=>{const n=++seq;timers.set(n,fn);return n;},clearTimer:id=>timers.delete(id)});
@@ -23,6 +23,27 @@ test('scope change during a read prevents even the claim write',async()=>{const 
 test('claim write failure prevents admission',async()=>{const f=fixture();f.pool();f.claimFail();await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'review');});
 test('unknown admission keeps the durable claim and cannot replay after reload',async()=>{const f=fixture();f.pool();f.beginFail('PAGE_ACTION_TIMEOUT');await f.run();assert.ok(f.data.autoMarketJobsSeenV1.home);assert.equal(f.state().phase,'review');f.beginFail(null);f.reload();await f.run();assert.equal(f.calls.length,0);});
 test('explicit pre-admission contention restores the previous claim and can retry safely',async()=>{const f=fixture();f.pool();f.beginFail('PAGE_JOB_BATCH_RUNNING');await f.run();assert.equal(f.data.autoMarketJobsSeenV1.home,null);f.beginFail(null);await f.run();assert.equal(f.calls.length,1);});
+test('market coverage waits for an actual queue before and after the cache read',async()=>{
+ for(const when of ['before','during']){
+  const f=fixture();f.pool();
+  if(when==='before')f.queue(null);else f.readHook(()=>f.queue(null));
+  await f.run();
+  assert.equal(f.data.autoMarketJobsSeenV1,undefined);
+  assert.equal(f.calls.length,0);
+  assert.equal(f.state().code,'PAGE_QUEUE_UNREAD');
+  assert.equal(f.timers.size,1);
+  f.queue({...f.scope(),active:null,queued:[]});await f.run();
+  assert.equal(f.calls.length,1);
+ }
+});
+test('a queue lost during pre-admission rolls back only a confirmed refusal',async()=>{
+ const f=fixture();f.pool();f.beginFail('PAGE_QUEUE_UNREAD');await f.run();
+ assert.equal(f.data.autoMarketJobsSeenV1.home,null);
+ assert.equal(f.calls.length,0);
+ assert.equal(f.state().code,'PAGE_QUEUE_UNREAD');
+ f.beginFail(null);await f.run();
+ assert.equal(f.calls.length,1);
+});
 test('timed activity detection covers all three solvers and visible game frames, not expeditions',()=>{const body=src('content.js'),code=body.slice(body.indexOf('  function timedWindows()'),body.indexOf('  let networkCoordinator'));let selector;const c=vm.createContext({document:{querySelectorAll:s=>{selector=s;return [{getClientRects:()=>[{}],matches:()=>false}];}},getComputedStyle:()=>({visibility:'visible',display:'block'})});vm.runInContext(src('page-lifetime.js'),c);vm.runInContext(code,c);assert.equal(c.timedActivityRunning(),true);for(const x of ['IceWallBreakApplication','ConfigHackApplication','SimpleDecryptApplication','iframe[src*="/games/"]'])assert.ok(selector.includes(x));assert.ok(!selector.includes('Expedition'));});
 
 
@@ -72,4 +93,25 @@ test('a temporary background read failure re-arms the unclaimed check without re
  assert.equal(f.timers.size,1);
  await f.run();
  assert.equal(f.calls.length,1);
+});
+
+test('lost storage verification before admission only recovers the matching reservation',async()=>{
+ const f=fixture();f.pool();
+ const reject=()=>{throw Error('CENTER_STORE_TIMEOUT');};
+ f.readHook(()=>f.readHook(reject));await f.run();
+ const saved=structuredClone(f.data.autoMarketJobsSeenV1.home);
+ assert.equal(f.calls.length,0);assert.equal(f.state().code,'CENTER_STORE_TIMEOUT');
+ f.readHook(reject);await f.run();
+ assert.deepEqual(f.data.autoMarketJobsSeenV1.home,saved);assert.equal(f.calls.length,0);
+ await f.run();assert.equal(f.calls.length,1);
+ f.batch(null);await f.run();assert.equal(f.calls.length,1);
+});
+
+test('pre-admission read recovery leaves a superseding coverage record untouched',async()=>{
+ const f=fixture();f.pool();
+ f.readHook(()=>f.readHook(()=>{throw Error('CENTER_STORE_TIMEOUT');}));await f.run();
+ const later={...f.data.autoMarketJobsSeenV1.home,at:10001};
+ f.data.autoMarketJobsSeenV1.home=later;
+ await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'idle');
+ assert.deepEqual(f.data.autoMarketJobsSeenV1.home,later);
 });

@@ -205,6 +205,16 @@ describe('buildJobStatusById', () => {
 });
 
 describe('groupJobsByMarket', () => {
+    it('keeps ordinary rows when external identifiers match object property names', () => {
+        const job = offer({ id: '__proto__', marketKey: 'constructor' });
+        const grouped = groupJobsByMarket([job]);
+        expect(grouped['constructor']).toEqual([job]);
+        const outcome = classifyJobQueueResult([job], { stopped: false, done: [job.id], failed: [] });
+        expect(outcome.statuses[job.id]).toBe('done');
+        const reset = resetAtByMarket([{ marketKey: '__proto__', ok: true, resetAt: 'fixture' }]);
+        expect(Object.hasOwn(reset, '__proto__')).toBe(true);
+    });
+
     it('groups offers by market key', () => {
         const grouped = groupJobsByMarket([
             offer({ id: 'a', marketKey: 'home' }),

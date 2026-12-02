@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UpdateChecker, compareVersions, versionNameFromPackage } from './update-checker.js';
+
+afterEach(() => vi.useRealTimers());
 
 describe('compareVersions', () => {
     it('compares numeric build suffixes instead of lexicographically', () => {
@@ -121,5 +123,69 @@ describe('UpdateChecker', () => {
         });
         const result = await checker.check('2.0.0-salta');
         expect(result.ok).toBe(false);
+    });
+
+    it('continues to a fallback after a stalled response body', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+        const neverResponds = vi.fn(() => new Promise(() => {}));
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce({ ok: true, json: neverResponds } as unknown as Response)
+            .mockResolvedValueOnce(new Response(JSON.stringify({ version: '2.1.0' })));
+        const checker = new UpdateChecker({
+            urls: ['https://first.example.test/package.json', 'https://second.example.test/package.json'],
+            fetchImpl: fetchMock,
+        });
+        const pending = checker.check('2.0.0');
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(neverResponds).toHaveBeenCalledOnce();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+        await expect(pending).resolves.toMatchObject({ ok: true, value: { latest: '2.1.0' } });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('stops the whole check when all sources hang', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+        const fetchMock = vi.fn<typeof fetch>(() => new Promise(() => {}));
+        const checker = new UpdateChecker({
+            urls: Array.from({ length: 8 }, (_, i) => `https://package.example.test/mirror/${i}`),
+            fetchImpl: fetchMock,
+        });
+        const pending = checker.check('2.0.0');
+        await vi.advanceTimersByTimeAsync(12_000);
+        await expect(pending).resolves.toMatchObject({ ok: false, error: { code: 'UPDATE_CHECK_FAILED' } });
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+        expect(fetchMock.mock.calls.every(([, options]) => options?.signal?.aborted)).toBe(true);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('shares pending checks for the same version and allows a later manual retry', async () => {
+        const fetchMock = vi.fn<typeof fetch>()
+            .mockResolvedValueOnce(new Response(JSON.stringify({ version: '2.1.0' })))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ version: '2.2.0' })));
+        const checker = new UpdateChecker({ urls: ['https://example.test/package.json'], fetchImpl: fetchMock });
+        const first = checker.check('2.0.0');
+        expect(checker.check('2.0.0')).toBe(first);
+        await expect(first).resolves.toMatchObject({ ok: true, value: { latest: '2.1.0' } });
+        expect(fetchMock).toHaveBeenCalledOnce();
+        await expect(checker.check('2.0.0')).resolves.toMatchObject({ ok: true, value: { latest: '2.2.0' } });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('retains the valid release version and uses a safe download page for an unexpected link', async () => {
+        const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
+            tag_name: 'v2.1.0',
+            html_url: 'http://example.test/release',
+        })));
+        const checker = new UpdateChecker({
+            urls: [], apiUrls: ['https://example.test/releases/latest'],
+            releaseUrl: 'https://example.test/releases',
+            fetchImpl: fetchMock,
+        });
+        await expect(checker.check('2.0.0')).resolves.toMatchObject({
+            ok: true, value: { latest: '2.1.0', releaseUrl: 'https://example.test/releases' },
+        });
     });
 });

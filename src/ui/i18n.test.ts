@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectBrowserLanguage, t } from './i18n.js';
+import { detectBrowserLanguage, t, translate } from './i18n.js';
 
 describe('UI language', () => {
     it('detects Chinese from the browser language list', () => {
@@ -20,6 +20,11 @@ describe('UI language', () => {
         expect(t('en', 'settings.helperMode.warning')).toContain('third-party tool');
     });
 
+    it('uses own dictionary entries and interpolation values only', () => {
+        expect(translate('zh', 'constructor')).toBe('constructor');
+        expect(translate('zh', 'toString', {})).toBe('toString');
+        expect(translate('en', '{constructor}', {})).toBe('{constructor}');
+    });
     it('interpolates variables', () => {
         expect(t('en', 'developer.queueWaiting', { count: 3 })).toBe('3 waiting');
         expect(t('zh', 'settings.data.importFailed', { message: 'bad json' })).toBe('导入失败：bad json');

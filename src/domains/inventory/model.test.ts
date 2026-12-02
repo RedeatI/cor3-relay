@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { computeInventoryMoves, inventorySellProtection, layoutInventoryCompact, layoutInventorySmart, planInventoryBatchSell, planInventorySort, type InventoryItem } from './model.js';
 
 function item(id: string, width: number, height: number, extra: Partial<InventoryItem> = {}): InventoryItem {
@@ -47,6 +47,30 @@ describe('inventory layouts', () => {
         expect(result).toEqual({ ok: false, reason: 'Not enough warehouse rows for the compact layout (item: wide).' });
     });
 
+    it('rejects impossible warehouse dimensions before allocating a grid', () => {
+        const items = [item('normal', 1, 1)];
+        const from = vi.spyOn(Array, 'from');
+        const results = [
+            layoutInventoryCompact(items, 1_001, 100),
+            layoutInventorySmart(items, 1_001, 100),
+            computeInventoryMoves({ gridWidth: 1_001, usableRows: 100, items }, []),
+            planInventorySort({ gridWidth: 1_001, usableRows: 100, items }, 'smart'),
+        ];
+        const allocations = from.mock.calls.length;
+        from.mockRestore();
+
+        expect(allocations).toBe(0);
+        for (const result of results) expect(result).toMatchObject({ ok: false });
+        expect(layoutInventoryCompact(items, 1.5, 4).ok).toBe(false);
+        expect(planInventorySort({ gridWidth: 0, items }, 'compact').ok).toBe(false);
+    });
+
+    it('refuses placements outside the warehouse without producing moves', () => {
+        const stash = { gridWidth: 2, usableRows: 2, items: [item('a', 1, 1)] };
+        expect(computeInventoryMoves(stash, [{ id: 'a', x: 2, y: 0, w: 1, h: 1, rotated: false }]).ok).toBe(false);
+        expect(planInventorySort({ ...stash, items: [item('a', 1, 1, { x: 2, y: 1 })] }, 'compact').ok).toBe(false);
+    });
+
     it('computes moves from current cells to the target layout', () => {
         const stash = {
             gridWidth: 2,
@@ -86,6 +110,16 @@ describe('inventory batch selling', () => {
         expect(inventorySellProtection(sellable('c', 'RARE', { canCraft: true }))).toBe('craft');
         expect(inventorySellProtection(sellable('d', 'EPIC'))).toBe('high-tier');
         expect(inventorySellProtection(sellable('e', 'QUEST'))).toBe('high-tier');
+    });
+
+    it('requires recognized rarity for bulk sale instead of assuming a missing tier is common', () => {
+        const known = sellable('known', 'RARE');
+        const unfamiliar = sellable('future', 'FUTURE_TIER');
+        const missing = sellable('missing', 'COMMON', { tier: undefined });
+        const plan = planInventoryBatchSell({ items: [known, unfamiliar, missing] }, { tiers: [], tag: 'any' });
+
+        expect(plan.eligible.map((entry) => entry.itemId)).toEqual(['known']);
+        expect(plan.protected.map((entry) => entry.itemId)).toEqual(['future', 'missing']);
     });
 
     it('builds an eligible plan and reports protected valuable items', () => {

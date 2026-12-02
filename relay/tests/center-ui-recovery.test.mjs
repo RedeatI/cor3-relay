@@ -11,6 +11,38 @@ function fixture(codes=[]){
 test('temporarily missing selector recovers in the same popup and all startup readers share one initialization',async()=>{
  const f=fixture(['CENTER_IDENTITY_SELECTOR_MISSING',null]);const pending=Promise.all([f.ui.binding(),f.ui.binding()]);await f.next();assert.ok(await f.ui.ready);const [a,b]=await pending;assert.equal(a.documentId,b.documentId);assert.equal(f.calls.filter(x=>x.type==='cor3-center-auto-bind').length,2);assert.ok(f.calls.every(x=>x.type==='cor3-center-auto-bind'||x.type==='centerResolve'));assert.equal(f.timers.size,0);
 });
+test('a transient account placeholder permits a new proof in the same popup window',async()=>{
+ const f=fixture(['CENTER_IDENTITY_FORMAT',null]);
+ await f.next();
+ assert.equal((await f.ui.ready).tabId,4);
+ assert.deepEqual(f.calls.map(call=>call.windowId),[10,10]);
+});
+test('startup retries an unavailable bridge and never sends the pending action before proof',async()=>{
+ const f=fixture(),original=f.api.runtime.sendMessage,attempts=[];
+ f.api.runtime.sendMessage=m=>{
+  if(m.type==='cor3-center-auto-bind'){
+   attempts.push(m.windowId);
+   if(attempts.length===1)throw Error('private browser error');
+   if(attempts.length===2)return Promise.reject(Error('worker restarted'));
+  }
+  return original(m);
+ };
+ const action=f.ui.master(false);
+ await f.next();assert.ok(!f.calls.some(m=>m.action));
+ await f.next();await action;
+ assert.deepEqual(attempts,[10,10,10]);
+ assert.equal(f.calls.filter(m=>m.action).length,1);
+ assert.equal(f.timers.size,0);
+});
+test('a startup proof deadline can recover and the late proof cannot replace its binding',async()=>{
+ const f=fixture(),original=f.api.runtime.sendMessage;let late;
+ f.api.runtime.sendMessage=m=>m.type==='cor3-center-auto-bind'&&!late?new Promise(resolve=>late=resolve):original(m);
+ await f.next();await f.next();
+ assert.equal((await f.ui.ready).tabId,4);
+ late({ok:true,tab:{windowId:10,tabId:5,accountId:'FREEL_FF000010-0010'}});
+ await flush();
+ assert.equal((await f.ui.binding()).tabId,4);
+});
 test('identity ambiguity, migration uncertainty and other-window binding are never retried or overwritten',async()=>{
  for(const code of ['CENTER_IDENTITY_SELECTOR_MULTIPLE','CENTER_MIGRATION_REVIEW_REQUIRED','CENTER_OTHER_WINDOW_BOUND','CENTER_SAVED_ACCOUNT_MISMATCH']){const f=fixture([code]);assert.equal(await f.ui.ready,null);await assert.rejects(f.ui.binding());assert.equal(f.calls.length,1);assert.equal(f.timers.size,0);}
 });
@@ -28,7 +60,14 @@ test('after recovery pins a binding, a replacement document permanently rejects 
 });
 
 test('closing during an awaited binding proof prevents its late result from issuing a master command',async()=>{
- const f=fixture();await f.ui.ready;let release;const wait=new Promise(r=>release=r),original=f.api.runtime.sendMessage;f.api.runtime.sendMessage=async m=>{if(m.type==='centerResolve')await wait;return original(m);};const rejected=assert.rejects(f.ui.master(false),/CENTER_UI_CLOSED/);await flush();f.events.pagehide();release();await rejected;assert.ok(!f.calls.some(m=>m.action));
+ const f=fixture();await f.ui.ready;let release;const wait=new Promise(r=>release=r),original=f.api.runtime.sendMessage;f.api.runtime.sendMessage=async m=>{if(m.type==='centerResolve')await wait;return original(m);};const rejected=assert.rejects(f.ui.master(false),/CENTER_UI_CLOSED/);await flush();assert.equal(f.timers.size,1);f.events.pagehide();await rejected;assert.equal(f.timers.size,0);release();await flush();assert.ok(!f.calls.some(m=>m.action));
+});
+test('a missing reply does not permanently revoke a still-current pinned popup',async()=>{
+ const f=fixture();await f.ui.ready;const original=f.api.runtime.sendMessage;
+ f.api.runtime.sendMessage=m=>m.type==='centerResolve'?undefined:original(m);
+ await assert.rejects(f.ui.master(false),/CENTER_RECEIVER_UNAVAILABLE/);
+ assert.ok(!f.calls.some(m=>m.action));
+ f.api.runtime.sendMessage=original;assert.equal((await f.ui.binding()).tabId,4);
 });
 test('a lost proof can time out without invalidating a still-current pinned popup',async()=>{
  const f=fixture();await f.ui.ready;const original=f.api.runtime.sendMessage;let finish;
@@ -37,6 +76,48 @@ test('a lost proof can time out without invalidating a still-current pinned popu
  f.api.runtime.sendMessage=original;assert.equal((await f.ui.binding()).tabId,4);
  finish({ok:false});await flush();assert.equal((await f.ui.binding()).tabId,4);
 });
+test('diagnostic injection is restricted to the current browser document or legacy top frame',async()=>{
+ for(const browserDocumentId of ['a1b2c3d4-1111-2222-3333-444455556666',undefined]){
+  const f=fixture();await f.ui.ready;
+  const original=f.api.runtime.sendMessage,calls=[];
+  f.api.runtime.sendMessage=async m=>m.type==='centerResolve'?{...await original(m),browserDocumentId}:original(m);
+  f.api.scripting={executeScript:async settings=>{calls.push(JSON.parse(JSON.stringify(settings.target)));return [{result:'fixture'}];}};
+  assert.equal((await f.ui.execute({target:{tabId:4},func:()=>null}))[0].result,'fixture');
+  assert.deepEqual(calls,[browserDocumentId?{tabId:4,documentIds:[browserDocumentId]}:{tabId:4,frameIds:[0]}]);
+  if(browserDocumentId){
+   f.api.runtime.sendMessage=async m=>m.type==='centerResolve'?{...await original(m),browserDocumentId:'replacement-document'}:original(m);
+   await assert.rejects(f.ui.execute({target:{tabId:4},func:()=>null}),/REOPEN/);
+   assert.equal(calls.length,1);
+  }
+ }
+});
 test('unawaited cached-read errors are observed without turning a failed read into successful empty data',async()=>{
  const popup=readFileSync(new URL('../extension/popup.js',import.meta.url),'utf8'),start=popup.indexOf('  function observeCenterRead('),end=popup.indexOf('  // src/popup/i18n.js',start),warnings=[];const c={console:{warn:x=>warnings.push(x)}};vm.runInNewContext(popup.slice(start,end),c);const rejected=Promise.reject(Error('CENTER_IDENTITY_SELECTOR_MISSING'));assert.equal(c.observeCenterRead(rejected),rejected);await assert.rejects(rejected,/SELECTOR_MISSING/);await flush();assert.equal(warnings.length,1);assert.ok(popup.includes('observeCenterRead(loadDrone());'));assert.ok(popup.includes('observeCenterRead(loadExpeditions());'));assert.ok(popup.includes('observeCenterRead(loadLoadout());'));
+});
+
+test('a parked toolbar rejects its old proof and only the original pin can resume',async()=>{
+ const f=fixture();
+ const pinned=await f.ui.binding();
+ const original=f.api.runtime.sendMessage;
+ let late,hold=true;
+ f.api.runtime.sendMessage=m=>{
+  if(hold&&m.type==='centerResolve')return new Promise(resolve=>late=resolve);
+  return original(m);
+ };
+ const old=assert.rejects(f.ui.binding(),/CENTER_UI_CLOSED/);
+ await flush();
+ f.events.pagehide({persisted:true,isTrusted:true});
+ await old;
+ await assert.rejects(f.ui.binding(),/CENTER_UI_CLOSED/);
+ hold=false;
+ f.events.pageshow({persisted:true,isTrusted:true});
+ assert.equal((await f.ui.binding()).documentId,pinned.documentId);
+ late({ok:false});
+ await flush();
+ assert.equal((await f.ui.binding()).documentId,pinned.documentId);
+ f.events.pagehide({persisted:true,isTrusted:true});
+ f.replace();
+ f.events.pageshow({persisted:true,isTrusted:true});
+ await assert.rejects(f.ui.binding(),/CENTER_UI_REOPEN_REQUIRED/);
+ assert.equal(f.calls.filter(m=>m.type==='cor3-center-auto-bind').length,1);
 });

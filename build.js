@@ -1,10 +1,11 @@
 const esbuild = require('esbuild');
 const fs = require('fs');
 const path = require('path');
+const { buildOutputDirectory, removeBuildOutput } = require('./src/tools/release/clean-output.ts');
 
 const V2 = __dirname;
 const ROOT = __dirname;
-const DIST = path.join(ROOT, 'dist');
+const DIST = buildOutputDirectory(ROOT, 'dist');
 const pkg = JSON.parse(fs.readFileSync(path.join(V2, 'package.json'), 'utf8'));
 const fork = pkg.cor3Fork || null;
 // CI/release runs can override the build counter without editing package.json.
@@ -22,7 +23,7 @@ const computedVersionName = releaseLabel
 const versionName = (process.env.COR3_VERSION_NAME || '').trim() || computedVersionName;
 
 function cleanDist() {
-    if (fs.existsSync(DIST)) fs.rmSync(DIST, { recursive: true, force: true });
+    removeBuildOutput(ROOT, 'dist');
     fs.mkdirSync(DIST, { recursive: true });
 }
 
@@ -81,7 +82,7 @@ async function build() {
         format: 'iife',
         target: ['chrome120'],
         sourcemap: false,
-        minify: process.env.MINIFY === '1',
+        minify: process.argv.includes('--minify') || process.env.MINIFY === '1',
         legalComments: 'none',
         logLevel: 'info',
         jsx: 'automatic',

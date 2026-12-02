@@ -1,9 +1,10 @@
+import {c3CopySource,c3FormatSource} from "./c3-ui-language-fixture.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../extension/inpage-controls.js',import.meta.url),'utf8');
-const code=source.slice(source.indexOf(' function createInlineChoice('),source.indexOf(' if(window.top'));
+const code=c3CopySource+source.slice(source.indexOf(' function createInlineChoice('),source.indexOf(' if(window.top'));
 class Node{
  constructor(doc){this.ownerDocument=doc;this.children=[];this.attrs={};this.dataset={};this.listeners={};this.value='';this.disabled=false;this.hidden=false;this.scrollTop=0;this.textContent='';this.parent=null;}
  setAttribute(k,v){this.attrs[k]=String(v);}getAttribute(k){return this.attrs[k]??null;}
@@ -41,7 +42,7 @@ function inventory(kind){
  const doc={createElement:element,createElementNS:(_namespace,tag)=>element(tag)},control=new CardNode(doc),list=new CardNode(doc),empty=new CardNode(doc);
  control.id=kind;
  const context=vm.createContext({document:doc,setText:(node,value)=>node.textContent=value,Event:class{constructor(type,options){this.type=type;Object.assign(this,options);}}});
- vm.runInContext(equipmentCode,context);
+ vm.runInContext(c3CopySource+c3FormatSource+source.slice(source.indexOf(' function equipmentLabel('),source.indexOf(' const resourceNumber='))+equipmentCode,context);
  return {doc,control,list,empty,inventory:context.createEquipmentList(control,list,empty)};
 }
 test('visible hardware cards show numbers before selection and pressing a number selects only its item',()=>{
@@ -85,4 +86,183 @@ test('card prefers actual images and retains a pictogram after an image error wi
  image.fire('error');f.inventory.set([{...item}],'');assert.deepEqual(wrapper.children,[fallback]);
  f.inventory.set([{...item,image:'https://cdn.cor3.gg/fixture/tool2.png'}],'');const [next,loaded]=wrapper.children;
  loaded.fire('load');assert.equal(loaded.style.opacity,'1');assert.equal(next.style.visibility,'hidden');
+});
+
+
+test('equipment inventory refresh keeps the current scroll until a different category is opened',()=>{
+ const f=inventory('hardware');
+ const first={id:'cpu',name:'Current',category:'CPU',installed:true,stats:[]};
+ const second={id:'cpu2',name:'Candidate',category:'CPU',stats:[]};
+ f.inventory.set([first,second],'未读取','CPU');
+ f.list.scrollTop=42;
+ f.inventory.set([second,first],'未读取','CPU');
+ assert.equal(f.list.scrollTop,42);
+ f.inventory.set([{id:'gpu',name:'GPU',category:'GPU',stats:[]}],'未读取','GPU');
+ assert.equal(f.list.scrollTop,0);
+});
+
+function expeditionPanelFixture(){
+ const start=source.indexOf(' const savedExpeditionDrafts=');
+ const end=source.indexOf(' function enabled()',start);
+ const fields=new Map();
+ const numbers=new Set(Array.from(source.matchAll(/<input id="([^"]+)" type="number"/g),match=>match[1]));
+ const buttons=new Set(Array.from(source.matchAll(/<button id="([^"]+)"/g),match=>match[1]));
+ const el=id=>{
+  if(!fields.has(id))fields.set(id,{
+   type:numbers.has(id)?'number':buttons.has(id)?'button':'checkbox',
+   value:'',get valueAsNumber(){return this.value===''?NaN:Number(this.value);},
+   checked:false,textContent:'',dataset:{}
+  });
+  return fields.get(id);
+ };
+ const context=vm.createContext({el,samePageScope:(a,b)=>a?.accountId===b?.accountId&&a?.documentId===b?.documentId,setText:(field,text)=>{field.textContent=text;},options(field,items){field.items=items;}});
+ for(const file of ['expedition-goals.js','expedition-priority.js']){
+  vm.runInContext(readFileSync(new URL('../extension/'+file,import.meta.url),'utf8'),context);
+ }
+ vm.runInContext(c3CopySource+'let stale=false,current=null,dirtyMerc=false,dirtyDrone=false;'+source.slice(start,end)+
+  'globalThis.load=view=>{current=view;renderExpeditionSettings(view);renderExpeditionState();};globalThis.patch=expeditionPatch;globalThis.rejectLocation=scope=>{rejectedDroneLocationScope=scope;};',context);
+ return {el,load:context.load,edit:context.markExpeditionDraft,patch:context.patch,syncDrone:context.syncDroneSettings,rejectLocation:context.rejectLocation};
+}
+const expeditionView=(merc,drone)=>({merc,drone,mercenaries:[],locations:[]});
+
+test('a new read does not overwrite a local draft or present it as the saved expedition setting',()=>{
+ const f=expeditionPanelFixture();
+ f.load(expeditionView({enabled:false},{enabled:true,paused:true}));
+ const toggle=f.el('mercEnabled');
+ assert.equal(f.el('mercSaved').textContent,'已保存：关闭');
+ assert.equal(f.el('droneSaved').textContent,'已保存：暂停');
+ toggle.checked=true;
+ f.edit('merc');
+ assert.equal(f.el('mercSaved').textContent,'已保存：关闭');
+ assert.equal(f.el('mercDirty').textContent,'有未保存修改');
+ f.load(expeditionView({enabled:false},{enabled:true,paused:false}));
+ assert.equal(toggle.checked,true);
+ assert.equal(f.el('droneSaved').textContent,'已保存：开启');
+ f.load(expeditionView({enabled:true,applyMercCostLimiter:true,pauseBelowCredits:true},{enabled:true,paused:false}));
+ assert.equal(f.el('mercSaved').textContent,'已保存：开启');
+ assert.equal(f.el('mercDirty').textContent,'');
+});
+
+test('restoring the saved control values clears the draft and equivalent numeric formats do not change it',()=>{
+ const f=expeditionPanelFixture();
+ f.load(expeditionView({enabled:false,maxMercCost:2000},{}));
+ const budget=f.el('maxCost');
+ budget.value='2000.0';
+ f.edit('merc');
+ assert.equal(f.el('mercDirty').textContent,'');
+ budget.value='2200';
+ f.edit('merc');
+ assert.equal(f.el('mercDirty').textContent,'有未保存修改');
+ budget.value='2000';
+ f.edit('merc');
+ assert.equal(f.el('mercDirty').textContent,'');
+ assert.equal(f.el('droneSaved').textContent,'未设置');
+});
+
+test('changing a goal preserves a saved pin missing from the current roster and unrelated updates',()=>{
+ const f=expeditionPanelFixture();
+ const saved={enabled:false,goal:'default',mercenaryId:'pinned-merc',locationConfigId:'pinned-place'};
+ f.load(expeditionView(saved,{}));
+ assert.equal(f.el('mercenary').value,'pinned-merc');
+ assert.equal(f.el('destination').value,'pinned-place');
+ f.el('mercGoal').value='economy';
+ f.edit('merc');
+ f.load(expeditionView({...saved,autoClaim:false},{}));
+ assert.deepEqual({...f.patch('merc')},{goal:'economy'});
+ f.el('mercenary').value='';
+ f.edit('merc');
+ assert.deepEqual({...f.patch('merc')},{goal:'economy',mercenaryId:null});
+});
+
+test('a previously empty budget can be set explicitly to zero without enabling expeditions',()=>{
+ const f=expeditionPanelFixture();
+ f.load(expeditionView({enabled:false},{}));
+ f.el('maxCost').value='0';
+ f.edit('merc');
+ assert.deepEqual({...f.patch('merc')},{maxMercCost:0});
+ assert.equal(f.el('mercDirty').textContent,'\u6709\u672a\u4fdd\u5b58\u4fee\u6539');
+});
+test('mercenary draft uses recommended protection for new settings and saves explicit opt-outs',()=>{
+ const f=expeditionPanelFixture();
+ f.load(expeditionView({enabled:false},{}));
+ assert.equal(f.el('mercCostLimit').checked,true);
+ assert.equal(f.el('mercBalanceGuard').checked,true);
+ assert.deepEqual({...f.patch('merc')},{});
+ f.el('mercEnabled').checked=true;
+ f.el('mercCostLimit').checked=false;
+ f.el('minCredits').value='1200';
+ f.el('mercInsurance').checked=true;
+ f.el('mercWeights').checked=true;
+ f.el('mercRiskWeight').value='0';
+ f.edit('merc');
+ assert.deepEqual({...f.patch('merc')},{enabled:true,hasInsurance:true,applyMercCostLimiter:false,
+  pauseBelowCredits:true,minCredits:1200,decisionWeightsEnabled:true,riskWeight:0});
+});
+
+test('drone settings retain drafts and switch between auto goals and linked manual route controls',()=>{
+ const f=expeditionPanelFixture();
+ const saved={enabled:false,autoChooseLocation:false,locationConfigId:'site-first',missionId:'run-first'};
+ const view={...expeditionView({},saved),droneLocations:[
+  {id:'site-first',name:'First',missions:[{id:'run-first',name:'One'}]},
+  {id:'site-second',name:'Second',missions:[{id:'run-second',name:'Two'}]}
+ ]};
+ f.load(view);
+ f.syncDrone(true);
+ assert.equal(f.el('droneManualChoices').hidden,false);
+ assert.equal(f.el('droneGoal').disabled,true);
+ assert.equal(f.el('droneMission').items[0].id,'run-first');
+ assert.equal(f.el('droneClaim').checked,true);
+ assert.equal(f.el('droneRepair').checked,false);
+ assert.equal(f.el('droneRepairFail').checked,true);
+ assert.equal(f.el('droneDurability').value,'60');
+ assert.equal(f.el('droneBattery').value,'30');
+ assert.equal(f.el('droneRisk').value,'-5');
+ assert.equal(f.el('droneRisk').disabled,true);
+ f.el('droneLocation').value='site-second';
+ f.el('droneMission').value='';
+ f.el('droneRepair').checked=true;
+ f.el('droneWeights').checked=true;
+ f.el('droneRisk').value='0';
+ f.edit('drone');
+ f.load(view);
+ f.syncDrone(true);
+ assert.equal(f.el('droneMission').items[0].id,'run-second');
+ assert.equal(f.el('droneBattery').disabled,false);
+ assert.equal(f.el('droneRisk').disabled,false);
+ assert.equal(f.el('droneDirty').textContent,'有未保存修改');
+ assert.deepEqual({...f.patch('drone')},{locationConfigId:'site-second',missionId:null,repairEnabled:true,decisionWeightsEnabled:true,riskWeight:0});
+ f.el('droneAuto').checked=true;
+ f.syncDrone(true);
+ assert.equal(f.el('droneManualChoices').hidden,true);
+ assert.equal(f.el('droneGoal').disabled,false);
+});
+
+test('C3 smart budget starts off and enters the ordinary expedition draft by itself',()=>{
+ const f=expeditionPanelFixture();
+ const merc={enabled:true,applyMercCostLimiter:true,maxMercCost:250,pauseBelowCredits:true,minCredits:1300,goal:'economy'};
+ f.load(expeditionView(merc,{}));
+ const smart=f.el('mercSmartBudget');
+ assert.equal(smart.checked,false);
+ smart.checked=true;
+ f.edit('merc');
+ assert.equal(f.el('mercDirty').textContent,'有未保存修改');
+ assert.deepEqual({...f.patch('merc')},{smartBudgetEnabled:true});
+ f.load(expeditionView({...merc,smartBudgetEnabled:true},{}));
+ assert.equal(f.el('mercDirty').textContent,'');
+ assert.equal(smart.checked,true);
+});
+
+test('re-reading a rejected mission resets only the linked destination fields',()=>{
+ const f=expeditionPanelFixture(),scope={accountId:'FREEL_FF000009-0009',documentId:'before'};
+ const before={...expeditionView({},{locationConfigId:'site-a',missionId:'old-a',repairEnabled:false}),scope};
+ f.load(before);
+ f.el('droneMission').value='new-a';
+ f.el('droneRepair').checked=true;
+ f.edit('drone');
+ f.rejectLocation(scope);
+ f.load({...before,drone:{locationConfigId:'site-b',missionId:'new-b',repairEnabled:false}});
+ assert.equal(f.el('droneLocation').value,'site-b');
+ assert.equal(f.el('droneMission').value,'new-b');
+ assert.equal(f.el('droneRepair').checked,true);
+ assert.deepEqual({...f.patch('drone')},{repairEnabled:true});
 });

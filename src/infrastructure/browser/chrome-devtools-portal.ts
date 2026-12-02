@@ -1,10 +1,9 @@
 import { z } from 'zod';
 import { settingsV1Schema } from '../../contracts/storage.js';
 import type { BridgeClient } from '../bridge/bridge-client.js';
+import { redact, redactText } from '../logging/logger.js';
 import type {
-    DevToolsBridgeLine,
     DevToolsClearCategory,
-    DevToolsLogLine,
     DevToolsPortal,
     DevToolsSnapshot,
     DevToolsStorageInspection,
@@ -28,18 +27,37 @@ const snapshotSchema = z.object({
 }).strict();
 const wsSchema = z.array(wsLineSchema);
 
+function redactSocketLine({ socketUrl, ...line }: z.infer<typeof wsLineSchema>): DevToolsWsLine {
+    const safe = { ...line, text: redactText(line.text), event: redactText(line.event), action: redactText(line.action) };
+    if (!socketUrl) return safe;
+    try {
+        const url = new URL(socketUrl);
+        if (url.protocol !== 'wss:' && url.protocol !== 'ws:') return safe;
+        url.username = '';
+        url.password = '';
+        url.search = '';
+        url.hash = '';
+        return { ...safe, socketUrl: url.toString() };
+    } catch {
+        return safe;
+    }
+}
+
 export class ChromeDevToolsPortal implements DevToolsPortal {
     constructor(private readonly client: BridgeClient) {}
 
     async load(): Promise<DevToolsSnapshot> {
         const snapshot = await this.client.request('devtools.snapshot', {}, snapshotSchema, 20000);
-        if (!snapshot.ok) throw new Error(snapshot.error.message);
+        if (!snapshot.ok) throw new Error(redactText(snapshot.error.message));
         const ws = await this.client.request('devtools.wsLogs', {}, wsSchema, 15000);
         return {
-            diagnostics: snapshot.value.diagnostics,
-            logs: snapshot.value.logs as DevToolsLogLine[],
-            bridgeLogs: snapshot.value.bridgeLogs as DevToolsBridgeLine[],
-            wsLogs: ws.ok ? ws.value as DevToolsWsLine[] : [],
+            diagnostics: redact(snapshot.value.diagnostics) as Record<string, unknown>,
+            logs: snapshot.value.logs.map(({ scope, message, data, ...line }) => ({
+                ...line, scope: redactText(scope), message: redactText(message),
+                ...(data !== undefined ? { data: redact(data) } : {}),
+            })),
+            bridgeLogs: snapshot.value.bridgeLogs.map(line => ({ ...line, payload: redactText(line.payload) })),
+            wsLogs: ws.ok ? ws.value.map(redactSocketLine) : [],
         };
     }
 

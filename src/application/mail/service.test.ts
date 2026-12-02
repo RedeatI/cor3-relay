@@ -134,3 +134,33 @@ describe('MailService', () => {
         expect(marked).toBe(0);
     });
 });
+
+it('does not resend a claim whose reply could have been lost', async () => {
+    let attempts = 0;
+    const port: MailPort = {
+        getMail: async () => ({ ok: true, value: { messages: [message('m1', 'a1')] } }),
+        claimAll: async () => {
+            attempts++;
+            return { ok: false, error: { code: 'GAME_TIMEOUT', message: 'Waiting for acknowledgement timed out' } };
+        },
+        claimItem: async () => ({ ok: true, value: undefined }),
+    };
+    const result = await new MailService(port, stash, undefined, async () => undefined).claimPending();
+    expect(result).toMatchObject({ ok: true, value: { claimed: 0, failed: [{ messageId: 'm1' }] } });
+    expect(attempts).toBe(1);
+});
+
+it('does not attempt placements from invalid warehouse geometry', async () => {
+    let placements = 0;
+    const port: MailPort = {
+        getMail: async () => ({ ok: true, value: { messages: [message('m1', 'a1')] } }),
+        claimAll: async () => ({ ok: true, value: { results: [{ status: 'rejected' }] } }),
+        claimItem: async () => { placements++; return { ok: true, value: undefined }; },
+    };
+    const invalidStash: MailStashPort = {
+        getStash: async () => ({ ok: true, value: { gridWidth: 1e30, usableRows: 10, items: [] } }),
+    };
+    const result = await new MailService(port, invalidStash, undefined, async () => undefined).claimPending();
+    expect(result).toMatchObject({ ok: true, value: { claimed: 0, stashFull: true } });
+    expect(placements).toBe(0);
+});

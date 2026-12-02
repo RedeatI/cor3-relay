@@ -119,7 +119,7 @@ export function classifyJobQueueResult(
         .filter((entry) => isExpiredJobFailureText(entry.code, entry.message))
         .map((entry) => entry.jobId));
     const reports = new Map<string, { label: string; ok: boolean; total: number; success: number; retry: number; failed: number; expired: number; pending: number }>();
-    const statuses: Record<string, JobRunStatus> = {};
+    const statuses: Record<string, JobRunStatus> = Object.create(null);
     for (const job of selected) {
         const entry = reports.get(job.marketKey) ?? {
             label: jobMarketByKey(job.marketKey)?.label ?? job.marketKey,
@@ -157,7 +157,7 @@ export function buildJobStatusById(
     autoRunMarkets: readonly AutoFinishMarketResult[],
     jobRunStatusById: Readonly<Record<string, JobRunStatus | undefined>>,
 ): Record<string, string> {
-    const result: Record<string, string> = {};
+    const result: Record<string, string> = Object.create(null);
     if (autoFinishEnabled) {
         for (const market of autoRunMarkets) {
             for (const job of market.jobs ?? []) {
@@ -198,7 +198,7 @@ export function buildJobMarketViews(input: {
 
 /** Groups a flat job list by market key, preserving order. */
 export function groupJobsByMarket(jobs: readonly JobOffer[]): Record<string, JobOffer[]> {
-    const grouped: Record<string, JobOffer[]> = {};
+    const grouped: Record<string, JobOffer[]> = Object.create(null);
     for (const job of jobs) (grouped[job.marketKey] ??= []).push(job);
     return grouped;
 }
@@ -213,7 +213,7 @@ export function resetAtByMarket(
         readonly skipped?: number;
     }[],
 ): Record<string, string | null> {
-    const resets: Record<string, string | null> = {};
+    const resets: Record<string, string | null> = Object.create(null);
     for (const market of markets) {
         if (market.ok) resets[market.marketKey] = market.resetAt ?? null;
     }

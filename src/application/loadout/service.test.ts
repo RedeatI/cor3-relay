@@ -31,6 +31,23 @@ function initialInventory(): InventorySnapshot {
 }
 
 describe('LoadoutService', () => {
+    it('does not replay acknowledged equipment changes when inventory verification is unavailable', async () => {
+        const inventory = initialInventory();
+        const writes: string[] = [];
+        const service = new LoadoutService({
+            get: async () => writes.length === 0
+                ? { ok: true, value: { catalog, inventory } }
+                : { ok: false, error: { code: 'GAME_TIMEOUT', message: 'inventory unavailable' } },
+        }, {
+            equipHardware: async (id) => { writes.push(id); return { ok: true, value: undefined }; },
+            equipSoftware: async (id) => { writes.push(id); return { ok: true, value: undefined }; },
+            unequipSoftware: async (id) => { writes.push(id); return { ok: true, value: undefined }; },
+        }, async () => undefined);
+        const result = await service.ensure({ ability: 'HACK', target: 'CEDRT', requiredPower: 20 });
+        expect(result).toMatchObject({ ok: false, error: { code: 'VERIFY_FAILED', partial: true } });
+        expect(writes).toEqual(['sw1']);
+    });
+
     it('keeps the current sufficient hardware and equips the target software', async () => {
         let inventory = initialInventory();
         const calls: string[] = [];

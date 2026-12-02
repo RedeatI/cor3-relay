@@ -12,16 +12,13 @@
 // until exactly one candidate remains, then click it.
 
 (function () {
-  const lifecycleRun = window.__cor3SolverLifecycle?.begin('ice', document.currentScript?.dataset?.cor3LifecycleTicket);
+  const lifecycleTicket = document.currentScript?.dataset?.cor3LifecycleTicket;
+  const lifecycleRun = window.__cor3SolverLifecycle?.begin('ice', lifecycleTicket);
   function masterAllowed() { return !!lifecycleRun && lifecycleRun.valid() && !window.__iceWallSolverAbort; }
   if (!lifecycleRun) return;
   if (window.__iceWallSolverActive) { lifecycleRun.finish(); return; }
   window.__iceWallSolverAbort = false;
   if (!masterAllowed()) { lifecycleRun.finish(); return; }
-	if (window.__iceWallSolverActive) {
-		console.log('\u26a0\ufe0f ICE Wall solver is already active. Aborting duplicate initialization.');
-		return;
-	}
 	window.__iceWallSolverActive = true;
 	window.__iceWallSolverAbort = false;
 	window.__iceWallGameEnded = false;
@@ -35,7 +32,8 @@
 
 	// Post a status message visible in the popup UI
 	function postStatus(msg, level, state) {
-		window.postMessage({ type: 'COR3_ICE_WALL_STATUS', message: msg, level: level || 'info', state: state || (level === 'error' ? 'error' : 'progress') }, '*');
+		if (!masterAllowed()) return;
+		window.postMessage({ type: 'COR3_ICE_WALL_STATUS', lifecycleTicket, message: msg, level: level || 'info', state: state || (level === 'error' ? 'error' : 'progress') }, location.origin);
 	}
 
 	// --- DOM Detection --------------------------------------------------------
@@ -512,34 +510,37 @@
 
 	// --- Watcher & External API -----------------------------------------------
 
-	let pendingMinigameData = null;
-	const solverListeners = [];
-	// External API: await window.awaitIceWallSolver() to wait for solver to finish
-	window.awaitIceWallSolver = function () {
-		return new Promise(function (resolve) {
-			solverListeners.push(resolve);
-		});
-	};
+	// The existing wait API refers to the next round-end notification.
+	let roundWait = null;
+	let completeRoundWait = null;
+	function awaitCompletion() {
+		if (!masterAllowed()) return Promise.resolve();
+		roundWait ??= new Promise(resolve => { completeRoundWait = resolve; });
+		return roundWait;
+	}
+	function finishWaitingForRound() {
+		const finish = completeRoundWait;
+		roundWait = completeRoundWait = null;
+		finish?.();
+	}
+	window.awaitIceWallSolver = awaitCompletion;
 
-	window.addEventListener('message', function (event) {
+	function observeGame(event) {
         if (!masterAllowed() || event.source !== window || event.origin !== location.origin) return;
-		if (event.data && event.data.type === 'COR3_ICE_WALL_MINIGAME_START') {
-			// Signal current solver to stop — a new game session is starting
+		if (event.data?.type === 'COR3_ICE_WALL_MINIGAME_START') {
 			window.__iceWallGameEnded = true;
 			gameGeneration++;
-			pendingMinigameData = event.data.data;
-			var sp = pendingMinigameData.meta?.staticParams;
-			var logParts = ['Difficulty:', sp?.difficulty, 'Max Attempts:', sp?.maxAttempts];
-			if (sp?.timerDurationMs != null) logParts.push('Timer:', sp.timerDurationMs + 'ms');
-			console.log(
-				'%c\uD83D\uDD13 [COR3 Helper] ICE Wall minigame started!',
-				'color: #4ec9f3; font-weight: bold',
-				...logParts
-			);
-		} else if (event.data && event.data.type === 'COR3_ICE_WALL_GAME_ENDED') {
+			// Static parameters are advisory. Diagnostics only use known numeric fields.
+			const params = event.data.data?.meta?.staticParams;
+			const logParts = ['Difficulty:', Number.isFinite(params?.difficulty) ? params.difficulty : '?',
+				'Max Attempts:', Number.isFinite(params?.maxAttempts) ? params.maxAttempts : '?'];
+			if (Number.isFinite(params?.timerDurationMs)) logParts.push('Timer:', params.timerDurationMs + 'ms');
+			console.log('[COR3 Helper] ICE Wall minigame started', ...logParts);
+		} else if (event.data?.type === 'COR3_ICE_WALL_GAME_ENDED') {
 			window.__iceWallGameEnded = true;
 		}
-	});
+	}
+	window.addEventListener('message', observeGame);
 
 	async function watchForIceWall() {
 		console.log(
@@ -579,11 +580,7 @@
 					await sleep(100);
 				}
 
-				// Notify any external code waiting for solver completion
-				while (solverListeners.length) {
-					var fn = solverListeners.shift();
-					try { fn(); } catch (e) { console.log('[COR3 Helper] Error in solver listener:', e); }
-				}
+				finishWaitingForRound();
 
 				if ((masterAllowed() && !window.__iceWallSolverAbort)) {
 					console.log(
@@ -592,24 +589,22 @@
 					);
 				}
 
-				if(gameGeneration===currentGen)pendingMinigameData = null;
 			}
 
 			await sleep(250);
 		}
 
-		// Cleanup when aborted
-		window.__iceWallSolverActive = false;
-		// Cancellation remains latched for this run.
-		console.log(
-			'%c\uD83D\uDED1 [COR3 Helper] ICE Wall solver stopped.',
-			'color: #ff5555; font-weight: bold'
-		);
 	}
 
     watchForIceWall().catch(() => {
-      window.postMessage({type:'COR3_OBSERVABLE_ERROR',source:'ice',code:'SOLVER_FAILED',phase:'run'}, location.origin);
-    }).finally(() => { window.__iceWallSolverActive = false; lifecycleRun.finish(); });
+      if (masterAllowed()) window.postMessage({type:'COR3_OBSERVABLE_ERROR',source:'ice',code:'SOLVER_FAILED',phase:'run'}, location.origin);
+    }).finally(() => {
+      window.removeEventListener('message', observeGame);
+      if (window.awaitIceWallSolver === awaitCompletion) delete window.awaitIceWallSolver;
+      finishWaitingForRound();
+      window.__iceWallSolverActive = false;
+      lifecycleRun.finish();
+    });
 })();
 
 

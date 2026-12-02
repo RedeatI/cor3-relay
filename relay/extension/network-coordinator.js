@@ -8,7 +8,10 @@
   const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
   const valid=t=>t&&t.epoch===epoch&&allowed()&&same(t.scope,scope());
   const info=t=>t?{id:t.id,type:t.type,owner:t.type,priority:t.priority,startedAt:t.startedAt||null,enqueuedAt:t.enqueuedAt}:null;
-  function snapshot(){const s=scope();return {accountId:s?.accountId||null,documentId:s?.documentId||null,active:active?.type||null,queued:waiting.map(t=>t.type),running:info(active),waiting:waiting.map(info),lease:active?{owner:active.type,id:active.id,acquiredAt:active.startedAt,expiresAt:active.expiresAt,expired:now()>=active.expiresAt}:null,blocked:active?.fault||(blocked()?'game-busy':null),updatedAt:now()};}
+  function snapshot(){
+   const s=scope(),updatedAt=now();
+   return {accountId:s?.accountId||null,documentId:s?.documentId||null,active:active?.type||null,queued:waiting.map(t=>t.type),running:info(active),waiting:waiting.map(info),lease:active?{owner:active.type,id:active.id,acquiredAt:active.startedAt,expiresAt:active.expiresAt,expired:updatedAt>=active.expiresAt}:null,blocked:active?.fault||(blocked()?'game-busy':null),updatedAt};
+  }
   const changed=()=>{try{onChange(snapshot());}catch{}};
   function release(task){
    active=null;

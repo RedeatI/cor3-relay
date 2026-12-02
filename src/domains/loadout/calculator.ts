@@ -53,7 +53,7 @@ export function calculateLoadout(hardware: HardwareSet, software: readonly Softw
         psu_power: hardware.psu.specs.psuPower ?? 0,
     };
 
-    const parsed: Record<string, Record<string, ParsedConsuming>> = {};
+    const parsed: Record<string, Record<string, ParsedConsuming>> = Object.create(null);
     for (const sw of software) {
         parsed[sw.id] = {};
         for (const key of RESOURCE_KEYS) {
@@ -82,7 +82,7 @@ export function calculateLoadout(hardware: HardwareSet, software: readonly Softw
     }
     if (canBoot && (supply.psu_power ?? 0) < (demand.psu_total ?? 0)) canBoot = false;
 
-    const analysis: Record<string, SoftwareAnalysis> = {};
+    const analysis: Record<string, SoftwareAnalysis> = Object.create(null);
     for (const sw of software) {
         let lowestRatio = 1;
         let bottleneck: string | null = null;
@@ -128,7 +128,7 @@ export function abilityPower(
     target?: string,
 ): number {
     const software = analysis.software[softwareId];
-    if (!software) return 0;
+    if (!Object.hasOwn(analysis.software, softwareId) || !software) return 0;
     let best = 0;
     for (const ability of software.abilities) {
         if (ability.type !== abilityType) continue;

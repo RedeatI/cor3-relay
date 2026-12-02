@@ -88,7 +88,9 @@ function rarityRank(tier: InventoryTier | undefined): number {
 export type InventoryProtectedReason = 'craft' | 'high-tier' | 'not-sellable' | 'no-price';
 
 export function inventorySellProtection(item: InventoryItem, allowCraft = false): InventoryProtectedReason | null {
-    if (inventoryRarityRank(item.tier) < inventoryRarityRank(MAX_BULK_SELL_TIER)) return 'high-tier';
+    const rank = RARITY_ORDER[String(item.tier ?? '').trim().toUpperCase()];
+    // An unrecognized tier needs the same manual review as a rare item.
+    if (rank === undefined || rank < inventoryRarityRank(MAX_BULK_SELL_TIER)) return 'high-tier';
     if (item.canCraft === true && !allowCraft) return 'craft';
     if (item.canSell !== true) return 'not-sellable';
     if ((item.sellPrice ?? 0) <= 0) return 'no-price';
@@ -117,6 +119,27 @@ function canonicalDims(item: InventoryItem, gridWidth: number): { w: number; h: 
     if (base.w <= gridWidth) return { w: base.w, h: base.h, rotated: false };
     if (item.canRotate && base.h <= gridWidth) return { w: base.h, h: base.w, rotated: true };
     return null;
+}
+
+const MAX_WAREHOUSE_CELLS = 100_000;
+const INVALID_GRID = { ok: false, reason: 'Invalid warehouse grid dimensions.' } as const;
+
+function positiveInteger(value: number): boolean {
+    return Number.isSafeInteger(value) && value > 0;
+}
+
+export function isValidWarehouseGrid(width: number, height: number): boolean {
+    return positiveInteger(width) && positiveInteger(height) && width * height <= MAX_WAREHOUSE_CELLS;
+}
+
+export function fitsWarehouse(
+    { x, y, w, h }: { readonly x: number; readonly y: number; readonly w: number; readonly h: number },
+    width: number,
+    height: number,
+): boolean {
+    return Number.isSafeInteger(x) && Number.isSafeInteger(y)
+        && x >= 0 && y >= 0 && positiveInteger(w) && positiveInteger(h)
+        && x + w <= width && y + h <= height;
 }
 
 function makeGrid(width: number, height: number): (string | null)[][] {
@@ -152,6 +175,7 @@ function clearRect(grid: (string | null)[][], x: number, y: number, w: number, h
 }
 
 export function layoutInventoryCompact(items: readonly InventoryItem[], gw: number, gh: number): InventoryLayoutResult {
+    if (!isValidWarehouseGrid(gw, gh)) return INVALID_GRID;
     const grid = makeGrid(gw, gh);
     const result: InventoryPlacement[] = [];
     for (const item of [...items].sort(compareItems)) {
@@ -196,6 +220,7 @@ interface SmartGroup {
 }
 
 export function layoutInventorySmart(items: readonly InventoryItem[], gw: number, gh: number): InventoryLayoutResult {
+    if (!isValidWarehouseGrid(gw, gh)) return INVALID_GRID;
     const byRarity = new Map<string, SmartGroup[]>();
     for (const item of items) {
         const dimensions = canonicalDims(item, gw);
@@ -273,9 +298,13 @@ export function computeInventoryMoves(
     stash: InventoryStash,
     layoutItems: readonly InventoryPlacement[],
 ): InventorySortResult {
-    const gw = Number(stash.gridWidth) || 12;
-    const gh = Number(stash.usableRows) || 60;
-    const stWidth = Number(stash.sortingTable?.width) || 15;
+    const gw = stash.gridWidth ?? 12;
+    const gh = stash.usableRows ?? 60;
+    const stWidth = stash.sortingTable?.width ?? 15;
+    if (!isValidWarehouseGrid(gw, gh) || !isValidWarehouseGrid(stWidth, 1)) return INVALID_GRID;
+    if (layoutItems.some(item => !fitsWarehouse(item, gw, gh))) {
+        return { ok: false, reason: 'A destination position is outside the warehouse.' };
+    }
     const items = stash.items.filter((item) => !!item.id && (!item.location || item.location === 'stash'));
     const itemById = new Map(items.map((item) => [item.id, item]));
     const targetById = new Map(layoutItems.map((item) => [item.id, item]));
@@ -283,10 +312,10 @@ export function computeInventoryMoves(
     const current = new Map<string, CurrentPlacement>();
     for (const item of items) {
         if (!targetById.has(item.id)) continue;
-        const w = Number(item.width) || 1;
-        const h = Number(item.height) || 1;
-        const x = Number(item.x) || 0;
-        const y = Number(item.y) || 0;
+        const { width: w, height: h, x = 0, y = 0 } = item;
+        if (!fitsWarehouse({ x, y, w, h }, gw, gh)) {
+            return { ok: false, reason: 'An item position is outside the warehouse.' };
+        }
         current.set(item.id, { x, y, w, h, rotated: !!item.rotated, location: 'stash' });
         place(grid, x, y, w, h, item.id);
     }
@@ -390,8 +419,9 @@ export function planInventorySort(stash: InventoryStash, requestedMode: 'smart' 
     if ((stash.sortingTable?.items?.length ?? 0) > 0) {
         return { ok: false, reason: 'The sorting table is not empty. Close the warehouse window to return those items first.' };
     }
-    const gw = Number(stash.gridWidth) || 12;
-    const gh = Number(stash.usableRows) || 60;
+    const gw = stash.gridWidth ?? 12;
+    const gh = stash.usableRows ?? 60;
+    if (!isValidWarehouseGrid(gw, gh)) return INVALID_GRID;
     const items = stash.items.filter((item) => !!item.id && (!item.location || item.location === 'stash'));
     if (items.length === 0) return { ok: false, reason: 'No items to sort.' };
 
@@ -473,10 +503,8 @@ function batchTagMatches(item: InventoryItem, tag: InventoryBatchSellTag): boole
 }
 
 /**
- * Builds a safe bulk-sale plan. Craftable items and anything rarer than RARE
- * are always filtered out and reported separately so the UI can ask the user
- * to sell those by hand. This protects valuable items even if the user picks a
- * broad tier filter.
+ * Protects unknown item tiers and items above RARE across all bulk filters.
+ * Craftable items are only eligible with the explicit craft filter.
  */
 export function planInventoryBatchSell(stash: InventoryStash, filter: InventoryBatchSellFilter): InventoryBatchSellPlan {
     const tiers = new Set(filter.tiers.map((tier) => tier.toUpperCase()));

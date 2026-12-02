@@ -56,3 +56,82 @@ test('a game in another window cannot steal the existing scope',async()=>{
 test('background document replacement still rejects late guarded results',async()=>{
  const f=fixture();f.tabs[0].active=false;f.tabs[1].active=true;await f.open();await assert.rejects(f.scope.guard(1,async()=>{f.tabs[0].doc='44'.repeat(16);return 'late';}),/SOLVER_SCOPE_STALE/);assert.equal(await f.scope.resolve(),null);f.scope.close();
 });
+
+test('a preference edit cannot persist after the page is replaced during its preflight read',async()=>{
+ const c={};vm.runInNewContext(read('solver-profile.js'),c);
+ const factory=c.Cor3SolverProfileFactory,prefix=factory.prefix,version=factory.version;
+ const state=Object.fromEntries(factory.keys.map(key=>[prefix+key,false]));
+ Object.assign(state,{helperMode:true,[prefix+version+':preferences']:version,[prefix+version+':pause']:version});
+ const api={storage:{}},writes=[];
+ let current=true;
+ const storage={
+  async get(keys){current=false;return Object.fromEntries(keys.map(key=>[key,state[key]]));},
+  async set(patch){writes.push(patch);Object.assign(state,patch);}
+ };
+ const profile=factory.create({api,storage});
+ await assert.rejects(profile.set({helperMode:false},async()=>{
+  if(!current)throw Error('SOLVER_SCOPE_STALE');
+ }),/SOLVER_SCOPE_STALE/);
+ assert.equal(state.helperMode,true);
+ assert.deepEqual(writes,[]);
+});
+test('isolated page challenges require the literal nonce string even when an array stringifies identically',async()=>{
+ let listen;const sent=[];
+ const sandbox={URL,Uint8Array,location:{href:'https://cor3.gg/'},crypto:{getRandomValues:bytes=>bytes},chrome:{runtime:{id:'fixture',onMessage:{addListener:f=>listen=f},sendMessage:async message=>sent.push(message)}},addEventListener(){}};
+ sandbox.window={};sandbox.window.top=sandbox.window;
+ vm.runInNewContext(read('solver-page-document.js'),sandbox);
+ const nonce='ab'.repeat(16);
+ await listen({type:'solverPageProbe',nonce:[nonce]},{id:'fixture'});
+ assert.equal(sent.length,0);
+ await listen({type:'solverPageProbe',nonce},{id:'fixture'});
+ assert.equal(sent.length,1);
+});
+function childAdmissionFixture() {
+ const f=fixture();
+ const frame={id:'test',frameId:3,tab:{...f.tabs[0]},url:'https://svc-corie.cor3.gg/games/simple-hack'};
+ const message={type:'cor3SolverAdmission',documentId:'aa'.repeat(16)};
+ const send=f.api.tabs.sendMessage;
+ let release,hold=true;
+ f.api.tabs.sendMessage=(tabId,m,options)=>{
+  if(m.action!=='cor3SolverDocumentProbe'||!hold)return send(tabId,m,options);
+  assert.equal(tabId,frame.tab.id);
+  assert.equal(options.frameId,frame.frameId);
+  return new Promise(resolve=>{release=resolve;});
+ };
+ return {...f,admit:()=>f.call(message,frame),release:()=>release({documentId:message.documentId,url:frame.url}),unhold:()=>hold=false};
+}
+
+test('a held child document probe expires independently and permits a later healthy check',async()=>{
+ const f=childAdmissionFixture();
+ const original=await f.open();
+ const pending=f.admit();
+ await tick();
+ assert.equal(f.timers.size,1);
+ [...f.timers.values()][0]();
+ const denied=await pending;
+ assert.equal(denied.allowed,false);
+ assert.equal(denied.code,'SOLVER_PROBE_TIMEOUT');
+ assert.equal(f.timers.size,0);
+ f.release();await tick();
+ assert.ok(f.scope.isCurrent(original.scope));
+ f.unhold();
+ assert.equal((await f.admit()).allowed,true);
+ assert.equal(f.timers.size,0);
+ f.scope.close();
+});
+
+test('navigation cancels a held child proof before its deadline',async()=>{
+ const f=childAdmissionFixture();
+ await f.open();
+ const pending=f.admit();
+ await tick();
+ assert.equal(f.timers.size,1);
+ f.api.tabs.onUpdated.emit(1,{status:'loading'});
+ const denied=await pending;
+ assert.equal(denied.allowed,false);
+ assert.equal(denied.code,'SOLVER_SCOPE_STALE');
+ assert.equal(f.timers.size,0);
+ f.release();await tick();
+ assert.equal(f.scope.snapshot(),null);
+ f.scope.close();
+});

@@ -215,9 +215,8 @@ const marketViewSchema = z.object({
     jobs: z.array(marketJobSchema),
     recentJobs: z.array(marketJobSchema),
     nextJobsResetAt: z.string().nullable(),
-    route: z.array(z.object({ id: z.string(), name: z.string() }).strict()),
 }).strict();
-const cachedMarketSchema = marketViewSchema.omit({ route: true }).extend({ at: z.number() }).strict();
+const cachedMarketSchema = z.object({ at: z.number(), view: marketViewSchema }).strict();
 const loadoutHardwareSchema = z.object({
     id: z.string(),
     name: z.string(),
@@ -661,6 +660,8 @@ const discoveryResultSchema = z.object({
 }).strict();
 
 export class ChromePopupPortal implements PopupPortal {
+    private pendingUpdateCheck: ReturnType<UpdateChecker['check']> | null = null;
+
     constructor(private readonly client: BridgeClient) {}
 
     subscribeStorage(listener: (keys: readonly string[]) => void): () => void {
@@ -764,12 +765,16 @@ export class ChromePopupPortal implements PopupPortal {
         return this.client.request('system.ping', {}, pingSchema);
     }
 
-    async updateCheck() {
-        // v1 checked directly from the popup. Keep that path first: it avoids a
-        // service-worker/bridge timeout on slow or restricted networks.
+    updateCheck(): ReturnType<UpdateChecker['check']> {
+        if (this.pendingUpdateCheck) return this.pendingUpdateCheck;
+        this.pendingUpdateCheck = this.readUpdate().finally(() => { this.pendingUpdateCheck = null; });
+        return this.pendingUpdateCheck;
+    }
+
+    private async readUpdate() {
         const direct = await new UpdateChecker().check(this.versionInfo().versionName);
         if (direct.ok) return direct;
-        return this.client.request('system.updateCheck', {}, updateCheckSchema, 120_000);
+        return this.client.request('system.updateCheck', {}, updateCheckSchema, 15_000);
     }
 
     getSettings() {

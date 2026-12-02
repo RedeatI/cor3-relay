@@ -38,3 +38,27 @@ test('a panel admission failure repairs only its current acknowledged document a
  f.identity.recheckBinding(documentId);await flush();assert.equal(count(),initial+1);
  f.clock.now+=30000;f.state.nodes=[];f.identity.recheckBinding(documentId);await flush();assert.equal(count(),initial+1);
 });
+
+test('a cached page drops the old permission and reannounces a fresh identity for each trusted return',async()=>{
+ const f=fixture(),flush=()=>new Promise(r=>setImmediate(r));
+ await flush();
+ const baseline=f.snapshot();
+ f.events.pagehide({persisted:true,isTrusted:true});
+ assert.equal(f.snapshot(),null);
+ assert.equal(f.deadlines.size,0);
+ assert.equal(f.sent.findLast(m=>m.type==='cor3-center-revoked').documentId,baseline.documentId);
+ assert.equal((await f.probe()).code,'CENTER_IDENTITY_REVOKED');
+ f.events.pageshow({persisted:true,isTrusted:false});
+ assert.equal(f.snapshot(),null);
+ f.events.pageshow({persisted:true,isTrusted:true});
+ await flush();
+ assert.equal(f.status().code,'CENTER_CONNECTED');
+ const restored=f.snapshot();
+ assert.notEqual(restored.documentId,baseline.documentId);
+ assert.equal((await f.probe()).documentId,restored.documentId);
+ f.events.pagehide({persisted:true,isTrusted:true});
+ f.events.pageshow({persisted:true,isTrusted:true});
+ await flush();
+ assert.notEqual(f.snapshot().documentId,restored.documentId);
+ assert.equal(f.sent.filter(m=>m.type==='cor3-center-page-ready').length,3);
+});

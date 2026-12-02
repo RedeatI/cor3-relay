@@ -1,7 +1,14 @@
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildPlatforms, files, outputRoot, platforms } from './build.ts';
+import { buildPlatforms } from './build.ts';
+import { files, outputRoot, platforms, runtimeRoot } from './release-paths.ts';
 
+const localeTests = spawnSync(process.execPath, ['--test',
+    join(runtimeRoot, 'src', 'locales', 'catalog.test.ts'),
+    join(runtimeRoot, 'src', 'game-ui-language.test.ts'),
+    join(runtimeRoot, 'src', 'game-ui-language-view.test.ts'),
+], { stdio: 'inherit' });
+if (localeTests.status !== 0) throw localeTests.error || new Error('Locale catalog tests failed');
 buildPlatforms();
 for (const platform of platforms) {
     const directory = join(outputRoot, platform);

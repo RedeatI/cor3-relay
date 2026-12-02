@@ -24,16 +24,16 @@ export class DroneService {
         private readonly cache?: DroneViewCache,
     ) {}
 
-    async view(): Promise<Result<DroneState, { readonly code: string; readonly message: string }>> {
+    async view({ allowCached = true }: { readonly allowCached?: boolean } = {}): Promise<Result<DroneState, { readonly code: string; readonly message: string }>> {
         const options = await this.drone.getOptions();
         if (!options.ok) {
-            const cached = await this.cache?.get();
+            const cached = allowCached ? await this.cache?.get().catch(() => null) : null;
             return cached ? ok(cached) : options;
         }
         const archived = await this.drone.getArchived();
         const state = mapDroneState(options.value, archived.ok ? archived.value : {});
         if (!state) {
-            const cached = await this.cache?.get();
+            const cached = allowCached ? await this.cache?.get().catch(() => null) : null;
             return cached ? ok(cached) : err({ code: 'DRONE_INVALID', message: 'Drone payload failed schema validation' });
         }
         if (state.drone) {

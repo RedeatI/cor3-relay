@@ -23,6 +23,10 @@ function fixture(){
   fail:()=>fail=true,
   reload:()=>{b={...b,documentId:'doc-reloaded'};},
   revoke:()=>b={id:9,tabId:9,accountId:'FREEL_FF00000A-000A',documentId:'doc-b'},
+  rewardSaleIntent(value,documentId=b.documentId){
+   return new Promise(resolve=>receive({type:'cor3-center-store',op:'rewardSaleIntent',documentId,value},
+    {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
+  },
   reconcile(documentId=b.documentId){
    return new Promise(resolve=>receive({type:'cor3-center-store',op:'reconcileJobs',documentId},
     {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
@@ -79,4 +83,44 @@ test('market flag reconciliation cannot discard a current-page admission or writ
  assert.equal(f.data[f.key('autoJobsRunning')],true);
  assert.equal((await f.reconcile()).value.cleared,true);
  assert.equal(f.data[f.key('autoJobsRunning')],false);
+});
+
+test('reward sale reservations serialize and only release the exact bound document and token',async()=>{
+ const f=fixture();
+ const firstToken='relay-sale-11111111-1111-1111-1111-111111111111';
+ const otherToken='relay-sale-22222222-2222-2222-2222-222222222222';
+ const reserve=token=>({action:'reserve',messageId:'reward-one',token,itemId:'item-one',quantity:1});
+ const release=token=>({action:'release',messageId:'reward-one',token});
+ const key=f.key('expeditionRewardSale:reward-one');
+ assert.equal((await f.rewardSaleIntent(reserve(firstToken))).value.reserved,false);
+ await f.store.set({autoSellForExpeditionRewards:true});
+ const [a,b]=await Promise.all([f.rewardSaleIntent(reserve(firstToken)),f.rewardSaleIntent(reserve(otherToken))]);
+ assert.equal(a.value.reserved,true);
+ assert.equal(b.value.reserved,false);
+ assert.equal((await f.rewardSaleIntent(release(otherToken))).value.released,false);
+ assert.equal(f.data[key].token,firstToken);
+ assert.equal((await f.rewardSaleIntent(release(firstToken))).value.released,true);
+ assert.equal(f.data[key],undefined);
+ assert.equal((await f.rewardSaleIntent(reserve(otherToken))).value.reserved,true);
+ f.reload();
+ assert.equal((await f.rewardSaleIntent(release(otherToken),'doc-a')).ok,false);
+ assert.equal((await f.rewardSaleIntent(release(otherToken))).value.released,false);
+ assert.equal((await f.rewardSaleIntent(reserve(firstToken))).value.reserved,false);
+ assert.equal(f.data[key].token,otherToken);
+});
+
+test('queued missions cannot follow a concurrently replaced destination or expired mission list',async()=>{
+ const f=fixture();
+ await f.store.set({autoDrone:{locationConfigId:'site-a',missionId:'old-a',autoClaim:false},droneData:{locations:[
+  {id:'site-a',missions:[{id:'old-a'},{id:'new-a'}]},{id:'site-b',missions:[{id:'new-b'}]}
+ ]}});
+ const release=f.hold();
+ const move=f.store.update('autoDrone',{locationConfigId:'site-b',missionId:'new-b'});
+ const late=f.store.updateDroneAtLocation({missionId:'new-a',repairEnabled:true},'site-a');
+ await flush();release();await move;
+ assert.deepEqual({...await late},{updated:false,reason:'location-changed'});
+ const removed=await f.store.updateDroneAtLocation({missionId:'old-b'},'site-b');
+ assert.deepEqual({...removed},{updated:false,reason:'mission-unavailable'});
+ assert.deepEqual({...await f.store.updateDroneAtLocation({missionId:null},'site-b')},{updated:true});
+ assert.deepEqual({...((await f.store.get('autoDrone')).autoDrone)},{locationConfigId:'site-b',missionId:null,autoClaim:false});
 });

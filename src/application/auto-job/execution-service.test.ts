@@ -74,6 +74,61 @@ describe('JobExecutionService', () => {
         expect(fake.calls).toEqual(['take', 'delete-file', 'complete']);
     });
 
+    it('does not delete a file merely because a different simulated job created it', async () => {
+        const fake = actions();
+        fake.port.getServerFiles = async () => ({
+            ok: true,
+            value: [{ fileId: 'unrelated', name: 'different-quest.txt', jobId: 'other-job', source: 'job' }],
+        });
+        const service = new JobExecutionService(fake.port);
+        await service.executeDetailed(job('File Elimination'));
+        expect(fake.calls).not.toContain('delete-file');
+    });
+
+    it('honors cancellation requested while waiting on preflight before taking a job', async () => {
+        const fake = actions();
+        let stopped = false;
+        const service = new JobExecutionService(
+            fake.port,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            async () => {
+                stopped = true;
+                return { ok: true, value: undefined };
+            },
+            () => stopped,
+        );
+        const result = await service.executeDetailed(job('File Elimination'));
+        expect(result).toMatchObject({ ok: false, error: { code: 'JOB_CANCELLED' } });
+        expect(fake.calls).toEqual([]);
+    });
+
+    it('honors cancellation requested during the final confirmation hook', async () => {
+        const fake = actions();
+        let stopped = false;
+        const service = new JobExecutionService(
+            fake.port,
+            async () => {
+                stopped = true;
+                return { ok: true, value: undefined };
+            },
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            () => stopped,
+        );
+        const result = await service.executeDetailed(job('File Decryption', { alreadyTaken: true, canComplete: true }));
+        expect(result).toMatchObject({ ok: false, error: { code: 'JOB_CANCELLED' } });
+        expect(fake.calls).toEqual([]);
+    });
+
     it('downloads a non-encrypted Data Download file', async () => {
         const fake = actions();
         const service = new JobExecutionService(fake.port);

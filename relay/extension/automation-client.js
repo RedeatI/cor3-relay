@@ -5,7 +5,7 @@
   const stopHooks = new Set(), readyHooks = new Set();
   let notifiedGeneration = null;
   const errors = [];
-  let readSerial = 0, counter = 0, applySequence = 0, mainConfirmed = false;
+  let readSerial = 0, counter = 0, applySequence = 0, mainConfirmed = false, pageClosed = false, historyParked = false;
   const pending = new Map();
   let resolveReady;
   const ready = new Promise(resolve => { resolveReady = resolve; });
@@ -29,6 +29,7 @@
     });
   }
   async function apply(paused) {
+    if (pageClosed) return {ok:false,error:'CONTENT_DOCUMENT_CLOSED'};
     const application = ++applySequence;
     let allowedBinding=null;
     if (globalThis.Cor3CandidateStartup && !Cor3CandidateStartup.isInitialized()) paused = true;
@@ -90,6 +91,7 @@
     return result;
   }
   async function reloadState() {
+    if (pageClosed) return {ok:false,error:'CONTENT_DOCUMENT_CLOSED'};
     const serial = ++readSerial;
     try {
       const data = await (globalThis.Cor3CandidateStartup ? Cor3CandidateStartup.readState(chrome) : chrome.storage.local.get("helperMode"));
@@ -122,7 +124,7 @@
   });
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if(request&&['cor3MasterProbe','cor3MasterApply'].includes(request.action)){
-      if(sender?.id!==chrome.runtime.id||request.expectedContentDocumentId!==documentId){sendResponse({ok:false,error:'CONTENT_DOCUMENT_MISMATCH'});return;}
+      if(sender?.id!==chrome.runtime.id||(pageClosed||request.expectedContentDocumentId!==documentId)){sendResponse({ok:false,error:'CONTENT_DOCUMENT_MISMATCH'});return;}
     }
     if (request && request.action === "cor3MasterProbe") { ready.then(() => sendResponse({ ...gate.snapshot(), allowed: gate.allowed() && mainConfirmed })); return true; }
     if (!request || request.action !== 'cor3MasterApply') return;
@@ -142,11 +144,11 @@
   // Closure-owned scheduler fence. MAIN observations cannot certify cancellation.
   const features = Object.fromEntries(['daily','ice','decrypt','simple'].map(name => [name, {epoch:0,aborts:0,closed:false,ticket:null}]));
   const nonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
-  const documentId = nonce();
+  let documentId = nonce();
   // Separate page-only permission: never opens the full automation gate.
   const threeGate=Cor3MasterCore.createGate(true), threeReady=new Set(),threeStops=new Set();
   let threeSequence=0,threeScope=null,threeConfirmed=false,threeNotified=null;
-  let threeFlight = null, threeDirty = false, threeRetry = null, retryCount = 0, pageClosed = false;
+  let threeFlight = null, threeDirty = false, threeRetry = null, retryCount = 0;
   let threeStatus = { state: 'waiting', code: 'SOLVER_STARTING' };
   const threePending=new Map();
   const threeSame=(a,b)=>!!a&&!!b&&['windowId','tabId','url','documentId','epoch'].every(k=>a[k]===b[k]);
@@ -214,14 +216,13 @@
   threeGate.onStop(()=>{for(const name of ['decrypt','ice','simple'])scheduler.stop(name);for(const fn of threeStops)fn()});
   chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(s?.id!==chrome.runtime.id)return;
-    if(m?.action==='cor3SolverDocumentProbe'){reply(m.expectedContentDocumentId===documentId?{documentId,url:location.href}:null);return;}
+    if(m?.action==='cor3SolverDocumentProbe'){reply(!pageClosed&&m.expectedContentDocumentId===documentId?{documentId,url:location.href}:null);return;}
     if(m?.type==='cor3SolverPageReady'){retryCount=0;void threeRefresh();reply({ok:true});return;}
     if(m?.type==='cor3SolverScopeChanged'){if(!threeScope||threeSame(m.scope,threeScope)){threeClose();void threeRefresh();}reply({ok:true});}
     if(m?.type==='cor3SolverScopeRevoked'){if(!threeScope||threeSame(m.scope,threeScope)){threeClose();retryCount=0;scheduleThreeRetry();}reply({ok:true});}
   });
   chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&(changes.cor3CenterRuntimeEpoch||changes.helperMode)){threeClose();void threeRefresh();}});
   window.addEventListener('load',()=>{retryCount=0;void threeRefresh();});
-  window.addEventListener('pagehide',()=>{pageClosed=true;clearTimeout(threeRetry);threeClose('SOLVER_DOCUMENT_CLOSED');},{once:true});
   for(const name of ['popstate','hashchange'])window.addEventListener(name,()=>{clearTimeout(threeRetry);threeClose('SOLVER_DOCUMENT_UNAVAILABLE');});
   const lifecyclePending = new Map();
   function requestLifecycle(type, feature, id = nonce()) {
@@ -283,7 +284,21 @@
     return result;
   }});
   const revokeLocal=()=>{++readSerial;++applySequence;mainConfirmed=false;gate.apply(true);void relay();};
-  window.addEventListener('pagehide',revokeLocal,{once:true});
+  window.addEventListener('pagehide',event=>{
+    if(event?.isTrusted===false||pageClosed)return;
+    historyParked=event?.persisted===true;pageClosed=true;
+    clearTimeout(threeRetry);threeRetry=null;threeDirty=false;
+    threeClose('SOLVER_DOCUMENT_CLOSED');revokeLocal();
+  });
+  window.addEventListener('pageshow',event=>{
+    if(event?.isTrusted===false||event?.persisted!==true||!historyParked)return;
+    historyParked=false;
+    if(window.top===window&&!globalThis.Cor3SolverPageDocument?.snapshot())return;
+    documentId=nonce();pageClosed=false;retryCount=0;
+    // Gates stay closed until the existing master and page proof paths admit this generation.
+    void reloadState();
+    void threeRefresh();
+  });
   window.addEventListener('popstate',revokeLocal);
   window.addEventListener('hashchange',revokeLocal);
   reloadState();

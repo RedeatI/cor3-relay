@@ -1,0 +1,336 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const src = (name) => readFileSync(new URL('../extension/' + name, import.meta.url), 'utf8');
+const content = src('content.js');
+const runtimeCode = content.slice(content.indexOf('  var autoDroneInProgress'), content.indexOf('  chrome.runtime.onMessage.addListener', content.indexOf('  var autoDroneInProgress')));
+const pollCode = content.slice(content.indexOf('  function pollDroneOptions('), content.indexOf('  setInterval(pollDroneOptions'));
+
+function fixture({ failCompletedRemove = false } = {}) {
+  let now = 1000;
+  let scope = { accountId: 'first', documentId: 'page' };
+  let sequence = 0;
+  let holdOptionsWrite = null, holdCheckRead = null;
+  const timers = new Map();
+  const sent = [];
+  const handlers = [];
+  const location = { origin: 'https://cor3.gg' };
+  const window = {
+    addEventListener(type, listener) { if (type === 'message') handlers.push(listener); },
+    postMessage(message) { sent.push(message); }
+  };
+  const state = { autoDrone: { enabled: true }, droneData: undefined };
+  const ctx = vm.createContext({
+    window, location, console: { log() {} }, expeditionLog() {},
+    networkScope: () => scope, cor3AutomationAllowed: () => true, isContextValid: () => true,
+    Date: { now: () => now },
+    setTimeout(callback, delay) {
+      const id = ++sequence;
+      timers.set(id, { callback, at: now + delay });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    Cor3CenterStore: {
+      get(keys, callback) {
+        if (holdCheckRead && Array.isArray(keys) && keys.includes('droneCompleted')) {
+          const resolve = holdCheckRead;
+          holdCheckRead = null;
+          resolve(() => callback(state));
+          return;
+        }
+        callback(state);
+      },
+      async set(obj) {
+        if (holdOptionsWrite && Object.hasOwn(obj,'droneData')) {
+          const pause = holdOptionsWrite;
+          holdOptionsWrite = null;
+          await pause;
+        }
+        Object.assign(state, obj);
+      },
+      async remove(key) {
+        if (failCompletedRemove && key === "droneCompleted") throw Error("cache removal failed");
+        delete state[key];
+      },
+      async update(key, patch) { Object.assign(state[key], patch); }
+    }
+  });
+  vm.runInContext(src('expedition-goals.js'), ctx);
+  vm.runInContext(src('expedition-priority.js'), ctx);
+  ctx.expeditionRules = ctx.Cor3ExpeditionPriority;
+  vm.runInContext(runtimeCode + '\n' + pollCode, ctx);
+  async function emit(type, payload, origin = location.origin) {
+    for (const handler of handlers) handler({ source: window, origin, data: { type, ...payload } });
+    await Promise.resolve();
+  }
+  return {
+    state, sent, ctx, emit, setScope(next) { scope = next; },
+    pauseOptionsWrite() {
+      let release;
+      holdOptionsWrite = new Promise(resolve => { release = resolve; });
+      return release;
+    },
+    pauseAutoCheck() { return new Promise(resolve => { holdCheckRead = resolve; }); },
+    options: (data) => emit('COR3_WS_DRONE_OPTIONS', { data }),
+    advance(ms) {
+      const end = now + ms;
+      while (true) {
+        const next = [...timers.entries()].sort(([, a], [, b]) => a.at - b.at)[0];
+        if (!next || next[1].at > end) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].callback();
+      }
+      now = end;
+    },
+    count(type) { return sent.filter(message => message.type === type).length; }
+  };
+}
+
+function options() {
+  return {
+    drone: { id: 'd', durability: 80, maxDurability: 100 },
+    activeMissionId: null, battery: { current: 20, max: 100 },
+    locations: [{ id: 'site', missions: [{ id: 'm1', batteryCost: 15 }] }]
+  };
+}
+
+test('a launched request remains pending on timeout, idle reads, or unrelated receipts', async () => {
+  const f = fixture();
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  f.advance(20001);
+  assert.equal(f.count('COR3_REQUEST_DRONE_OPTIONS'), 1);
+  assert.equal(f.state.droneWarning, 'Outcome unconfirmed');
+  await f.options(options());
+  await f.emit('COR3_WS_DRONE_MISSION', { data: { eventId: 'unrelated' } });
+  await f.emit('COR3_WS_DRONE_ERROR', { action: 'repair', error: 'Rate limited' });
+  await f.emit('COR3_WS_DRONE_OPTIONS', { data: { ...options(), activeMissionId: 'untrusted' } }, 'https://elsewhere.invalid');
+  await f.options({ ...options(), activeMissionId: true });
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  await f.options({ ...options(), activeMission: { id: 'active' } });
+  assert.equal(f.state.droneWarning, '');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
+});
+
+test('a proven unsent action recovers using a fresh options read and exact request ID', async () => {
+  const f = fixture();
+  await f.options(options());
+  const requestId = f.sent[0].requestId;
+  await f.emit('COR3_WS_DRONE_NOT_SENT', { action: 'launch', requestId: requestId + 1 });
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  await f.emit('COR3_WS_DRONE_NOT_SENT', { action: 'launch', requestId });
+  f.ctx.checkAutoDrone();
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  f.advance(20000);
+  assert.equal(f.count('COR3_REQUEST_DRONE_OPTIONS'), 1);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
+  assert.notEqual(f.sent.at(-1).requestId, requestId);
+});
+
+test('late repair feedback for a different drone cannot alter current health or unlock the pending repair', async () => {
+  const f = fixture();
+  Object.assign(f.state.autoDrone,{ repairEnabled:true, repairDurabilityThreshold:50 });
+  const worn = { ...options(), drone: { id:'current',durability:8,maxDurability:100 } };
+  const repaired = { ...worn, drone:{ ...worn.drone,durability:100 } };
+  await f.options(worn);
+  assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+  await f.emit('COR3_WS_DRONE_UPDATE',{ data:{droneId:'previous',durability:100,repaired:true} });
+  assert.equal(f.state.droneData.drone.durability,8);
+  await f.emit('COR3_WS_DRONE_REPAIR',{ data:{...repaired,drone:{...repaired.drone,id:'previous'}} });
+  await f.emit('COR3_WS_DRONE_REPAIR',{ data:{...repaired,drone:{...repaired.drone,id:undefined}} });
+  await f.options({ ...repaired,drone:{...repaired.drone,id:'previous'} });
+  await f.options(worn);
+  assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+  f.advance(20001);
+  assert.equal(f.state.droneWarning,'Outcome unconfirmed');
+  await f.emit('COR3_WS_DRONE_REPAIR',{ data:repaired });
+  assert.equal(f.state.droneWarning,'');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+  await f.options(repaired);
+  assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+});
+
+test('unconfirmed battery or mission price blocks dispatch and a true zero still works', async () => {
+  const f = fixture();
+  const data = options();
+  for (const battery of [{ current: 0, max: 100 }, {}, null, { current: true }, { current: '' }, { current: -1 }, { current: 30, max: 20 }]) {
+    await f.options({ ...data, battery });
+  }
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 0);
+  data.battery = { current: 0, max: 100 };
+  data.locations[0].missions = [{ id: 'no-price' }, { id: 'empty', batteryCost: '' }, { id: 'free', batteryCost: 0 }];
+  await f.options(data);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  assert.equal(f.sent.at(-1).missionConfigId, 'free');
+});
+
+test('claiming does not require drone options and respects an explicit opt-out', async () => {
+  const f = fixture();
+  const data = { missionId: 'reward', loot: [{ claimed: false }] };
+  f.state.autoDrone.autoClaim = false;
+  await f.emit('COR3_WS_DRONE_COMPLETED', { data });
+  assert.equal(f.count('COR3_CHECK_MAIL'), 0);
+  delete f.state.autoDrone.autoClaim;
+  f.ctx.checkAutoDrone();
+  await f.emit('COR3_WS_DRONE_COMPLETED', { data });
+  assert.equal(f.count('COR3_CHECK_MAIL'), 1);
+  await f.emit('COR3_MAIL_CLAIMED', { source: 'DRONE_MISSION', sourceId: 'another-reward' });
+  assert.equal(f.state.droneCompleted.missionId, 'reward');
+  await f.emit('COR3_MAIL_CLAIMED', { source: 'DRONE_MISSION', sourceId: 'reward' });
+  await f.emit('COR3_WS_DRONE_COMPLETED', { data });
+  assert.equal(f.state.droneCompleted, undefined);
+  assert.equal(f.count('COR3_CHECK_MAIL'), 1);
+  f.setScope({ accountId: 'second', documentId: 'other' });
+  await f.emit('COR3_WS_DRONE_COMPLETED', { data });
+  assert.equal(f.count('COR3_CHECK_MAIL'), 2);
+});
+
+test('a confirmed drone reward no longer blocks the next eligible flight if cache removal fails', async () => {
+  const f = fixture({ failCompletedRemove: true });
+  await f.emit('COR3_WS_DRONE_COMPLETED', { data: { missionId: 'reward', loot: [{ claimed: false }] } });
+  assert.equal(f.count('COR3_CHECK_MAIL'), 1);
+  await f.emit('COR3_MAIL_CLAIMED', { source: 'DRONE_MISSION', sourceId: 'reward', assumed: false });
+  assert.equal(f.state.droneCompleted.missionId, 'reward');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 0);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  assert.equal(f.count('COR3_CHECK_MAIL'), 1);
+
+  const next = fixture({ failCompletedRemove: true });
+  await next.emit('COR3_WS_DRONE_COMPLETED', { data: { missionId: 'reward', loot: [{ claimed: false }] } });
+  await next.emit('COR3_MAIL_CLAIMED', { source: 'DRONE_MISSION', sourceId: 'reward', assumed: false });
+  await next.emit('COR3_WS_DRONE_COMPLETED', { data: { missionId: 'other', loot: [{ claimed: false }] } });
+  await next.options(options());
+  assert.equal(next.count('COR3_LAUNCH_DRONE'), 0);
+  assert.equal(next.count('COR3_CHECK_MAIL'), 2);
+});
+
+test('successful reads do not cancel mutation rate backoff or turn off auto-drone', async () => {
+  const f = fixture();
+  await f.options(options());
+  await f.emit('COR3_WS_DRONE_ERROR', { action: 'launch', error: 'Too many requests' });
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  f.advance(20000);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
+  await f.emit('COR3_WS_DRONE_ERROR', { action: 'launch', error: 'Too many requests' });
+  f.advance(20000);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 2);
+  f.advance(20000);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 3);
+  assert.equal(f.state.autoDrone.enabled, true);
+});
+
+test('an incoming drone snapshot invalidates the old proof before its storage write finishes', async () => {
+  const f = fixture();
+  f.state.autoDrone.enabled = false;
+  await f.options(options());
+  f.state.autoDrone.enabled = true;
+  const releaseWrite = f.pauseOptionsWrite();
+  await f.options({ ...options(), activeMissionId: 'in-progress' });
+  f.ctx.checkAutoDrone();
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+  releaseWrite();
+  await Promise.resolve();
+  await Promise.resolve();
+  f.ctx.checkAutoDrone();
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+  await f.options(options());
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+});
+
+test('a delayed drone settings callback cannot authorize with a different options snapshot', async () => {
+  const f = fixture();
+  f.state.autoDrone.enabled = false;
+  await f.options(options());
+  f.state.autoDrone.enabled = true;
+  const paused = f.pauseAutoCheck();
+  f.ctx.checkAutoDrone();
+  const releaseCheck = await paused;
+  await f.options(options());
+  releaseCheck();
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+  f.ctx.checkAutoDrone();
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+});
+
+test('destroyed drones stop dispatch until restored without changing user preferences', async () => {
+  const f = fixture();
+  const data = options();
+  data.drone.isDestroyed = true;
+  await f.options(data);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 0);
+  assert.match(f.state.droneWarning, /destroyed/);
+  assert.equal(f.state.autoDrone.paused, undefined);
+  data.drone.isDestroyed = false;
+  await f.options(data);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'), 1);
+  assert.equal(f.state.droneWarning, undefined);
+});
+
+test('the main-world transport reports only a definitely unsent mutation, once', () => {
+  const code = src('content-early.js');
+  const messages = [];
+  let behavior;
+  let queued;
+  const box = vm.createContext({
+    window: { postMessage: (message) => messages.push(message) },
+    location: { origin: 'https://cor3.gg' },
+    wsSend(_message, onNotSent, onUnconfirmed) {
+      if (behavior === 'connection-lost') {
+        onNotSent();
+        return false;
+      }
+      if (behavior === 'uncertain') {
+        onUnconfirmed();
+        return false;
+      }
+      if (behavior === 'queued') {
+        queued = onNotSent;
+        return true;
+      }
+      return false;
+    }
+  });
+  vm.runInContext(code.slice(code.indexOf('  function sendDroneMutation('), code.indexOf('  window.__cor3LaunchDrone =')), box);
+  behavior = 'connection-lost';
+  box.sendDroneMutation('launch', 'mutation', 1);
+  behavior = 'uncertain';
+  box.sendDroneMutation('launch', 'mutation', 2);
+  behavior = 'queued';
+  box.sendDroneMutation('repair', 'mutation', 3);
+  queued();
+  queued();
+  behavior = 'rejected';
+  box.sendDroneMutation('launch', 'mutation', 4);
+  assert.deepEqual(messages.map(({ action, requestId }) => [action, requestId]), [['launch', 1], ['repair', 3], ['launch', 4]]);
+});
+
+test('completed drone rewards request mail regardless of dispatch and retry read-only after a minute',async()=>{
+  const f=fixture();
+  f.state.autoDrone.enabled=false;
+  await f.emit('COR3_WS_DRONE_COMPLETED',{data:{missionId:'reward',loot:[{claimed:false}]}});
+  assert.equal(f.count('COR3_CHECK_MAIL'),1);
+  f.ctx.checkAutoDrone();
+  assert.equal(f.count('COR3_CHECK_MAIL'),1);
+  await f.emit('COR3_MAIL_CLAIMED',{source:'DRONE_MISSION',sourceId:'reward',assumed:true});
+  assert.equal(f.state.droneCompleted.missionId,'reward');
+  f.advance(60000);
+  f.ctx.checkAutoDrone();
+  assert.equal(f.count('COR3_CHECK_MAIL'),2);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+  await f.emit('COR3_MAIL_CLAIMED',{source:'DRONE_MISSION',sourceId:'reward',assumed:false});
+  assert.equal(f.state.droneCompleted,undefined);
+});

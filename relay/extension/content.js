@@ -94,26 +94,28 @@
     const scope=networkScope(), q=network().snapshot(), windows=timedWindows();
     const emptyIce=windows.length===1 && globalThis.Cor3PageLifetime.emptyIce(windows[0]) ? (windows[0].closest?.('[data-component-name="ApplicationWindow"]') || windows[0]) : null;
     const terminal=windows.length===1 && !emptyIce ? globalThis.Cor3PageLifetime.terminalWait(windows[0]) : null;
+    const partition=windows.length===1 && !emptyIce && !terminal ? globalThis.Cor3PageLifetime.partitionWait?.(windows[0]) : null;
+    const connection=emptyIce||terminal||partition;
     const stalledRead=q.lease?.expired && q.blocked==='lease-expired' && globalThis.Cor3PageLifetime.readRecovery(q.active);
     const client=globalThis.Cor3InPageControls, status=client?.readStatus();
     const batch=status?.batch;
     // Heartbeats and queue bookkeeping can continue even with a frozen window.
-    const batchProgress=(emptyIce||terminal) && batch ? JSON.stringify([batch.id,batch.startedAt,batch.processed,batch.done,
+    const batchProgress=connection && batch ? JSON.stringify([batch.id,batch.startedAt,batch.processed,batch.done,
       batch.results?.find(row=>row.status==='running')?.jobId,batch.current]) : null;
     return {account:scope?.accountId||'',documentId:scope?.documentId||'',now:dailyRetryClock(),
       age:hiddenSince===null?0:dailyRetryClock()-hiddenSince,quiet:dailyRetryClock()-lastInputAt,hidden:document.hidden,online:navigator.onLine,
       permitted:cor3AutomationAllowed()&&status?.allowed===true&&!!status.queue&&!sameRecoveryScope(scope,disabledRecoveryScope),
-      busy:!!document.activeElement?.matches?.('textarea,input:not([type]),input[type=text],[contenteditable=true]') || !!globalThis.Cor3ControlDraftOpen?.(!!(emptyIce||terminal)) || (windows.length>0&&!emptyIce&&!terminal),emptyIce,terminal,batchProgress,active:q.active,ticket:q.lease?.id||null,expired:q.lease?.expired===true,fault:q.blocked,
-      queued:q.queued.some(owner=>(!emptyIce && !terminal && !stalledRead) || !['initial-fetch','auto-update-markets'].includes(owner)),
+      busy:!!document.activeElement?.matches?.('textarea,input:not([type]),input[type=text],[contenteditable=true]') || !!globalThis.Cor3ControlDraftOpen?.(!!connection) || (windows.length>0&&!connection),emptyIce,terminal,partition,batchProgress,active:q.active,ticket:q.lease?.id||null,expired:q.lease?.expired===true,fault:q.blocked,
+      queued:q.queued.some(owner=>(!connection && !stalledRead) || !['initial-fetch','auto-update-markets'].includes(owner)),
       batchBusy:!!status?.batch && !['complete','cancelled'].includes(status.batch.phase) && !(Number.isFinite(status.batch.finishedAt) && ['blocked','unconfirmed'].includes(status.batch.phase) && !q.active),equipmentChecks:client?.equipmentChecks?.()||0};
   }
-  async function recoverySettingsAllow(scope,connectionStall){
+  async function recoverySettingsAllow(scope,mayInterruptStalledJob){
     const keys=['pageAutoReloadEnabled','valuableSearchRunning','valuableSellerRunning','forceMaintenanceInProgress','dailyHackRunLock','autoJobsRunning'];
     const state=await Cor3CenterStore.get(keys);
     if(!sameRecoveryScope(scope,networkScope()))return false;
     if(state.pageAutoReloadEnabled===false){disabledRecoveryScope=scope;recoveryMonitor.reset();return false;}
     return !(state.valuableSearchRunning || state.valuableSellerRunning || state.forceMaintenanceInProgress ||
-      (!connectionStall && state.autoJobsRunning) ||
+      (!mayInterruptStalledJob && state.autoJobsRunning) ||
       (state.dailyHackRunLock && Date.now()-state.dailyHackRunLock.startedAt<600000));
   }
   async function checkPageRecovery(){
@@ -126,23 +128,25 @@
       // Its read or acknowledgement can outlive this sample.
       if(client?.recheckEquipment)Promise.resolve().then(()=>client.recheckEquipment()).catch(()=>{});
       const first=recoveryObservation(),reason=recoveryMonitor(first);
-      const wait=first.terminal?'terminal':first.emptyIce?'ice':first.expired && first.fault==='lease-expired' && Cor3PageLifetime.readRecovery(first.active)==='roster-read'?'roster':null;
+      const wait=first.terminal?'terminal':first.emptyIce?'ice':first.partition?'partition':
+        first.expired && first.fault==='lease-expired' && Cor3PageLifetime.readRecovery(first.active)==='roster-read'?'roster':null;
       const expiredRead=first.ticket && first.expired && first.fault==='lease-expired' && Cor3PageLifetime.readRecovery(first.active);
-      const protectedTask=first.busy || first.queued || first.batchBusy || (first.active && !expiredRead);
+      const protectedTask=first.busy || first.queued || first.batchBusy || (first.active && (first.partition || !expiredRead));
       if(wait && first.online){
-        const source=first.terminal||first.emptyIce||first.ticket, previous=lastPageWait;
+        const source=first.terminal||first.emptyIce||first.partition||first.ticket, previous=lastPageWait;
         const continuous=previous && previous.account===first.account && previous.documentId===first.documentId &&
           previous.source===source && first.now>=previous.at && first.now-previous.at<=95000;
         const since=continuous?previous.since:first.now;
-        const rosterHeld=wait==='roster' && protectedTask;
-        const prolonged=rosterHeld && first.now-since>=180000;
+        const held=(wait==='roster'||wait==='partition') && protectedTask;
+        const prolonged=held && first.now-since>=180000;
         const recoveryDisabled=sameRecoveryScope(disabledRecoveryScope,{accountId:first.account,documentId:first.documentId});
-        const code=wait+(recoveryDisabled?'-off':prolonged?'-held-long':rosterHeld?'-held':'-observing');
+        const code=wait+(recoveryDisabled?'-off':prolonged?'-held-long':held?'-held':'-observing');
         lastPageWait={account:first.account,documentId:first.documentId,at:first.now,since,source,
           code,warned:!!(continuous && previous.warned)};
         if(prolonged && !lastPageWait.warned && !recoveryDisabled){
           lastPageWait.warned=true;
-          globalThis.Cor3RuntimeLog?.log('page.wait.held','远征名单读取持续超时，已保留当前操作或排队任务',{reason:wait,owner:first.active},'warn');
+          const message=wait==='partition'?'Data Partition 连接持续超时，已保留当前操作或排队任务':'远征名单读取持续超时，已保留当前操作或排队任务';
+          globalThis.Cor3RuntimeLog?.log('page.wait.held',message,{reason:wait,owner:first.active},'warn');
         }
       }else lastPageWait=null;
       if(!reason)return;
@@ -151,11 +155,11 @@
       const readHistory=()=>JSON.parse(sessionStorage.getItem(key)||'[]');
       const readLast=()=>JSON.parse(sessionStorage.getItem(key+'.last')||'null');
       if(!Cor3PageLifetime.canReload(readHistory(),Date.now(),reason,readLast()))return;
-      const connectionStall=Cor3PageLifetime.isConnectionWait(reason);
-      if(!await recoverySettingsAllow(scope,connectionStall))return;
+      const mayInterruptStalledJob=reason==='terminal-connect'||reason==='ice-empty';
+      if(!await recoverySettingsAllow(scope,mayInterruptStalledJob))return;
       await client.verifyPage(scope);
       // Permission verification can span the start of an activity or a preference change.
-      if(!await recoverySettingsAllow(scope,connectionStall))return;
+      if(!await recoverySettingsAllow(scope,mayInterruptStalledJob))return;
       const final=recoveryObservation();
       if(final.account!==first.account||final.documentId!==first.documentId||recoveryMonitor(final)!==reason)return;
       const history=readHistory();
@@ -163,7 +167,7 @@
       if(!Cor3PageLifetime.canReload(history,refreshedAt,reason,readLast()))return;
       // Store the reason before navigation. The next document starts a new observation.
       sessionStorage.setItem(key,JSON.stringify([...history.filter(t=>t>refreshedAt-21600000).slice(-1),refreshedAt]));
-      sessionStorage.setItem(key+'.last',JSON.stringify({reason,at:refreshedAt}));
+      sessionStorage.setItem(key+'.last',JSON.stringify({reason,at:refreshedAt,documentId:scope.documentId}));
       recoveryMonitor.reset();
       window.location.reload();
     }catch{/* A missing proof or unreadable tab storage defers refresh. */}finally{recoveryChecking=false;}
@@ -173,8 +177,10 @@
   const expeditionLog = code => globalThis.Cor3ExpeditionDiagnostics?.log(code);
   // Balance observed on this page. Do not use another session's cached balance to authorize dispatch.
   let observedCredits;
-  let mercCreditHold=null;
+  let mercCreditHold=null, mercConnectionRetry=null, lastMercConnectionProbe=null;
+  const MERC_CONNECTION_RECHECK_MS=60000;
   let mercCheckAt=0, mercCheckScope=null, mercIntervalMs=1800000, mercProbePending=false;
+  let mercClaim=null, mercClaimReadAt=0;
   function mercInterval(settings){
     const n=settings?.checkIntervalMinutes;
     return (Number.isInteger(n)&&n>=5&&n<=1440?n:30)*60000;
@@ -189,40 +195,91 @@
     mercCreditHold={...networkScope(),until:mercCheckAt};
     return Cor3CenterStore.set({expeditionLaunchError:{error:message,timestamp:at,retryAt:mercCheckAt,retryAfter:Math.ceil(mercIntervalMs/1000),reason:'insufficient_credits'}});
   }
+  function currentMercConnectionRetry(scope){
+    return sameRecoveryScope(mercConnectionRetry?.scope,scope)?mercConnectionRetry:null;
+  }
+  function clearMercConnectionRetry(){
+    mercConnectionRetry=null;
+    lastMercConnectionProbe=null;
+  }
+  function deferMercConnectionRetry(data,attempted){
+    if(attempted || data.confirmedNotSent!==true ||
+        !['EXPEDITION_CONFIGURE_UNCONFIRMED','EXPEDITION_ENDPOINT_UNCONFIRMED'].includes(data.error)) return;
+    const scope=networkScope();
+    if(!scope || currentMercConnectionRetry(scope)) return;
+    const earlyAt=Date.now()+MERC_CONNECTION_RECHECK_MS;
+    // A responsive list with a repeatedly failing connection/configure step still gets only one early probe per normal interval.
+    const intervalAt=sameRecoveryScope(lastMercConnectionProbe?.scope,scope)?lastMercConnectionProbe.at+mercIntervalMs:0;
+    mercConnectionRetry={scope,dueAt:Math.max(earlyAt,intervalAt),requestedAt:null};
+  }
+  function confirmMercConnectionRead(scope,authoritative,at){
+    const retry=currentMercConnectionRetry(scope);
+    if(authoritative && retry?.requestedAt!=null && at>=retry.requestedAt) mercConnectionRetry=null;
+  }
   async function checkMercDeadline(){
     const scope=networkScope();
     if(!scope||!cor3AutomationAllowed()||mercProbePending)return;
     const scopeKey=scope.accountId+'|'+scope.documentId;
-    if(mercCheckScope===scopeKey&&Date.now()<mercCheckAt)return;
+    const now=Date.now();
+    const connectionRetry=currentMercConnectionRetry(scope);
+    if(mercCheckScope===scopeKey&&now<mercCheckAt&&(!mercClaimReadAt||now<mercClaimReadAt)&&
+        (!connectionRetry||now<connectionRetry.dueAt))return;
     const newDocument=mercCheckScope!==scopeKey;
     mercProbePending=true;
     try {
-      const state=await Cor3CenterStore.get(['autoSendMerc','expeditionLaunchError','expeditionsDataUpdatedAt']);
+      const state=await Cor3CenterStore.get(['autoSendMerc','expeditionLaunchError','expeditionsDataUpdatedAt','expeditionContainerAttempt']);
       if(!cor3AutomationAllowed()||networkScope()?.documentId!==scope.documentId||networkScope()?.accountId!==scope.accountId)return;
       const now=Date.now();
       mercCheckScope=scopeKey;
       rememberMercInterval(state.autoSendMerc);
-      if(!state.autoSendMerc?.enabled)return;
+      if(!state.autoSendMerc?.enabled){mercClaimReadAt=0;clearMercConnectionRetry();return;}
       const retryAt=state.expeditionLaunchError?.retryAt;
-      if(Number.isFinite(retryAt)){
-        if(retryAt>now){mercCheckAt=retryAt;return;}
-      }else if(newDocument || now-state.expeditionsDataUpdatedAt<mercIntervalMs)return;
+      if(mercClaimReadAt&&now>=mercClaimReadAt){
+        const q=network().snapshot();
+        if(q.active||q.queued.length||timedActivityRunning()){mercClaimReadAt=now+60000;return;}
+        mercClaimReadAt=0;
+        window.postMessage({type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true},location.origin);
+        return;
+      }
+      const retry=currentMercConnectionRetry(scope);
+      if(Number.isFinite(retryAt)&&retryAt>now){
+        mercCheckAt=retryAt;
+        if(retry) retry.dueAt=Math.max(retry.dueAt,retryAt);
+        return;
+      }
+      if(retry){
+        if(now<retry.dueAt)return;
+        const q=network().snapshot();
+        if(q.active||q.queued.length||timedActivityRunning()){
+          retry.dueAt=now+MERC_CONNECTION_RECHECK_MS;
+          return;
+        }
+        retry.requestedAt=now;
+        retry.dueAt=now+mercIntervalMs;
+        lastMercConnectionProbe={scope,at:now};
+        window.postMessage({type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true},location.origin);
+        return;
+      }
+      if(!Number.isFinite(retryAt)&&!state.expeditionContainerAttempt&&
+          (newDocument||now-state.expeditionsDataUpdatedAt<mercIntervalMs))return;
       const q=network().snapshot();
       if(q.active||q.queued.length||timedActivityRunning()){mercCheckAt=now+60000;return;}
       // This request only fetches the current list. Its receiver applies the saved dispatch policy.
-      window.postMessage({type:'COR3_REQUEST_EXPEDITIONS'},location.origin);
+      window.postMessage({type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:!!state.expeditionContainerAttempt},location.origin);
     }catch{mercCheckAt=Date.now()+60000;}finally{mercProbePending=false;}
   }
   setInterval(()=>void checkMercDeadline(),60000);
   function reconsiderAfterCreditIncrease() {
     if (autoSendInProgress || !cor3AutomationAllowed()) return;
     Cor3CenterStore.get(["autoSendMerc", "expeditionsData"], data => {
-      if (data.autoSendMerc?.enabled && data.autoSendMerc.pauseBelowCredits === true) checkAutoSendOnExpeditionData(data.expeditionsData);
+      const merc = data.autoSendMerc;
+      if (merc?.enabled && (merc.pauseBelowCredits === true || merc.smartBudgetEnabled === true)) checkAutoSendOnExpeditionData(data.expeditionsData);
     });
   }
   function creditFloorBlocks(rules) {
-    if (!expeditionRules.shouldPauseForCredits(rules, observedCredits)) return false;
-    expeditionLog(Number.isFinite(observedCredits) ? "credit-floor" : "credit-unknown");
+    const budget = expeditionRules.mercLaunchBudget(rules, observedCredits);
+    if (!budget?.reason) return false;
+    expeditionLog(budget.reason);
     return true;
   }
   const lifecycleScheduler = globalThis.Cor3ObservableScheduler;
@@ -245,10 +302,7 @@
   __export(auto_send_exports, {
     MAX_MERC_RETRIES: () => MAX_MERC_RETRIES,
     _autoSendMercRetryCount: () => _autoSendMercRetryCount,
-    _autoSendUsolSkipped: () => _autoSendUsolSkipped,
     _initialFetchDone: () => _initialFetchDone,
-    autoSendAwaitingMercenaries: () => autoSendAwaitingMercenaries,
-    autoSendAwaitingUsolMercs: () => autoSendAwaitingUsolMercs,
     autoSendDeferredWaiting: () => autoSendDeferredWaiting,
     autoSendExpeditionBlocked: () => autoSendExpeditionBlocked,
     autoSendExpeditionId: () => autoSendExpeditionId,
@@ -258,14 +312,11 @@
     isTransientBusyMessage: () => isTransientBusyMessage,
     onExpeditionCollected: () => onExpeditionCollected,
     proceedWithMerc: () => proceedWithMerc,
-    setAutoSendAwaitingMercenaries: () => setAutoSendAwaitingMercenaries,
-    setAutoSendAwaitingUsolMercs: () => setAutoSendAwaitingUsolMercs,
     setAutoSendDeferredWaiting: () => setAutoSendDeferredWaiting,
     setAutoSendExpeditionBlocked: () => setAutoSendExpeditionBlocked,
     setAutoSendExpeditionId: () => setAutoSendExpeditionId,
     setAutoSendInProgress: () => setAutoSendInProgress,
     setAutoSendMercRetryCount: () => setAutoSendMercRetryCount,
-    setAutoSendUsolSkipped: () => setAutoSendUsolSkipped,
     setInitialFetchDone: () => setInitialFetchDone,
     setInitialMercsReady: () => setInitialMercsReady
   });
@@ -289,50 +340,134 @@
     ];
     return keys.some((k) => m.indexOf(k) !== -1);
   }
-  function onExpeditionCollected(collectedId) {
-    if (!cor3AutomationAllowed()) return;
-    if (!autoSendInProgress) return;
-    if (collectedId) {
-      if (autoSendExpeditionId && collectedId !== autoSendExpeditionId) return;
-      if (_collectedExpeditionIds.has(collectedId)) return;
-      _collectedExpeditionIds.add(collectedId);
-      if (_collectedExpeditionIds.size > 100) {
-        const first = _collectedExpeditionIds.values().next().value;
-        _collectedExpeditionIds.delete(first);
-      }
-      Cor3CenterStore.get("expeditionsData", (result) => {
-        const exps = result.expeditionsData || [];
-        const filtered = exps.filter((e) => e.id !== collectedId);
-        Cor3CenterStore.set({ expeditionsData: filtered, expeditionsDataUpdatedAt: Date.now() });
-      });
-    }
-    setAutoSendExpeditionId(null);
-    Cor3CenterStore.get("autoSendMerc", (settings) => {
-      const merc = settings.autoSendMerc || {};
-      if (!merc.enabled || creditFloorBlocks(merc)) {
-        console.log("[COR3 Helper] Auto-send: rewards collected, auto-dispatch is off \u2014 stopping");
-        autoSendInProgress = false;
-        _automationFinish("auto-send");
-        setTimeout(() => {
-          window.postMessage({ type: "COR3_REQUEST_STASH" }, "*");
-        }, 500);
+  function currentMercClaim(claim, phase) {
+    return !!claim && mercClaim === claim && claim.task.valid() && claim.phase === phase;
+  }
+  function finishMercClaim(claim, retryRead = false) {
+    if (mercClaim !== claim) return;
+    if (retryRead) mercClaimReadAt = Date.now() + 60000;
+    claim.task.finish();
+  }
+  function waitForMercMail(claim) {
+    if (!currentMercClaim(claim, 'payment')) return;
+    claim.phase = 'mail';
+    window.postMessage({type:'COR3_CHECK_MAIL', source:'EXPEDITION', sourceId:claim.id}, location.origin);
+  }
+  async function clearMercPayment(id) {
+    const scope = networkScope();
+    const state = await Cor3CenterStore.get('expeditionContainerAttempt');
+    if (sameRecoveryScope(scope, networkScope()) && state.expeditionContainerAttempt === id)
+      await Cor3CenterStore.remove('expeditionContainerAttempt');
+  }
+  async function openMercReward(claim) {
+    try {
+      const {autoSendMerc, expeditionContainerAttempt} = await Cor3CenterStore.get(['autoSendMerc','expeditionContainerAttempt']);
+      if (!currentMercClaim(claim, 'waiting')) return;
+      if (!autoSendMerc?.enabled || autoSendMerc.autoClaim === false || timedActivityRunning() || expeditionContainerAttempt) {
+        finishMercClaim(claim, timedActivityRunning());
         return;
       }
-      console.log("[COR3 Helper] Auto-send: rewards collected \u2014 refreshing mercenaries (CORE + USOL)...");
-      setTimeout(() => {
-        window.postMessage({ type: "COR3_REQUEST_STASH" }, "*");
-      }, 500);
-      const mercDelay = 2500 + Math.floor(Math.random() * 1e3);
-      setTimeout(() => {
-        if (!autoSendInProgress || getAutomationActive() && getAutomationActive().type !== "auto-send") {
-          console.log("[COR3 Helper] Auto-send: merc refresh skipped (no longer active or another automation took over)");
-          return;
-        }
-        window.postMessage({ type: "COR3_REQUEST_MERCENARIES" }, "*");
-      }, mercDelay);
-      setAutoSendAwaitingMercenaries(false);
-      setAutoSendAwaitingUsolMercs(true);
+      // Write the hold before a possibly chargeable operation. A new document must reconcile the outcome, too.
+      await Cor3CenterStore.set({expeditionContainerAttempt:claim.id});
+      const {autoSendMerc:latest} = await Cor3CenterStore.get('autoSendMerc');
+      if (!currentMercClaim(claim, 'waiting')) {
+        if (sameRecoveryScope(claim.scope, networkScope())) await clearMercPayment(claim.id);
+        return;
+      }
+      if (!latest?.enabled || latest.autoClaim === false || timedActivityRunning()) {
+        await clearMercPayment(claim.id);
+        finishMercClaim(claim, timedActivityRunning());
+        return;
+      }
+      claim.phase = 'payment';
+      window.postMessage({type:'COR3_OPEN_CONTAINER', expeditionId:claim.id, claimTicket:claim.task.id}, location.origin);
+    } catch {
+      if (currentMercClaim(claim, 'waiting')) {
+        await clearMercPayment(claim.id).catch(()=>{});
+        finishMercClaim(claim, true);
+      }
+    }
+  }
+  function beginMercClaim(expedition, task) {
+    const claim = {id:expedition.id, task, scope:networkScope(), phase:expedition.containerOpenedAt ? 'payment' : 'waiting'};
+    mercClaim = claim;
+    autoSendInProgress = true;
+    autoSendExpeditionId = claim.id;
+    const deadline = setTimeout(() => {
+      if (!claim.task.valid() || mercClaim !== claim) return;
+      expeditionLog(claim.phase === 'mail' ? 'mercenary-mail-unconfirmed' : 'mercenary-payment-unconfirmed');
+      finishMercClaim(claim, true);
+    }, 45000);
+    task.onRelease(() => {
+      clearTimeout(deadline);
+      if (mercClaim !== claim) return;
+      mercClaim = null;
+      autoSendInProgress = false;
+      autoSendExpeditionId = null;
     });
+    expeditionLog('mercenary-claim');
+    if (expedition.containerOpenedAt) waitForMercMail(claim);
+    else setTimeout(() => void openMercReward(claim), 10000 + Math.floor(Math.random() * 500));
+  }
+  async function onExpeditionCollected(collectedId) {
+    const claim = mercClaim;
+    const scope = networkScope();
+    if (!cor3AutomationAllowed() || !scope || !collectedId || _collectedExpeditionIds.has(collectedId)) return;
+    const matching = claim?.id === collectedId && (currentMercClaim(claim, 'mail') || currentMercClaim(claim, 'payment'));
+    if (matching) claim.phase = 'collected';
+    try {
+      const {expeditionsData, expeditionContainerAttempt} = await Cor3CenterStore.get(['expeditionsData','expeditionContainerAttempt']);
+      if (!sameRecoveryScope(scope, networkScope()) || _collectedExpeditionIds.has(collectedId)) return;
+      if (!matching && expeditionContainerAttempt !== collectedId && !expeditionsData?.some(exp => exp?.id === collectedId && exp.containerOpenedAt)) return;
+      _collectedExpeditionIds.add(collectedId);
+      if (_collectedExpeditionIds.size > 100) _collectedExpeditionIds.delete(_collectedExpeditionIds.values().next().value);
+      const remaining = (expeditionsData || []).filter(expedition => expedition?.id !== collectedId);
+      await Cor3CenterStore.set({expeditionsData:remaining, expeditionsDataUpdatedAt:Date.now()});
+      if (!sameRecoveryScope(scope, networkScope())) return;
+      await clearMercPayment(collectedId);
+      mercClaimReadAt = 0;
+      if (matching) finishMercClaim(claim);
+      if (sameRecoveryScope(scope, networkScope())) checkAutoSendOnExpeditionData(remaining);
+    } catch {
+      // A confirmed reward stays collected even if its local reconciliation failed.
+      if (sameRecoveryScope(scope, networkScope()) && _collectedExpeditionIds.has(collectedId))
+        mercClaimReadAt = Date.now() + 60000;
+      if (matching) finishMercClaim(claim, true);
+    }
+  }
+  async function observeMercExpeditions(expeditions, authoritative, partial, at) {
+    const scope = networkScope();
+    if (!cor3AutomationAllowed() || !scope || !Array.isArray(expeditions)) return;
+    const claim = mercClaim;
+    if (currentMercClaim(claim, 'payment') && expeditions.some(exp => exp?.id === claim.id && exp.containerOpenedAt)) waitForMercMail(claim);
+    try {
+      if (partial) {
+        const {expeditionsData} = await Cor3CenterStore.get('expeditionsData');
+        if (!sameRecoveryScope(scope, networkScope())) return;
+        const merged = new Map((expeditionsData || []).filter(row=>row?.id).map(row=>[row.id,row]));
+        for (const row of expeditions) if (row?.id) merged.set(row.id,{...merged.get(row.id),...row});
+        expeditions = [...merged.values()];
+        if (!expeditions.length) return;
+      }
+      await Cor3CenterStore.set({expeditionsData:expeditions, expeditionsDataUpdatedAt:at});
+      if (!sameRecoveryScope(scope, networkScope())) return;
+      if (authoritative && !partial) {
+        const {expeditionContainerAttempt} = await Cor3CenterStore.get('expeditionContainerAttempt');
+        if (!sameRecoveryScope(scope, networkScope())) return;
+        if (expeditionContainerAttempt && mercClaim?.id !== expeditionContainerAttempt &&
+            (_collectedExpeditionIds.has(expeditionContainerAttempt) || !expeditions.some(exp => exp?.id === expeditionContainerAttempt)))
+          await clearMercPayment(expeditionContainerAttempt);
+      }
+      if (sameRecoveryScope(scope, networkScope())) {
+        if (authoritative && !partial) {
+          confirmMercConnectionRead(scope,true,at);
+          confirmMercLaunchFromExpeditions(expeditions,at);
+        }
+        checkAutoSendOnExpeditionData(expeditions);
+      }
+    } catch {
+      expeditionLog('mercenary-read-unconfirmed');
+    }
   }
   function setInitialFetchDone(v) {
     _initialFetchDone = v;
@@ -343,12 +478,6 @@
   function setAutoSendExpeditionId(v) {
     autoSendExpeditionId = v;
   }
-  function setAutoSendAwaitingMercenaries(v) {
-    autoSendAwaitingMercenaries = v;
-  }
-  function setAutoSendAwaitingUsolMercs(v) {
-    autoSendAwaitingUsolMercs = v;
-  }
   function setInitialMercsReady(v) {
     initialMercsReady = v;
   }
@@ -357,9 +486,6 @@
   }
   function setAutoSendExpeditionBlocked(v) {
     autoSendExpeditionBlocked = v;
-  }
-  function setAutoSendUsolSkipped(v) {
-    _autoSendUsolSkipped = v;
   }
   function setAutoSendMercRetryCount(v) {
     _autoSendMercRetryCount = v;
@@ -370,20 +496,22 @@
       Cor3CenterStore.get(["autoSendMerc","expeditionsData","expeditionLaunchError"],data=>{
         if(!task.valid())return;
         const scope=networkScope(),held=mercCreditHold && scope?.documentId===mercCreditHold.documentId && scope?.accountId===mercCreditHold.accountId && mercCreditHold.until>Date.now();
-        if(!data.autoSendMerc?.enabled||held||data.expeditionLaunchError?.retryAt>Date.now()||!Array.isArray(data.expeditionsData)){task.finish();return;}
-        checkAutoSendExclusive(data.expeditionsData,task);
+        if(!data.autoSendMerc?.enabled||!Array.isArray(data.expeditionsData)){task.finish();return;}
+        checkAutoSendExclusive(data.expeditionsData,task,held||data.expeditionLaunchError?.retryAt>Date.now()||
+          !!currentMercConnectionRetry(scope));
       });
     });
   }
-  function checkAutoSendExclusive(expeditions,task) {
+  function checkAutoSendExclusive(expeditions,task,spendingHeld=false) {
     if (!cor3AutomationAllowed()) return;
     if (!expeditions || !Array.isArray(expeditions) || autoSendInProgress) { _automationFinish("auto-send",task.id);return; }
     if (!_initialFetchDone) {
       console.log("[COR3 Helper] Auto-send: deferred \u2014 initial data fetch still in progress");
       _automationFinish("auto-send",task.id);return;
     }
+    const occupiedExpeditions = expeditions.filter(entry => entry?.status !== 'FAILED' && entry?.status !== 'EXPIRED' && !_collectedExpeditionIds.has(entry?.id));
     if (autoSendExpeditionBlocked) {
-      var hasActive = expeditions.some((e) => e.status !== "COMPLETED" && e.status !== "FAILED");
+      const hasActive = occupiedExpeditions.some((entry) => entry?.status !== "COMPLETED");
       if (hasActive) {
         console.log("[COR3 Helper] Auto-send: still blocked \u2014 active expedition in progress");
         _automationFinish("auto-send",task.id);return;
@@ -392,14 +520,14 @@
       autoSendExpeditionBlocked = false;
       Cor3CenterStore.remove("autoSendExpeditionBlocked");
     }
-    Cor3CenterStore.get("autoSendMerc", (settings) => {
+    Cor3CenterStore.get(["autoSendMerc", "expeditionContainerAttempt"], (settings) => {
       if(!task.valid())return;
       try {
       const merc = settings.autoSendMerc || {};
       if (!cor3AutomationAllowed() || !merc.enabled) return;
-      const hasActiveExpeditions = expeditions.length > 0;
+      const hasActiveExpeditions = occupiedExpeditions.length > 0;
       if (!hasActiveExpeditions) {
-        if (creditFloorBlocks(merc)) return;
+        if (spendingHeld || settings.expeditionContainerAttempt || creditFloorBlocks(merc)) return;
         if (!initialMercsReady) {
           let onInitialMercsDone = function(evt) {
             if (evt.data && evt.data.type === "COR3_USOL_MERCS_DONE") {
@@ -437,137 +565,277 @@
         }
         console.log("[COR3 Helper] Auto-send: No active expeditions, refreshing mercs (CORE + USOL) before launch");
         autoSendInProgress = true;
+        mercLaunchTask = task;
+        task.onRelease(() => {
+          if (mercLaunchTask === task) mercLaunchTask = null;
+        });
         if (!getAutomationActive()) setAutomationActive({ type: "auto-send", startedAt: Date.now() });
         _broadcastQueueStatus();
         autoSendExpeditionId = null;
-        autoSendAwaitingMercenaries = false;
-        autoSendAwaitingUsolMercs = true;
         var mercDelay = 2500 + Math.floor(Math.random() * 1e3);
         setTimeout(() => {
-          if (!autoSendInProgress || getAutomationActive() && getAutomationActive().type !== "auto-send") {
+          if (!task.valid() || !autoSendInProgress) {
             console.log("[COR3 Helper] Auto-send: merc refresh skipped (no longer active or another automation took over)");
             return;
           }
-          window.postMessage({ type: "COR3_REQUEST_MERCENARIES" }, "*");
+          requestCoreMercQuotes(task,merc);
         }, mercDelay);
         return;
       }
       if (merc.autoClaim === false) return;
-      for (const exp of expeditions) {
-        if (exp.status !== "COMPLETED") continue;
+      for (const exp of occupiedExpeditions) {
+        if (exp?.status !== "COMPLETED" || typeof exp.id !== 'string' || !exp.id) continue;
         if (_collectedExpeditionIds.has(exp.id)) continue;
-        autoSendInProgress = true;
-        if (!getAutomationActive()) setAutomationActive({ type: "auto-send", startedAt: Date.now() });
-        _broadcastQueueStatus();
-        autoSendExpeditionId = exp.id;
-        expeditionLog("mercenary-claim");
-        if (!exp.containerOpenedAt) {
-          console.log("[COR3 Helper] Auto-send: Detected COMPLETED expedition:", exp.id, "- opening container in 10s");
-          setTimeout(async () => {
-            const { autoSendMerc } = await Cor3CenterStore.get("autoSendMerc").catch(() => ({}));
-            if (!cor3AutomationAllowed() || autoSendExpeditionId !== exp.id) return;
-            if (!autoSendMerc?.enabled || autoSendMerc.autoClaim === false) {
-              setAutoSendInProgress(false);
-              setAutoSendExpeditionId(null);
-              _automationFinish("auto-send",task.id);
-              return;
-            }
-            window.postMessage({ type: "COR3_OPEN_CONTAINER", expeditionId: exp.id }, "*");
-          }, 1e4 + Math.floor(Math.random() * 500));
-        } else {
-          console.log("[COR3 Helper] Auto-send: expedition", exp.id, "already paid \u2014 claiming mailbox rewards");
-          window.postMessage({ type: "COR3_CHECK_MAIL", source: "EXPEDITION", sourceId: exp.id }, "*");
-        }
+        if (!exp.containerOpenedAt && (spendingHeld || settings.expeditionContainerAttempt)) continue;
+        beginMercClaim(exp, task);
         return;
       }
       } finally { if(!autoSendInProgress)_automationFinish("auto-send",task.id); }
     });
   }
-  function proceedWithMerc(mercId, allMercs, settings, localData) {
-    if (!cor3AutomationAllowed()) return;
-    if (!settings.autoSendMerc?.enabled || creditFloorBlocks(settings.autoSendMerc)) {
-      console.log("[COR3 Helper] Auto-send: dispatch disabled before launch, aborting");
-      autoSendInProgress = false;
-      _automationFinish("auto-send");
+  function currentMercDispatch(ticket) {
+    return !!ticket?.id && ticket.type === 'auto-send' && getAutomationActive()?.id === ticket.id &&
+      autoSendInProgress && !mercClaim && cor3AutomationAllowed();
+  }
+  let mercLaunchTask=null, mercLaunchAttempt=null, mercLaunchAttemptSerial=0;
+  function postMercAutoLaunch(ticket,config,settings) {
+    if(!currentMercDispatch(ticket))return;
+    const id=ticket.id+':'+(++mercLaunchAttemptSerial);
+    mercLaunchAttempt={id,ticketId:ticket.id,config,settings:JSON.stringify(settings),attemptedAt:null,uncertain:false};
+    window.postMessage({type:'COR3_LAUNCH_EXPEDITION',config,mercDispatchId:id},location.origin);
+  }
+  function cancelMercAutoLaunch(settings) {
+    const attempt=mercLaunchAttempt;
+    if(!attempt||attempt.attemptedAt!=null||attempt.settings===JSON.stringify(settings))return;
+    window.postMessage({type:'COR3_CANCEL_AUTO_MERC_LAUNCH',mercDispatchId:attempt.id},location.origin);
+  }
+  function matchesMercLaunch(event,ticket) {
+    const attempt=mercLaunchAttempt;
+    if(event.origin!==location.origin||!attempt||!currentMercDispatch(ticket)||attempt.ticketId!==ticket.id)return false;
+    const data=event.data;
+    if(data.mercDispatchId!=null)return data.mercDispatchId===attempt.id;
+    if(typeof data.requestId==='string'&&data.requestId.startsWith('relay-merc-'))return data.requestId==='relay-merc-'+attempt.id;
+    if(attempt.attemptedAt==null)return false;
+    if(attempt.uncertain)return mercLaunchMatchesObservation(attempt.config,data.data);
+    const receipt=data.data;
+    const mercenaryId=data.mercenaryId??receipt?.mercenaryId??receipt?.mercenary?.id;
+    return (mercenaryId==null||mercenaryId===attempt.config.mercenaryId)&&
+      (receipt?.marketId==null||receipt.marketId===attempt.config.marketId);
+  }
+  function mercLaunchMatchesObservation(config,entry) {
+    const mercenaryId=entry?.mercenaryId??entry?.mercenary?.id;
+    if(typeof entry?.id!=='string'||!entry.id||typeof entry.status!=='string'||!entry.status||
+        mercenaryId!==config.mercenaryId)return false;
+    const destination=['locationConfigId','zoneConfigId','goalId'];
+    if((entry.marketId!==undefined&&entry.marketId!==config.marketId)||
+        destination.some(key=>entry[key]!==undefined&&entry[key]!==config[key]))return false;
+    return (typeof entry.marketId==='string'&&entry.marketId===config.marketId)||
+      destination.every(key=>typeof config[key]==='string'&&entry[key]===config[key]);
+  }
+  function holdUnconfirmedMercLaunch(result) {
+    const attempt=mercLaunchAttempt;
+    if(attempt?.attemptedAt==null||result.error!=='EXPEDITION_LAUNCH_UNCONFIRMED'||result.confirmedNotSent===true)return false;
+    if(!attempt.uncertain){
+      attempt.uncertain=true;
+      if(mercLaunchTask?.id===attempt.ticketId)mercLaunchTask.fail('mercenary-launch-unconfirmed');
+      expeditionLog('mercenary-launch-unconfirmed');
+    }
+    return true;
+  }
+  function finishConfirmedMercLaunch(ticket,fromSnapshot=false) {
+    mercLaunchAttempt=null;
+    clearMercConnectionRetry();
+    expeditionLog(fromSnapshot?'mercenary-launch-reconciled':'mercenary-launched');
+    setAutoSendInProgress(false);
+    _automationFinish('auto-send',ticket.id);
+    setAutoSendMercRetryCount(0);
+    Cor3CenterStore.remove('mercWarning');
+  }
+  function confirmMercLaunchFromExpeditions(expeditions,at) {
+    const attempt=mercLaunchAttempt,ticket=getAutomationActive();
+    if(attempt?.attemptedAt==null||at<attempt.attemptedAt||!currentMercDispatch(ticket)||attempt.ticketId!==ticket.id)return;
+    if(expeditions.some(entry=>['PREPARING','IN_PROGRESS'].includes(entry?.status)&&mercLaunchMatchesObservation(attempt.config,entry)))
+      finishConfirmedMercLaunch(ticket,true);
+  }
+  async function retryMercEliteRejection(ticket,attempt) {
+    const launch=attempt.config;
+    const configKey=launch.marketId==='019e4065-6ae8-760d-8724-58ab4f2cf7d7'?'usolExpeditionConfigData':'expeditionConfigData';
+    const allowsFallback=rules=>rules?.enabled&&JSON.stringify(rules)===attempt.settings&&
+      !expeditionRules.hasDispatchConstraints(rules);
+    try {
+      const state=await Cor3CenterStore.get(['autoSendMerc',configKey]);
+      if(!currentMercDispatch(ticket)||!allowsFallback(state.autoSendMerc))return;
+      const locations=state[configKey]?.locations;
+      if(!Array.isArray(locations))return;
+      const defaults=['Skylift Remains','Koute Mining and Reprocessing Outpost'];
+      const loc=locations.find(row=>defaults.includes(row?.name))??locations[0];
+      const zone=loc?.zones?.[0],goal=zone?.goals?.[0];
+      if(![loc?.id,zone?.id,goal?.id].every(id=>typeof id==='string'&&id.length)||loc.id===launch.locationConfigId)return;
+      const retryConfig={...launch,locationConfigId:loc.id,zoneConfigId:zone.id,goalId:goal.id};
+      await new Promise(resolve=>setTimeout(resolve,2000+Math.floor(Math.random()*1000)));
+      const {autoSendMerc}=await Cor3CenterStore.get('autoSendMerc');
+      if(!currentMercDispatch(ticket)||!allowsFallback(autoSendMerc)||timedActivityRunning())return;
+      Cor3CenterStore.set({lastExpeditionLaunchData:retryConfig}).catch(()=>{});
+      postMercAutoLaunch(ticket,retryConfig,autoSendMerc);
+    } catch {
+      // The preceding launch was explicitly refused. An unavailable fallback needs no endpoint hold.
+    } finally {
+      if(currentMercDispatch(ticket)&&!mercLaunchAttempt){
+        expeditionLog('mercenary-launch-error');
+        finishMercQuoteRound(ticket);
+      }
+    }
+  }
+  let mercQuoteRound = null, mercQuoteRoundSerial = 0;
+  function mercQuotePolicy(rules) {
+    const locationConfigId = typeof rules?.locationConfigId === 'string' ? rules.locationConfigId.trim() || null : null;
+    return {locationConfigId,hasInsurance:!!rules?.hasInsurance};
+  }
+  function sameMercQuotePolicy(left,right) {
+    return left.locationConfigId===right.locationConfigId && left.hasInsurance===right.hasInsurance;
+  }
+  function requestCoreMercQuotes(ticket,rules) {
+    clearMercQuoteRound();
+    const mercQuote = {roundId:ticket.id+':'+(++mercQuoteRoundSerial),...mercQuotePolicy(rules)};
+    mercQuoteRound = {ticketId:ticket.id,mercQuote,core:null,stage:'core',timeout:null};
+    window.postMessage({type:'COR3_REQUEST_MERCENARIES',mercDispatchTicket:ticket.id,mercQuote},location.origin);
+  }
+  function clearMercQuoteRound() {
+    if (mercQuoteRound?.timeout!=null) clearTimeout(mercQuoteRound.timeout);
+    mercQuoteRound = null;
+  }
+  function finishMercQuoteRound(ticket) {
+    clearMercQuoteRound();
+    setAutoSendInProgress(false);
+    _automationFinish('auto-send',ticket.id);
+  }
+  function refreshMercQuoteRound(ticket) {
+    finishMercQuoteRound(ticket);
+    Cor3CenterStore.get('expeditionsData',data=>checkAutoSendOnExpeditionData(data.expeditionsData));
+  }
+  function validMercQuoteBatch(batch,policy) {
+    if (!Array.isArray(batch?.rows)) return false;
+    const config = batch.selection;
+    if (config===null) return batch.rows.length===0;
+    return !!config && ['marketId','locationConfigId','zoneConfigId','goalId'].every(key=>typeof config[key]==='string'&&config[key].length>0) &&
+      config.hasInsurance===policy.hasInsurance && (!policy.locationConfigId || config.locationConfigId===policy.locationConfigId);
+  }
+  function receiveMercQuoteBatch(event,market) {
+    const round = mercQuoteRound, ticket = getAutomationActive();
+    const result = event.data;
+    if (event.origin!==location.origin || !round || round.stage!==market || !currentMercDispatch(ticket) ||
+        round.ticketId!==ticket.id || result.mercDispatchTicket!==ticket.id || result.mercQuoteRoundId!==round.mercQuote.roundId) return;
+    const terminalUsolFailure=market==='usol' && ['partial','unavailable'].includes(result.status);
+    if (result.status==='ok' ? !validMercQuoteBatch(result.quoteBatch,round.mercQuote) : !terminalUsolFailure) {
+      expeditionLog('mercenary-read-unconfirmed');finishMercQuoteRound(ticket);return;
+    }
+    if (market==='core') {
+      round.core=result.quoteBatch;
+      round.stage='usol';
+      round.timeout=setTimeout(()=>{
+        if (mercQuoteRound!==round || !currentMercDispatch(ticket)) return;
+        expeditionLog('mercenary-read-unconfirmed');finishMercQuoteRound(ticket);
+      },60000);
+      setTimeout(()=>{
+        if (mercQuoteRound===round && currentMercDispatch(ticket))
+          window.postMessage({type:'COR3_REQUEST_USOL_MERCENARIES',mercDispatchTicket:ticket.id,mercQuote:round.mercQuote},location.origin);
+      },500);
       return;
     }
-    if (!mercId) {
-      console.log("[COR3 Helper] Auto-send: no mercenary selected, aborting");
-      Cor3CenterStore.set({ mercWarning: "Auto expedition paused: automatic mercenary selection returned no mercenary." });
-      autoSendInProgress = false;
-      _automationFinish("auto-send");
+    clearTimeout(round.timeout);
+    round.timeout=null;
+    round.stage='ranking';
+    const usol=result.status==='ok'?result.quoteBatch:null;
+    Cor3CenterStore.get('autoSendMerc',settings=>{
+      if (mercQuoteRound!==round || !currentMercDispatch(ticket)) return;
+      const rules=settings.autoSendMerc;
+      if (!rules?.enabled || creditFloorBlocks(rules)) {finishMercQuoteRound(ticket);return;}
+      if (!sameMercQuotePolicy(mercQuotePolicy(rules),round.mercQuote)) {refreshMercQuoteRound(ticket);return;}
+      const candidates=[], quotes=Object.create(null), selections=new Map();
+      for (const [pool,batch] of [['core',round.core],['usol',usol]]) {
+        if (!batch?.selection) continue;
+        for (const row of batch.rows) {
+          const {merc,quote}=row||{};
+          if (typeof merc?.id!=='string'||!merc.id||merc.status!=='AVAILABLE'||!quote||typeof quote!=='object'||Array.isArray(quote)) continue;
+          const quoteKey=pool+':'+merc.id;
+          if (selections.has(quoteKey)) continue;
+          candidates.push({...merc,_market:pool,_quoteKey:quoteKey});
+          quotes[quoteKey]=quote;
+          selections.set(quoteKey,batch.selection);
+        }
+      }
+      const choice=expeditionRules.selectMercenary(candidates,quotes,rules,observedCredits);
+      if (choice.warning) expeditionLog('mercenary-fallback');
+      if (!choice.merc) {
+        expeditionLog('no-mercenary');
+        Cor3CenterStore.set({mercWarning:'Auto expedition paused: no mercenary meets the current rules and has a quote.'});
+        setAutoSendMercRetryCount(0);
+        finishMercQuoteRound(ticket);
+        return;
+      }
+      if (choice.warning) Cor3CenterStore.set({mercWarning:choice.warning});
+      else Cor3CenterStore.remove('mercWarning');
+      clearMercQuoteRound();
+      proceedWithMerc(choice.merc,settings,selections.get(choice.merc._quoteKey));
+    });
+  }
+  function proceedWithMerc(merc, settings, selection) {
+    const ticket = getAutomationActive();
+    if (!currentMercDispatch(ticket)) return;
+    if (!selection || !settings.autoSendMerc?.enabled || creditFloorBlocks(settings.autoSendMerc)) {
+      finishMercQuoteRound(ticket);
       return;
     }
-    const selectedMerc = allMercs.find((m) => m.id === mercId);
-    if (!selectedMerc || selectedMerc.status !== "AVAILABLE") {
-      console.log("[COR3 Helper] Auto-send: selected mercenary not AVAILABLE (status: " + (selectedMerc ? selectedMerc.status : "not found") + "), aborting");
-      Cor3CenterStore.set({ mercWarning: "Auto expedition paused: selected mercenary is no longer available (status: " + (selectedMerc ? selectedMerc.status : "not found") + ")." });
-      autoSendInProgress = false;
-      _automationFinish("auto-send");
-      return;
-    }
-    const isUsol = selectedMerc._market === "usol" || selectedMerc.faction && selectedMerc.faction.key === "usol_employment";
-    const configKey = isUsol ? "usolExpeditionConfigData" : "expeditionConfigData";
-    const marketId = isUsol ? "019e4065-6ae8-760d-8724-58ab4f2cf7d7" : "019d3ea4-85bd-7389-904d-8f7c85841134";
-    const config = localData[configKey];
-    if (!config || !config.locations || config.locations.length === 0) {
-      console.log("[COR3 Helper] Auto-send: no expedition config available for " + (isUsol ? "USOL" : "CORE") + ", aborting");
-      Cor3CenterStore.set({ mercWarning: "Auto expedition paused: no expedition config available for " + (isUsol ? "USOL" : "CORE") + "." });
-      autoSendInProgress = false;
-      _automationFinish("auto-send");
-      return;
-    }
-    const DEFAULT_LOCATION_NAMES = ["Skylift Remains", "Koute Mining and Reprocessing Outpost"];
-    const loc = expeditionRules.selectExpeditionLocation(config, settings.autoSendMerc, DEFAULT_LOCATION_NAMES);
-    const zone = loc?.zones?.[0];
-    const goal = zone && zone.goals && zone.goals[0] ? zone.goals[0] : null;
-    if (!zone || !goal) {
-      console.log("[COR3 Helper] Auto-send: missing zone/goal config, aborting");
-      Cor3CenterStore.set({ mercWarning: "Auto expedition paused: the selected expedition location is missing zone/goal config." });
-      autoSendInProgress = false;
-      _automationFinish("auto-send");
-      return;
-    }
+    const chosenBudget = expeditionRules.mercLaunchBudget(settings.autoSendMerc, observedCredits);
     const launchConfig = {
-      mercenaryId: mercId,
-      marketId,
-      locationConfigId: loc.id,
-      zoneConfigId: zone.id,
-      goalId: goal.id,
-      hasInsurance: !!settings.autoSendMerc.hasInsurance,
+      mercenaryId: merc.id,
+      marketId: selection.marketId,
+      locationConfigId: selection.locationConfigId,
+      zoneConfigId: selection.zoneConfigId,
+      goalId: selection.goalId,
+      hasInsurance: selection.hasInsurance,
       ...(settings.autoSendMerc.applyMercCostLimiter?{maxTotalCost:Number(settings.autoSendMerc.maxMercCost)}:{})
     };
-    console.log("[COR3 Helper] Auto-send: launching expedition with mercenary:", selectedMerc.callsign, "(" + (isUsol ? "USOL" : "CORE") + ")");
+    console.log("[COR3 Helper] Auto-send: launching expedition with mercenary:", merc.callsign, "(" + merc._market + ")");
     setTimeout(async () => {
-      if (!cor3AutomationAllowed() || !autoSendInProgress) return;
+      if (!currentMercDispatch(ticket)) return;
       const { autoSendMerc } = await Cor3CenterStore.get("autoSendMerc").catch(() => ({}));
-      if (!cor3AutomationAllowed() || !autoSendInProgress) return;
-      if (!autoSendMerc?.enabled || JSON.stringify(autoSendMerc) !== JSON.stringify(settings.autoSendMerc) || creditFloorBlocks(autoSendMerc)) {
-        setAutoSendInProgress(false);
-        _automationFinish("auto-send");
+      if (!currentMercDispatch(ticket)) return;
+      if (autoSendMerc?.enabled && !timedActivityRunning() &&
+          !sameMercQuotePolicy(mercQuotePolicy(autoSendMerc),mercQuotePolicy(settings.autoSendMerc))) {
+        refreshMercQuoteRound(ticket);
         return;
+      }
+      if (!autoSendMerc?.enabled || JSON.stringify(autoSendMerc) !== JSON.stringify(settings.autoSendMerc) || creditFloorBlocks(autoSendMerc) || timedActivityRunning()) {
+        if (timedActivityRunning()) mercClaimReadAt = Date.now() + 60000;
+        setAutoSendInProgress(false);
+        _automationFinish("auto-send",ticket.id);
+        return;
+      }
+      if (chosenBudget) {
+        const currentBudget = expeditionRules.mercLaunchBudget(autoSendMerc, observedCredits);
+        launchConfig.maxTotalCost = Math.min(chosenBudget.maxTotalCost,currentBudget.maxTotalCost);
+        launchConfig.minCreditsAfterLaunch = currentBudget.reserve;
+        if (autoSendMerc.smartBudgetEnabled !== true) launchConfig.reserveBudgetMode = 'fixed';
       }
       expeditionLog("mercenary-dispatch");
       Cor3CenterStore.set({ lastExpeditionLaunchData: launchConfig });
-      window.postMessage({ type: "COR3_LAUNCH_EXPEDITION", config: launchConfig }, "*");
+      postMercAutoLaunch(ticket,launchConfig,autoSendMerc);
       autoSendExpeditionBlocked = true;
       Cor3CenterStore.set({ autoSendExpeditionBlocked: true });
       autoSendInProgress = true;
     }, 1500 + Math.floor(Math.random() * 500));
   }
-  var _initialFetchDone, autoSendInProgress, autoSendExpeditionId, autoSendAwaitingMercenaries, autoSendAwaitingUsolMercs, initialMercsReady, autoSendDeferredWaiting, autoSendExpeditionBlocked, _autoSendUsolSkipped, _autoSendMercRetryCount, MAX_MERC_RETRIES, _collectedExpeditionIds;
+  var _initialFetchDone, autoSendInProgress, autoSendExpeditionId, initialMercsReady, autoSendDeferredWaiting, autoSendExpeditionBlocked, _autoSendMercRetryCount, MAX_MERC_RETRIES, _collectedExpeditionIds;
   var init_auto_send = __esm({
     "src/content/auto-send.js"() {
       init_helpers();
       _initialFetchDone = true;
       autoSendInProgress = false;
       autoSendExpeditionId = null;
-      autoSendAwaitingMercenaries = false;
-      autoSendAwaitingUsolMercs = false;
       initialMercsReady = false;
       autoSendDeferredWaiting = false;
       autoSendExpeditionBlocked = false;
-      _autoSendUsolSkipped = false;
       _autoSendMercRetryCount = 0;
       MAX_MERC_RETRIES = 3;
       _collectedExpeditionIds = /* @__PURE__ */ new Set();
@@ -676,7 +944,7 @@
   function checkMarketRefreshClock(){
     if(!_autoUpdateMarkets||_autoJobsActive||!cor3AutomationAllowed()||!isContextValid())return;
     if(!marketRefreshClock)marketRefreshClock=Cor3MarketClockFactory.create({
-      read:keys=>Cor3CenterStore.get(keys),scope:networkScope,allowed:cor3AutomationAllowed,
+      read:keys=>Cor3CenterStore.get(keys),scope:networkScope,allowed:()=>_autoUpdateMarkets&&cor3AutomationAllowed(),
       write:async(state,scope)=>{const current=networkScope();if(current?.accountId!==scope.accountId||current?.documentId!==scope.documentId||!cor3AutomationAllowed())return;await Cor3CenterStore.set({marketRefreshClockV1:state});},
       busy:()=>{const q=network().snapshot();return !_initialFetchDone||_marketRefreshInProgress||_seqRefreshRunning||_autoJobsActive||globalThis.Cor3PageBusy()||!!q.active||!!q.blocked||q.queued?.length>0;},
       enqueue:({markets})=>queueMarketRefresh({type:'COR3_REFRESH_ALL_MARKETS_SEQ',order:markets},'auto-update-markets'),
@@ -821,563 +1089,139 @@
   // src/content/index.js
   init_auto_send();
 
-  // src/content/mail.js
-  init_helpers();
-  var CLAIM_TIMEOUT_MS = 15e3;
-  var CLAIM_GAP_MS = 650;
-  var MAX_CLAIM_RETRIES = 3;
-  var WATCH_ASSUME_DONE_MS = 2e4;
-  var _mailData = null;
-  var _mailUpdatedAt = 0;
-  var _active = null;
-  var _queue = [];
-  var _queuedIds = /* @__PURE__ */ new Set();
-  var _claimedIds = /* @__PURE__ */ new Set();
-  var _seenSources = /* @__PURE__ */ new Set();
-  var _sourceById = /* @__PURE__ */ new Map();
-  var _watched = /* @__PURE__ */ new Map();
-  var _forcedSources = /* @__PURE__ */ new Set();
-  var _sorting = false;
-  var _fallbackActive = false;
-  var _itemClaimResolver = null;
-  function log() {
-    var args = Array.prototype.slice.call(arguments);
-    args.unshift("[COR3 Helper] Mail:");
-    console.log.apply(console, args);
-  }
-  function messageAttachments(m) {
-    return m && Array.isArray(m.attachments) ? m.attachments : [];
-  }
-  function messageSourceInfo(m) {
-    var atts = messageAttachments(m);
-    for (var i = 0; i < atts.length; i++) {
-      var a = atts[i];
-      if (a && (a.source === "EXPEDITION" || a.source === "DRONE_MISSION")) {
-        return { source: a.source, sourceId: a.sourceId || null };
-      }
-    }
-    return null;
-  }
-  function messageCells(m) {
-    var total = 0;
-    var atts = messageAttachments(m);
-    for (var i = 0; i < atts.length; i++) {
-      var a = atts[i] || {};
-      var w = a.width || 1;
-      var h = a.height || 1;
-      total += w * h;
-    }
-    return Math.max(1, total);
-  }
-  function buildOccupancy(stash) {
-    var gw = Number(stash.gridWidth) || 12;
-    var gh = Number(stash.usableRows) || 60;
-    var grid = [];
-    for (var y = 0; y < gh; y++) {
-      var row = [];
-      for (var x = 0; x < gw; x++) row.push(false);
-      grid.push(row);
-    }
-    var items = Array.isArray(stash.items) ? stash.items : [];
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      if (!it || it.location && it.location !== "stash") continue;
-      var iw = Number(it.width) || 1;
-      var ih = Number(it.height) || 1;
-      var ix = Number(it.x) || 0;
-      var iy = Number(it.y) || 0;
-      for (var yy = iy; yy < iy + ih; yy++) {
-        for (var xx = ix; xx < ix + iw; xx++) {
-          if (grid[yy] && grid[yy][xx] !== void 0) grid[yy][xx] = true;
-        }
-      }
-    }
-    return { grid, gw, gh };
-  }
-  function findFreePlacement(grid, gw, gh, w, h, canRotate) {
-    function scan(width, height, rotated) {
-      for (var y = 0; y <= gh - height; y++) {
-        for (var x = 0; x <= gw - width; x++) {
-          var free = true;
-          for (var yy = y; yy < y + height && free; yy++) {
-            for (var xx = x; xx < x + width; xx++) {
-              if (grid[yy][xx]) {
-                free = false;
-                break;
-              }
-            }
-          }
-          if (free) return { x, y, rotated };
-        }
-      }
-      return null;
-    }
-    var p = scan(w, h, false);
-    if (p) return p;
-    if (canRotate && w !== h) return scan(h, w, true);
-    return null;
-  }
-  function planAttachmentPlacements(msg, stash) {
-    var occ = buildOccupancy(stash);
-    var placements = [];
-    var atts = messageAttachments(msg);
-    for (var i = 0; i < atts.length; i++) {
-      var a = atts[i] || {};
-      var w = Number(a.width) || 1;
-      var h = Number(a.height) || 1;
-      var p = findFreePlacement(occ.grid, occ.gw, occ.gh, w, h, !!a.canRotate);
-      if (!p) return null;
-      var pw = p.rotated ? h : w;
-      var ph = p.rotated ? w : h;
-      for (var yy = p.y; yy < p.y + ph; yy++) {
-        for (var xx = p.x; xx < p.x + pw; xx++) occ.grid[yy][xx] = true;
-      }
-      placements.push({ attachmentId: a.id, x: p.x, y: p.y, rotated: p.rotated });
-    }
-    return placements;
-  }
-  function sendClaimItem(attachmentId, x, y, rotated) {
-    if (!cor3AutomationAllowed()) return Promise.resolve({ ok: false, error: "Automation paused." });
-    return new Promise(function(resolve) {
-      var done = false;
-      var timer = null;
-      function finish(res) {
-        if (done) return;
-        done = true;
-        if (_itemClaimResolver && _itemClaimResolver.finish === finish) _itemClaimResolver = null;
-        if (timer) clearTimeout(timer);
-        resolve(res);
-      }
-      _itemClaimResolver = { attachmentId, finish };
-      timer = setTimeout(function() {
-        finish({ ok: false, error: "claim.item timeout" });
-      }, 1e4);
-      window.postMessage({
-        type: "COR3_MAIL_CLAIM_ITEM",
-        attachmentId,
-        x,
-        y,
-        rotated
-      }, "*");
+  // Reward mail is account-scoped and separate from paid expedition dispatch.
+  const expeditionMailbox=globalThis.Cor3ExpeditionMailbox?.create({
+    scope:networkScope,allowed:cor3AutomationAllowed,store:Cor3CenterStore,
+    send:(type,data)=>window.postMessage({type,...data},location.origin),
+    owner:()=>network().current()?.type||null,busy:timedActivityRunning,
+    log:code=>runtimeLog?.log(code,'',null,code==='expedition-mail.space-cleared'?'info':'warn')
+  });
+  if(expeditionMailbox){
+    window.addEventListener('message',event=>{
+      if(event.source!==window||event.origin!==location.origin||!isContextValid())return;
+      const data=event.data;
+      if(data?.type==='COR3_WS_MAIL')expeditionMailbox.onMail(data);
+      if(data?.type==='COR3_WS_STASH')expeditionMailbox.receiveStash(data);
+      if(data?.type==='COR3_REWARD_SALE_TRANSPORT')expeditionMailbox.onSaleTransport(data.requestId,data.outcome);
+      if(data?.type==='COR3_CHECK_MAIL')expeditionMailbox.watch(data.source,data.sourceId,data.forceManual===true);
     });
-  }
-  function tryItemFallback(msg) {
-    if (_fallbackActive) return Promise.resolve(false);
-    return new Promise(function(resolve) {
-      Cor3CenterStore.get(["stashData", "stashSorting", "gameplayData"], function(local) {
-        if (stashIsBusy(local)) {
-          resolve(false);
-          return;
-        }
-        var stash = local ? local.stashData : null;
-        if (!stash || !Array.isArray(stash.items)) {
-          resolve(false);
-          return;
-        }
-        var placements = planAttachmentPlacements(msg, stash);
-        if (!placements || placements.length === 0) {
-          resolve(false);
-          return;
-        }
-        _fallbackActive = true;
-        markWarning("Mailbox: claim.all could not place the reward \u2014 placing it item by item\u2026");
-        log("claim.all placement failed; using claim.item fallback for", placements.length, "attachment(s)");
-        (async function() {
-          for (var i = 0; i < placements.length; i++) {
-            var pl = placements[i];
-            var res = await sendClaimItem(pl.attachmentId, pl.x, pl.y, pl.rotated);
-            if (!res.ok) {
-              _fallbackActive = false;
-              markWarning("Mailbox: claim.item fallback failed: " + res.error);
-              log("claim.item fallback failed:", res.error);
-              resolve(true);
-              return;
-            }
-          }
-          _fallbackActive = false;
-          _claimedIds.add(msg.id);
-          if (_mailData && Array.isArray(_mailData.messages)) {
-            for (var j = 0; j < _mailData.messages.length; j++) {
-              if (_mailData.messages[j].id === msg.id) _mailData.messages[j].status = "CLAIMED";
-            }
-          }
-          markWarning(null);
-          log("claim.item fallback claimed message", msg.id);
-          var info = messageSourceInfo(msg);
-          setTimeout(function() {
-            pump();
-            if (info) checkSourceComplete(info.sourceId, false, info.source);
-          }, CLAIM_GAP_MS);
-          resolve(true);
-        })().catch(function(e) {
-          _fallbackActive = false;
-          markWarning("Mailbox: claim.item fallback error: " + (e && e.message ? e.message : e));
-          resolve(true);
-        });
-      });
+    chrome.runtime.onMessage.addListener((request,sender,respond)=>{
+      if(sender?.id!==chrome.runtime.id||request?.action!=='claimMailbox'||Object.hasOwn(request,'type'))return;
+      if(request.centerExpectedDocumentId!==undefined&&request.centerExpectedDocumentId!==Cor3Automation.contentDocumentId)return;
+      if(request.centerIdentityDocumentId!==undefined&&request.centerIdentityDocumentId!==networkScope()?.documentId)return;
+      if(!Cor3Automation.permitsRequest(request)){respond({success:false,error:'HELPER_PAUSED'});return;}
+      expeditionMailbox.requestMail(true);expeditionMailbox.wake();
+      respond({success:true});
     });
-  }
-  function isCapacityError(msg) {
-    var m = String(msg || "").toLowerCase();
-    return m.indexOf("insufficient stash") !== -1 || m.indexOf("insufficient_capacity") !== -1 || m.indexOf("stash full") !== -1 || m.indexOf("stash.error.insufficient") !== -1 || m.indexOf("capacity") !== -1;
-  }
-  function emitClaimed(source, sourceId, assumed) {
-    var w = _watched.get(sourceId);
-    if (w) {
-      if (w.emitted) return;
-      w.emitted = true;
-      if (w.timer) clearTimeout(w.timer);
-    }
-    source = source || _sourceById.get(sourceId) || "EXPEDITION";
-    _forcedSources.delete(sourceId);
-    log("source complete:", source, sourceId, assumed ? "(assumed)" : "");
-    window.postMessage({
-      type: "COR3_MAIL_CLAIMED",
-      source,
-      sourceId,
-      assumed: !!assumed
-    }, "*");
-  }
-  function sourceHasWork(sourceId) {
-    if (!sourceId) return false;
-    if (_active && messageSourceInfo(_active.msg) && messageSourceInfo(_active.msg).sourceId === sourceId) return true;
-    if (_queue.some(function(m) {
-      return messageSourceInfo(m) && messageSourceInfo(m).sourceId === sourceId;
-    })) return true;
-    var msgs = _mailData && Array.isArray(_mailData.messages) ? _mailData.messages : [];
-    return msgs.some(function(m) {
-      var info = messageSourceInfo(m);
-      return info && info.sourceId === sourceId && m.status === "PENDING" && !_claimedIds.has(m.id);
+    Cor3CenterStore.onChanged.addListener((changes,area)=>{
+      if(area!=='local')return;
+      const stopMerc = changes.autoSendMerc?.oldValue?.autoClaim!==false && changes.autoSendMerc?.newValue?.autoClaim===false;
+      const stopDrone = (changes.autoDrone?.oldValue?.autoClaim!==false && changes.autoDrone?.newValue?.autoClaim===false) ||
+        (changes.autoDrone?.oldValue?.paused!==true && changes.autoDrone?.newValue?.paused===true);
+      if ((changes.autoSellForExpeditionRewards && changes.autoSellForExpeditionRewards.newValue!==true) ||
+          changes.stashSorting?.newValue===true ||
+          Object.hasOwn(changes,'expeditionRewardKeepRules') ||
+          stopMerc || stopDrone) {
+        window.postMessage({type:'COR3_INVALIDATE_REWARD_SALES',stopMerc,stopDrone},location.origin);
+      }
+      expeditionMailbox.settingsChanged(changes);
     });
+    networkObservers.add(()=>expeditionMailbox.wake());
+    window.__cor3MailDebug=expeditionMailbox.debug;
   }
-  function checkSourceComplete(sourceId, force, sourceHint) {
-    if (!sourceId) return;
-    var seen = false;
-    var seenSource = sourceHint || null;
-    var msgs = _mailData && Array.isArray(_mailData.messages) ? _mailData.messages : [];
-    for (var i = 0; i < msgs.length; i++) {
-      var info = messageSourceInfo(msgs[i]);
-      if (info && info.sourceId === sourceId) {
-        seen = true;
-        seenSource = info.source;
-        break;
-      }
-    }
-    if (seen && seenSource) _sourceById.set(sourceId, seenSource);
-    if (seen) _seenSources.add(sourceId);
-    if (!seen) {
-      if (force) {
-        var w = _watched.get(sourceId);
-        emitClaimed(w && w.source || seenSource || _sourceById.get(sourceId) || "EXPEDITION", sourceId, true);
-      }
-      return;
-    }
-    if (!sourceHasWork(sourceId)) {
-      var w2 = _watched.get(sourceId);
-      emitClaimed(w2 && w2.source || seenSource || _sourceById.get(sourceId) || "EXPEDITION", sourceId, false);
-    }
-  }
-  function hasMailSource(sourceId) {
-    var msgs = _mailData && Array.isArray(_mailData.messages) ? _mailData.messages : [];
-    for (var i = 0; i < msgs.length; i++) {
-      var info = messageSourceInfo(msgs[i]);
-      if (info && info.sourceId === sourceId) return true;
-    }
-    return false;
-  }
-  function watchSource(source, sourceId, timeoutMs) {
-    if (!sourceId) return;
-    source = source || _sourceById.get(sourceId) || "EXPEDITION";
-    if (_watched.has(sourceId)) {
-      checkSourceComplete(sourceId, false, source);
-      return;
-    }
-    var entry = { source, timer: null, emitted: false };
-    _watched.set(sourceId, entry);
-    _sourceById.set(sourceId, entry.source);
-    if (!hasMailSource(sourceId)) {
-      window.postMessage({ type: "COR3_REQUEST_STASH" }, "*");
-    }
-    checkSourceComplete(sourceId, false);
-    entry.timer = setTimeout(function() {
-      var w = _watched.get(sourceId);
-      if (!w || w.emitted) return;
-      if (_seenSources.has(sourceId)) {
-        checkSourceComplete(sourceId, true);
-      } else {
-        log("no mailbox message seen for", sourceId, "- assuming already collected");
-        emitClaimed(source || "EXPEDITION", sourceId, true);
-      }
-    }, timeoutMs || WATCH_ASSUME_DONE_MS);
-  }
-  function enqueueMessage(m) {
-    if (!cor3AutomationAllowed()) return;
-    if (!m || !m.id || m.status !== "PENDING") return;
-    var info = messageSourceInfo(m);
-    if (!info) return;
-    _seenSources.add(info.sourceId);
-    if (info.sourceId) _sourceById.set(info.sourceId, info.source);
-    if (_queuedIds.has(m.id) || _claimedIds.has(m.id)) return;
-    if (_active && _active.msg && _active.msg.id === m.id) return;
-    _queue.push(m);
-    _queuedIds.add(m.id);
-  }
-  function stashIsBusy(local) {
-    if (!local) return false;
-    if (local.stashSorting) return true;
-    var stash = local.stashData;
-    if (stash && stash.sortingTable && Array.isArray(stash.sortingTable.items) && stash.sortingTable.items.length > 0) return true;
-    var gameplay = local.gameplayData;
-    if (gameplay && gameplay.gameplayBlockReason === "stash-sorting") return true;
-    return false;
-  }
-  function maybeEnqueueAll() {
-    if (!cor3AutomationAllowed()) return;
-    if (!_mailData || !Array.isArray(_mailData.messages)) return;
-    Cor3CenterStore.get(["stashSorting", "stashData", "gameplayData"], function(local) {
-      if (stashIsBusy(local)) {
-        _sorting = true;
-        return;
-      }
-      _sorting = false;
-      Cor3CenterStore.get(["autoSendMerc", "autoDrone"], function(settings) {
-        var merc = settings.autoSendMerc || {};
-        var drone = settings.autoDrone || {};
-        var expEnabled = !!merc.enabled && merc.autoClaim !== false;
-        var droneEnabled = !!drone.enabled && !drone.paused && drone.autoClaim !== false;
-        if (!expEnabled && !droneEnabled && _forcedSources.size === 0) return;
-        var msgs = _mailData.messages || [];
-        for (var i = 0; i < msgs.length; i++) {
-          var m = msgs[i];
-          if (!m || !m.id || m.status !== "PENDING") continue;
-          var info = messageSourceInfo(m);
-          if (!info) continue;
-          _seenSources.add(info.sourceId);
-          if (info.sourceId) _sourceById.set(info.sourceId, info.source);
-          var forced = _forcedSources.has(info.sourceId);
-          if (!forced) {
-            if (info.source === "EXPEDITION" && !expEnabled) continue;
-            if (info.source === "DRONE_MISSION" && !droneEnabled) continue;
-          }
-          enqueueMessage(m);
-        }
-        pump();
-        _watched.forEach(function(w, id) {
-          if (!w.emitted) checkSourceComplete(id, false);
-        });
-      });
-    });
-  }
-  function markWarning(text) {
-    Cor3CenterStore.set({ mailWarning: text || null });
-  }
-  function sendActiveClaim() {
-    if (!cor3AutomationAllowed()) return;
-    if (!_active) return;
-    var m = _active.msg;
-    log("claiming message", m.id, "(" + (messageSourceInfo(m) || {}).source + ")");
-    window.postMessage({ type: "COR3_MAIL_CLAIM_ALL", messageId: m.id }, "*");
-    if (_active.timer) clearTimeout(_active.timer);
-    _active.timer = setTimeout(function() {
-      if (!_active) return;
-      log("claim timeout for", m.id);
-      handleClaimFailure("claim timeout");
-    }, CLAIM_TIMEOUT_MS);
-  }
-  function pump() {
-    if (!cor3AutomationAllowed()) return;
-    if (_active || _fallbackActive || _queue.length === 0) return;
-    if (_sorting) return;
-    var m = _queue.shift();
-    _queuedIds.delete(m.id);
-    if (_claimedIds.has(m.id)) {
-      pump();
-      return;
-    }
-    _active = { msg: m, attempts: 0, timer: null };
-    Cor3CenterStore.get(["stashSorting", "stashData", "gameplayData"], function(local) {
-      if (stashIsBusy(local)) {
-        _sorting = true;
-        _queue.unshift(m);
-        _queuedIds.add(m.id);
-        _active = null;
-        return;
-      }
-      _sorting = false;
-      var stash = local ? local.stashData : null;
-      var needed = messageCells(m);
-      var available = null;
-      if (stash && typeof stash.maxCapacity === "number" && typeof stash.currentUsage === "number") {
-        available = stash.maxCapacity - stash.currentUsage;
-      }
-      if (available !== null && available < needed) {
-        log("not enough stash space: need", needed, "available", available);
-        handleClaimFailure("Insufficient stash capacity", true);
-        return;
-      }
-      sendActiveClaim();
-    });
-  }
-  function handleClaimFailure(errMsg, capacityOnly) {
-    var active = _active;
-    if (!active) return;
-    if (active.timer) clearTimeout(active.timer);
-    _active = null;
-    var msgText = String(errMsg || "unknown error");
-    active.attempts = (active.attempts || 0) + 1;
-    if (isCapacityError(msgText)) {
-      Cor3CenterStore.get(["stashSorting", "stashData", "gameplayData"], function(busyLocal) {
-        if (stashIsBusy(busyLocal)) {
-          _sorting = true;
-          _queue.unshift(active.msg);
-          _queuedIds.add(active.msg.id);
-          return;
-        }
-        tryItemFallback(active.msg).then(function(handled) {
-          if (handled) return;
-          markWarning("Mailbox: stash full. Clear stash space to claim rewards.");
-          log("stash full \u2014 claim queued until space is available");
-          _queue.unshift(active.msg);
-          _queuedIds.add(active.msg.id);
-        });
-      });
-      return;
-    }
-    if (!capacityOnly && active.attempts <= MAX_CLAIM_RETRIES) {
-      markWarning("Mailbox: claim failed (" + msgText + ") \u2014 retrying\u2026");
-      var delay = 1500 * active.attempts;
-      log("claim failed, retry", active.attempts, "/", MAX_CLAIM_RETRIES, "in", delay + "ms");
-      setTimeout(function() {
-        _queue.unshift(active.msg);
-        _queuedIds.add(active.msg.id);
-        pump();
-      }, delay);
-      return;
-    }
-    markWarning("Mailbox: claim failed: " + msgText);
-    log("claim abandoned:", msgText);
-    var info = messageSourceInfo(active.msg);
-    if (info) checkSourceComplete(info.sourceId, true, info.source);
-  }
-  function onMailUpdate(data) {
-    _mailData = data || null;
-    _mailUpdatedAt = Date.now();
-    Cor3CenterStore.set({ mailData: _mailData, mailDataUpdatedAt: _mailUpdatedAt });
-    maybeEnqueueAll();
-  }
-  function onClaimResult(payload) {
-    if (payload && payload.action !== "claim.all") return;
-    if (!_active) {
-      if (payload && payload.error) markWarning("Mailbox: " + (payload.error.message || payload.error));
-      return;
-    }
-    if (payload && payload.error) {
-      var em = payload.error.message || JSON.stringify(payload.error);
-      log("claim.all error:", em);
-      handleClaimFailure(em);
-      return;
-    }
-    var info = messageSourceInfo(_active.msg);
-    var claimed = _active.msg;
-    if (_active.timer) clearTimeout(_active.timer);
-    _active = null;
-    _claimedIds.add(claimed.id);
-    if (_mailData && Array.isArray(_mailData.messages)) {
-      for (var i = 0; i < _mailData.messages.length; i++) {
-        if (_mailData.messages[i].id === claimed.id) _mailData.messages[i].status = "CLAIMED";
-      }
-    }
-    markWarning(null);
-    log("claimed message", claimed.id);
-    setTimeout(function() {
-      pump();
-      if (info) checkSourceComplete(info.sourceId, false, info.source);
-    }, CLAIM_GAP_MS);
-  }
-  if (isContextValid()) {
-    window.addEventListener("message", function(event) {
-      if (event.source !== window) return;
-      if (!isContextValid()) return;
-      var data = event.data;
-      if (!data) return;
-      if (data.type === "COR3_WS_MAIL") {
-        if (data.action === "update.state") {
-          onMailUpdate(data.data);
-        } else if (data.action === "claim.all") {
-          onClaimResult(data);
-        } else if (data.action === "claim.item") {
-          if (_itemClaimResolver) {
-            var respAttachmentId = data.data && data.data.attachmentId;
-            if (!respAttachmentId || !_itemClaimResolver.attachmentId || respAttachmentId === _itemClaimResolver.attachmentId) {
-              _itemClaimResolver.finish(data.error ? { ok: false, error: data.error.message || JSON.stringify(data.error) } : { ok: true });
-            }
-          }
-        }
-        return;
-      }
-      if (data.type === "COR3_CHECK_MAIL") {
-        if (data.forceManual && data.sourceId) {
-          _forcedSources.add(data.sourceId);
-          _sourceById.set(data.sourceId, data.source || "DRONE_MISSION");
-        }
-        watchSource(data.source || "EXPEDITION", data.sourceId, data.timeoutMs);
-        maybeEnqueueAll();
-        return;
-      }
-    });
-    chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
-      if(sender?.id!==chrome.runtime.id)return;
-      if(request?.centerExpectedDocumentId!==undefined&&request.centerExpectedDocumentId!==Cor3Automation.contentDocumentId)return;
-      if(request?.centerIdentityDocumentId!==undefined&&request.centerIdentityDocumentId!==globalThis.Cor3CenterIdentity?.snapshot()?.documentId)return;
-      // Route only this listener's action protocol; bridge type messages have their own validator.
-      if (!request || Object.prototype.hasOwnProperty.call(request, "type") || !["claimMailbox"].includes(request.action)) return;
-      if (request && /^cor3Master/.test(request.action || "")) return;
-      const threeRequest=['toggleDecryptSolver','toggleIceWallSolver','toggleSimpleDecryptSolver'].includes(request.action);
-      if (!(threeRequest ? (request.solverExpectedDocumentId===Cor3Automation.contentDocumentId && (request.enabled===false || Cor3ThreeAutomation.allowed())) : Cor3Automation.permitsRequest(request))) {
-        sendResponse({ success: false, ok: false, error: "Helper-only mode is paused. Enable automation and refresh this game page before changing game state." });
-        return;
-      }
-      if (request && request.action === "claimMailbox") {
-        window.postMessage({ type: "COR3_REQUEST_STASH" }, "*");
-        maybeEnqueueAll();
-        sendResponse({ success: true });
-      }
-    });
-    Cor3CenterStore.onChanged.addListener(function(changes, area) {
-      if (area !== "local") return;
-      if (changes.stashSorting && changes.stashSorting.newValue === false) {
-        setTimeout(maybeEnqueueAll, 1e3);
-      } else if (changes.stashData) {
-        setTimeout(maybeEnqueueAll, 1200);
-      } else if (changes.autoSendMerc || changes.autoDrone) {
-        setTimeout(maybeEnqueueAll, 500);
-      }
-    });
-  }
-  window.__cor3MailDebug = function() {
-    return { pending: _mailData ? _mailData.pendingCount : null, active: _active ? _active.msg.id : null, queue: _queue.length, sorting: _sorting };
-  };
 
   // src/content/drone.js
   init_helpers();
   var autoDroneInProgress = false;
-  var autoDroneClaimedMissionId = null;
+  var autoDroneClaim = null;
+  var autoDroneOptionsScope = null;
   var autoDroneResolvedEvents = /* @__PURE__ */ new Set();
   var _dronePendingAction = null;
+  var lastAutoLaunch = null;
+  var refusedAutoLaunch = null;
+  var droneHealthWarning = "Drone unavailable. Waiting for updated durability or repair.";
+  var droneDestroyedWarning = "Drone is destroyed \u2014 auto-drone paused. Repair or replace the drone.";
+  function droneHealthKey(drone) {
+    const scope = networkScope();
+    return scope && JSON.stringify([scope.accountId, scope.documentId, drone.id || drone.name || ""]);
+  }
+  function droneId(value) {
+    return typeof value==='string'&&value?value:null;
+  }
+  function droneDurability(drone) {
+    const value = drone.durability;
+    if (typeof value !== "number" && !(typeof value === "string" && value.trim())) return null;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  function sameDroneScope(a, b) {
+    return !!a && !!b && a.accountId === b.accountId && a.documentId === b.documentId;
+  }
+  function currentDroneScope(scope) {
+    return cor3AutomationAllowed() && sameDroneScope(scope, networkScope());
+  }
+  function setDroneScope(scope) {
+    if (sameDroneScope(scope, autoDroneOptionsScope)) return;
+    autoDroneOptionsScope = scope;
+    autoDroneClaim = null;
+    autoDroneResolvedEvents.clear();
+    _droneRateLimit = null;
+    lastAutoLaunch = refusedAutoLaunch = null;
+    _clearDronePending();
+  }
+  function droneAmount(value) {
+    if (typeof value !== "number" && !(typeof value === "string" && /^\d+(?:\.\d+)?$/.test(value.trim()))) return null;
+    const amount = Number(value);
+    return Number.isFinite(amount) && amount >= 0 ? amount : null;
+  }
   var DRONE_PENDING_TIMEOUT_MS = 2e4;
-  function _setDronePending(action) {
-    _dronePendingAction = { action, at: Date.now() };
+  var _dronePendingTimer = null;
+  var droneRequestId = 0;
+  function _setDronePending(action, scope, durability, drone) {
+    const pending = { action, scope, durability, droneId: droneId(drone?.id), requestId: ++droneRequestId, missionId: null, confirmed: false };
+    _dronePendingAction = pending;
+    _dronePendingTimer = setTimeout(() => {
+      _dronePendingTimer = null;
+      if (_dronePendingAction !== pending || !currentDroneScope(scope)) return;
+      if (!pending.confirmed) Cor3CenterStore.set({ droneWarning: "Outcome unconfirmed" });
+      scheduleDroneOptionsRefresh(1);
+    }, DRONE_PENDING_TIMEOUT_MS);
+    return pending.requestId;
   }
   function _clearDronePending() {
+    if (_dronePendingTimer !== null) clearTimeout(_dronePendingTimer);
+    _dronePendingTimer = null;
     _dronePendingAction = null;
   }
-  function _droneActionBlocked() {
-    if (!_dronePendingAction) return false;
-    if (Date.now() - _dronePendingAction.at > DRONE_PENDING_TIMEOUT_MS) {
-      _dronePendingAction = null;
-      return false;
+  function reconcileDronePending(scope, options) {
+    const pending = _dronePendingAction;
+    if (!pending || !sameDroneScope(pending.scope, scope)) return;
+    const drone = options?.drone, reportedId=droneId(drone?.id);
+    if (pending.droneId && reportedId && pending.droneId!==reportedId) return;
+    const durability = drone && droneDurability(drone);
+    if ((pending.action === "launch" && (droneId(options?.activeMissionId) || droneId(options?.activeMission?.id))) ||
+        (pending.action === "repair" && (drone?.isRepairing === true || (durability != null && durability > pending.durability)))) {
+      _clearDronePending();
+      _droneRateLimit = null;
+      return true;
     }
-    return true;
+  }
+  function acknowledgeDroneAction(action, scope, data) {
+    const pending = _dronePendingAction;
+    if (pending?.action === action && sameDroneScope(pending.scope, scope)) {
+      if (action === "repair") {
+        const reportedId=droneId(data?.drone?.id);
+        if (reportedId && pending.droneId && reportedId!==pending.droneId) return;
+        if ((!pending.droneId || reportedId===pending.droneId) && reconcileDronePending(scope,data))
+          Cor3CenterStore.set({droneWarning:""}).catch(()=>{});
+      } else {
+        pending.confirmed = true;
+        pending.missionId = data?.missionId ?? data?.id ?? null;
+        _droneRateLimit = null;
+      }
+    }
+    lastDroneOptionsRead = null;
+    scheduleDroneOptionsRefresh(1500);
   }
   function isDroneBusyError(msg) {
     const m = String(msg || "").toLowerCase();
@@ -1402,237 +1246,275 @@
   var _droneOptionsRefreshTimer = null;
   var lastDroneOptionsRead = null;
   function scheduleDroneOptionsRefresh(delayMs) {
-    if (!cor3AutomationAllowed()) return;
-    if (_droneOptionsRefreshTimer) clearTimeout(_droneOptionsRefreshTimer);
+    const scope = networkScope();
+    if (!currentDroneScope(scope)) return;
+    if (_droneOptionsRefreshTimer !== null) clearTimeout(_droneOptionsRefreshTimer);
+    const remaining = sameDroneScope(_droneRateLimit?.scope, scope) ? _droneRateLimit.until - Date.now() : 0;
     _droneOptionsRefreshTimer = setTimeout(() => {
       _droneOptionsRefreshTimer = null;
-      if (!isContextValid()) return;
-      window.postMessage({ type: "COR3_REQUEST_DRONE_OPTIONS" }, "*");
-    }, delayMs || 1e3);
+      if (!isContextValid() || !currentDroneScope(scope)) return;
+      pollDroneOptions(true);
+    }, Math.max(delayMs, remaining));
   }
   function checkAutoDrone() {
-    if (!cor3AutomationAllowed()) return;
-    if (autoDroneInProgress) return;
-    autoDroneInProgress = true;
+    const scope = networkScope();
+    if (!currentDroneScope(scope)) return;
+    setDroneScope(scope);
+    if (sameDroneScope(autoDroneInProgress, scope)) return;
+    const check = { ...scope };
+    const optionsRead = lastDroneOptionsRead;
+    autoDroneInProgress = check;
     const finish = () => {
-      autoDroneInProgress = false;
+      if (autoDroneInProgress === check) autoDroneInProgress = false;
     };
-    Cor3CenterStore.get("autoDrone", (settings) => {
-      const cfg = settings.autoDrone || {};
-      if (!cfg.enabled) {
-        finish();
-        return;
-      }
-      if (cfg.paused) {
-        finish();
-        return;
-      }
-      if (_droneActionBlocked()) {
-        finish();
-        return;
-      }
-      Cor3CenterStore.get(["droneData", "droneCompleted"], (local) => {
-        const options = local.droneData;
+    Cor3CenterStore.get(["autoDrone", "droneCompleted", "droneWarning"], (local) => {
+      try {
+        if (!currentDroneScope(scope) || autoDroneInProgress !== check) return;
+        const cfg = local?.autoDrone || {};
+        if (cfg.paused) return;
         const completed = local.droneCompleted;
-        if (!cor3AutomationAllowed()) { finish(); return; }
-        if (options && options.drone && completed && completed.missionId && (Array.isArray(completed.loot) ? completed.loot.some((i) => !i.claimed) : true)) {
-          if (cfg.autoClaim !== false && autoDroneClaimedMissionId !== completed.missionId) {
-            autoDroneClaimedMissionId = completed.missionId;
-            console.log("[COR3 Helper] Auto-drone: claiming completed mission via mailbox", completed.missionId);
+        const unclaimed = typeof completed?.missionId === "string" && completed.missionId &&
+          (!Array.isArray(completed.loot) || completed.loot.some((item) => item && item.claimed !== true));
+        const sameClaim = unclaimed && autoDroneClaim?.id === completed.missionId;
+        // Confirmed mail beats a stale local completion row. A different mission still needs its own receipt.
+        if (unclaimed && !(sameClaim && autoDroneClaim.claimed)) {
+          const now = Date.now();
+          if (cfg.autoClaim !== false && (!sameClaim || now < autoDroneClaim.checkedAt || now - autoDroneClaim.checkedAt >= 60000)) {
+            autoDroneClaim = { id: completed.missionId, checkedAt: now, claimed: false };
             window.postMessage({ type: "COR3_CHECK_MAIL", source: "DRONE_MISSION", sourceId: completed.missionId }, "*");
           }
-          finish();
           return;
         }
-        if (!options || !options.drone) {
-          finish();
-          return;
-        }
+        if (!cfg.enabled || _dronePendingAction || (sameDroneScope(_droneRateLimit?.scope, scope) && Date.now() < _droneRateLimit.until)) return;
+        const optionsAge = Date.now() - (optionsRead?.at ?? 0);
+        if (optionsRead !== lastDroneOptionsRead || !optionsRead?.stored ||
+            !sameDroneScope(optionsRead, scope) || optionsAge < 0 || optionsAge >= 60000) return;
+        const options = optionsRead.data;
         const drone = options.drone;
-        if (options.activeMissionId) {
-          _clearDronePending();
-          finish();
-          return;
-        }
+        if (!drone || options.activeMissionId || options.activeMission?.id) return;
         if (drone.isRepairing) {
-          _clearDronePending();
-          finish();
+          if (refusedAutoLaunch?.key === droneHealthKey(drone)) refusedAutoLaunch = null;
           return;
         }
         if (drone.isDestroyed) {
-          console.log("[COR3 Helper] Auto-drone: drone destroyed \u2014 pausing");
-          Cor3CenterStore.update("autoDrone", { paused: true });
-          Cor3CenterStore.set({ droneWarning: "Drone is destroyed \u2014 auto-drone paused. Repair or replace the drone." });
-          finish();
+          if (local.droneWarning !== droneDestroyedWarning) Cor3CenterStore.set({ droneWarning: droneDestroyedWarning });
           return;
         }
-        if (cfg.repairEnabled) {
-          const battCur = options.battery && typeof options.battery.current === "number" ? options.battery.current : 100;
-          if (expeditionRules.droneNeedsRepair(drone, options.battery, cfg)) {
-            console.log("[COR3 Helper] Auto-drone: repairing (durability", drone.durability, ", battery", battCur + ")");
-            expeditionLog("drone-repair");
-            _setDronePending("repair");
-            window.postMessage({ type: "COR3_REPAIR_DRONE", targetDurability: 100 }, "*");
-            finish();
-            return;
-          }
+        const durability = droneDurability(drone);
+        const healthKey = droneHealthKey(drone);
+        const battery = { current: droneAmount(options.battery?.current), max: droneAmount(options.battery?.max) };
+        if (durability !== null && durability >= 0 && cfg.repairEnabled && expeditionRules.droneNeedsRepair(drone, battery, cfg)) {
+          expeditionLog("drone-repair");
+          const requestId = _setDronePending("repair", scope, durability, drone);
+          window.postMessage({ type: "COR3_REPAIR_DRONE", targetDurability: 100, requestId }, "*");
+          return;
         }
-        if (expeditionRules.shouldWaitForFullCharge(options.battery, cfg)) {
+        const sameRefusal = refusedAutoLaunch?.key === healthKey;
+        if (sameRefusal && durability !== null) refusedAutoLaunch.durability = Math.min(refusedAutoLaunch.durability, durability);
+        if (durability === null || durability <= 0 || drone.isOperable === false ||
+            (sameRefusal && durability <= refusedAutoLaunch.durability)) {
+          if (local.droneWarning !== droneHealthWarning) Cor3CenterStore.set({ droneWarning: droneHealthWarning });
+          return;
+        }
+        refusedAutoLaunch = null;
+        if (local.droneWarning === droneHealthWarning || local.droneWarning === droneDestroyedWarning) Cor3CenterStore.remove("droneWarning");
+        if (battery.current === null || (battery.max !== null && battery.current > battery.max) ||
+            expeditionRules.shouldWaitForFullCharge(battery, cfg)) {
           expeditionLog("drone-charge");
-          finish();
           return;
         }
-        const mission = expeditionRules.pickDroneMission(options, cfg);
+        // Keep explicit destinations intact and exclude unquoted choices from automatic ranking.
+        const manualDestination = cfg.autoChooseLocation === false && cfg.locationConfigId;
+        const locations = !manualDestination && Array.isArray(options.locations) ? options.locations.filter(Boolean).map((loc) => ({
+          ...loc,
+          missions: Array.isArray(loc.missions) ? loc.missions.filter((mission) => droneAmount(mission?.batteryCost) !== null) : []
+        })) : options.locations;
+        const mission = expeditionRules.pickDroneMission({ ...options, battery, locations }, cfg);
         if (!mission) {
           expeditionLog("drone-destination");
-          console.log("[COR3 Helper] Auto-drone: no mission available");
-          finish();
           return;
         }
-        const batt = options.battery;
-        if (batt && typeof batt.current === "number" && batt.current < (mission.batteryCost || 0)) {
-          console.log("[COR3 Helper] Auto-drone: battery", batt.current, "< cost", mission.batteryCost, "\u2014 waiting for recharge");
-          finish();
+        const cost = droneAmount(mission.batteryCost);
+        if (cost === null || cost > battery.current) {
+          expeditionLog("drone-charge");
           return;
         }
-        console.log("[COR3 Helper] Auto-drone: launching mission", mission.name, "(" + mission.locationConfigId + ")");
         expeditionLog("drone-dispatch");
-        _setDronePending("launch");
-        window.postMessage({ type: "COR3_LAUNCH_DRONE", locationConfigId: mission.locationConfigId, missionConfigId: mission.id }, "*");
+        lastAutoLaunch = { key: healthKey, durability, scope };
+        const requestId = _setDronePending("launch", scope, durability, drone);
+        window.postMessage({ type: "COR3_LAUNCH_DRONE", locationConfigId: mission.locationConfigId, missionConfigId: mission.id, requestId }, "*");
+      } finally {
         finish();
-      });
+      }
     });
   }
   function checkAutoDroneDecide(eventData) {
-    if (!cor3AutomationAllowed()) return;
+    const scope = networkScope();
+    if (!currentDroneScope(scope)) return;
     Cor3CenterStore.get("autoDrone", (settings) => {
       const cfg = settings.autoDrone || {};
-      if (!cor3AutomationAllowed() || !cfg.enabled || cfg.paused || cfg.autoDecide === false) return;
-      const ev = eventData && eventData.event;
-      if (!ev || !ev.isResolvable || ev.isResolved) return;
-      if (!Array.isArray(ev.options) || ev.options.length === 0) return;
-      if (autoDroneResolvedEvents.has(ev.eventId)) return;
+      if (!currentDroneScope(scope) || !cfg.enabled || cfg.paused || cfg.autoDecide === false) return;
+      const ev = eventData?.event;
+      const missionId = eventData?.missionId;
+      if (typeof missionId !== "string" || !missionId || typeof ev?.eventId !== "string" || !ev.eventId ||
+          !ev.isResolvable || ev.isResolved || !Array.isArray(ev.options) || !ev.options.length) return;
+      const eventKey = JSON.stringify([missionId, ev.eventId]);
+      if (autoDroneResolvedEvents.has(eventKey)) return;
       const usable = ev.options.filter((o) => o && !o.requiredModuleId);
       const pool = usable.length > 0 ? usable : ev.options;
       const risk = decisionRisk(ev.options, eventData.riskScore, eventData.risk, ev.riskScore, ev.risk);
       const best = pickBestOption(pool, true, expeditionRules.resolveDecisionOverrides(cfg, risk, false));
       if (!best) return;
-      autoDroneResolvedEvents.add(ev.eventId);
+      if (autoDroneResolvedEvents.size >= 128) autoDroneResolvedEvents.delete(autoDroneResolvedEvents.values().next().value);
+      autoDroneResolvedEvents.add(eventKey);
       expeditionLog("drone-decision");
-      console.log("[COR3 Helper] Auto-drone: resolving event", ev.type, "->", best.label, "(aggressive)");
-      window.postMessage({ type: "COR3_RESOLVE_DRONE_EVENT", missionId: eventData.missionId, eventId: ev.eventId, optionId: best.id }, "*");
+      window.postMessage({ type: "COR3_RESOLVE_DRONE_EVENT", missionId, eventId: ev.eventId, optionId: best.id }, "*");
     });
   }
-  var _droneRateLimitRetries = 0;
-  var DRONE_RATE_LIMIT_MAX_RETRIES = 3;
-  var DRONE_RATE_LIMIT_DELAYS_MS = [2e4, 4e4, 6e4];
+  var _droneRateLimit = null;
+  var DRONE_RATE_LIMIT_DELAYS_MS = [2e4, 4e4, 6e4, 12e4];
   function isDroneRateLimited(msg) {
-    const m = (msg || "").toLowerCase();
-    return m.indexOf("too many requests") !== -1 || m.indexOf("rate limit") !== -1 || m.indexOf("rate-limited") !== -1;
+    return /too many requests|rate[- ]limit/i.test(msg);
   }
-  function handleDroneRateLimited(action, msg) {
-    if (!cor3AutomationAllowed()) return;
-    _droneRateLimitRetries++;
-    if (_droneRateLimitRetries <= DRONE_RATE_LIMIT_MAX_RETRIES) {
-      const delayMs = DRONE_RATE_LIMIT_DELAYS_MS[Math.min(_droneRateLimitRetries - 1, DRONE_RATE_LIMIT_DELAYS_MS.length - 1)];
-      const secs = Math.round(delayMs / 1e3);
-      console.log("[COR3 Helper] Auto-drone: rate limited (" + action + ") \u2014 retry " + _droneRateLimitRetries + "/" + DRONE_RATE_LIMIT_MAX_RETRIES + " in " + secs + "s");
-      Cor3CenterStore.set({ droneWarning: "Rate limited \u2014 retrying in " + secs + "s (" + _droneRateLimitRetries + "/" + DRONE_RATE_LIMIT_MAX_RETRIES + ")" });
-      setTimeout(() => {
-        if (!isContextValid()) return;
-        window.postMessage({ type: "COR3_REQUEST_DRONE_OPTIONS" }, "*");
-      }, delayMs);
-    } else {
-      _droneRateLimitRetries = 0;
-      console.log("[COR3 Helper] Auto-drone: rate limited after " + DRONE_RATE_LIMIT_MAX_RETRIES + " retries \u2014 disabling auto-dispatch");
-      Cor3CenterStore.set({ droneWarning: "Rate limited \u2014 auto-dispatch disabled after " + DRONE_RATE_LIMIT_MAX_RETRIES + " retries. Re-enable to resume." });
-      Cor3CenterStore.update("autoDrone", { enabled: false });
-    }
+  function handleDroneRateLimited(scope) {
+    const previous = sameDroneScope(_droneRateLimit?.scope, scope) ? _droneRateLimit.attempt : -1;
+    const attempt = Math.min(previous + 1, DRONE_RATE_LIMIT_DELAYS_MS.length - 1);
+    const delayMs = DRONE_RATE_LIMIT_DELAYS_MS[attempt];
+    _droneRateLimit = { scope, attempt, until: Date.now() + delayMs };
+    Cor3CenterStore.set({ droneWarning: "Rate limited \u2014 too many requests" });
+    scheduleDroneOptionsRefresh(delayMs);
   }
   function handleDroneError(action, error) {
-    const msg = error && (error.message || JSON.stringify(error)) || "unknown error";
-    console.log("[COR3 Helper] Auto-drone error (" + action + "):", msg);
+    const scope = networkScope();
+    if (!currentDroneScope(scope) || action === "get.options") return;
+    const pending = _dronePendingAction;
+    if (pending?.action !== action || pending.confirmed || !sameDroneScope(pending.scope, scope)) return;
+    const msg = typeof error === "string" ? error : String(error?.message ?? error?.code ?? "unknown error");
     _clearDronePending();
     expeditionLog("drone-error");
-    if (isDroneRateLimited(msg)) {
-      handleDroneRateLimited(action, msg);
+    if (action === "launch" && /inoperable|zero durability|durability (?:is |at )?0\b/i.test(msg) &&
+        sameDroneScope(lastAutoLaunch?.scope, scope)) {
+      refusedAutoLaunch = lastAutoLaunch;
+      Cor3CenterStore.set({ droneWarning: droneHealthWarning });
       return;
     }
-    if (action === "get.options") return; // The read loader and periodic check own retries.
+    if (isDroneRateLimited(msg)) {
+      handleDroneRateLimited(scope);
+      return;
+    }
+    lastDroneOptionsRead = null;
     if (isDroneBusyError(msg)) {
-      console.log("[COR3 Helper] Auto-drone: transient busy error \u2014 will retry");
       Cor3CenterStore.set({ droneWarning: "Drone " + action + " deferred (" + msg + ") \u2014 retrying\u2026" });
       scheduleDroneOptionsRefresh(2500 + Math.floor(Math.random() * 1500));
       return;
     }
     Cor3CenterStore.get("autoDrone", (settings) => {
+      if (!currentDroneScope(scope)) return;
       const cfg = settings.autoDrone || {};
-      if (action === "repair") {
-        Cor3CenterStore.set({ droneWarning: "Drone repair failed: " + msg });
-        if (cfg.pauseOnRepairFail !== false) Cor3CenterStore.update("autoDrone", { paused: true });
-      } else {
-        Cor3CenterStore.set({ droneWarning: "Drone " + action + " failed: " + msg });
-      }
+      Cor3CenterStore.set({ droneWarning: "Drone " + action + " failed: " + msg });
+      if (action === "repair" && cfg.enabled && cfg.pauseOnRepairFail !== false) Cor3CenterStore.update("autoDrone", { paused: true });
     });
   }
   window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
-    if (!isContextValid()) return;
+    if (event.source !== window || event.origin !== location.origin || !isContextValid()) return;
+    const type = event.data?.type;
+    if (typeof type !== "string" || (!type.startsWith("COR3_WS_DRONE_") &&
+        !(type === "COR3_MAIL_CLAIMED" && event.data.source === "DRONE_MISSION"))) return;
+    const scope = networkScope();
+    if (!scope) return;
+    setDroneScope(scope);
     const now = Date.now();
-    const type = event.data && event.data.type;
-    if (type === "COR3_WS_DRONE_OPTIONS") {
-      const scope = networkScope();
-      if (scope && event.origin === location.origin) lastDroneOptionsRead = { ...scope, at: now };
-      _droneRateLimitRetries = 0;
+    const data = event.data.data;
+    if (type === "COR3_WS_DRONE_NOT_SENT") {
+      const pending = _dronePendingAction;
+      if (!pending || pending.confirmed || pending.action !== event.data.action || pending.requestId !== event.data.requestId ||
+          !sameDroneScope(pending.scope, scope)) return;
       _clearDronePending();
+      lastDroneOptionsRead = null;
+      scheduleDroneOptionsRefresh(DRONE_PENDING_TIMEOUT_MS);
+    } else if (type === "COR3_WS_DRONE_OPTIONS") {
+      if (!data || typeof data !== "object" || Array.isArray(data)) return;
+      const optionsRead = { ...scope, at: now, data, stored: false };
+      lastDroneOptionsRead = optionsRead;
       expeditionLog("drone-options");
-      Cor3CenterStore.set({ droneData: event.data.data, droneDataUpdatedAt: now, droneOptionsReadError: null }).then(checkAutoDrone, () => {});
+      const confirmed = reconcileDronePending(scope, data);
+      Cor3CenterStore.set({
+        droneData: data, droneDataUpdatedAt: now, droneOptionsReadError: null,
+        ...(confirmed ? { droneWarning: "" } : {})
+      }).then(() => {
+        if (!currentDroneScope(scope) || lastDroneOptionsRead !== optionsRead) return;
+        optionsRead.stored = true;
+        checkAutoDrone();
+      }, () => {
+        if (lastDroneOptionsRead === optionsRead) lastDroneOptionsRead = null;
+      });
     } else if (type === "COR3_WS_DRONE_MISSION") {
-      _clearDronePending();
-      Cor3CenterStore.set({ droneMissionData: event.data.data, droneMissionUpdatedAt: now });
+      lastDroneOptionsRead = null;
+      Cor3CenterStore.set({ droneMissionData: data, droneMissionUpdatedAt: now });
       scheduleDroneOptionsRefresh(2e3);
     } else if (type === "COR3_WS_DRONE_UPDATE") {
-      const upd = event.data.data || {};
+      const reportedId=droneId(data?.droneId);
+      const pending=_dronePendingAction;
+      const currentId=droneId(lastDroneOptionsRead?.data?.drone?.id)??pending?.droneId;
+      const otherDrone=reportedId&&currentId&&reportedId!==currentId;
+      const repaired=data?.repaired===true;
+      if (repaired && pending?.action==="repair" && sameDroneScope(pending.scope,scope) &&
+          (!pending.droneId||reportedId===pending.droneId)) _clearDronePending();
+      if (otherDrone) return;
+      const durability=Number.isFinite(data?.durability)&&data.durability>=0?data.durability:null;
+      const healthChanged=durability!==null||repaired;
+      if (healthChanged) lastDroneOptionsRead=null;
+      if (repaired) {
+        refusedAutoLaunch = null;
+        _droneRateLimit = null;
+      }
+      // A delta can update the view but a newer full options read takes precedence.
       Cor3CenterStore.get("droneData", (local) => {
+        if (!sameDroneScope(scope, networkScope())) return;
         const options = local.droneData;
-        if (options && options.drone) {
-          if (typeof upd.durability === "number") options.drone.durability = upd.durability;
-          if (upd.repaired) options.drone.isRepairing = false;
+        const cachedId=droneId(options?.drone?.id);
+        if (options?.drone && healthChanged && !lastDroneOptionsRead &&
+            (!reportedId||!cachedId||reportedId===cachedId)) {
+          options.drone = {
+            ...options.drone,
+            ...(durability!==null ? { durability } : {}),
+            ...(repaired ? { isRepairing: false } : {})
+          };
           Cor3CenterStore.set({ droneData: options, droneDataUpdatedAt: now });
         }
-        _clearDronePending();
         scheduleDroneOptionsRefresh(1500);
       });
     } else if (type === "COR3_WS_DRONE_LAUNCHED") {
+      lastAutoLaunch = refusedAutoLaunch = null;
       expeditionLog("drone-launched");
-      console.log("[COR3 Helper] Auto-drone: mission launched");
-      _clearDronePending();
-      Cor3CenterStore.remove(["droneCompleted", "droneWarning"]);
-      autoDroneClaimedMissionId = null;
+      acknowledgeDroneAction("launch", scope, data);
     } else if (type === "COR3_WS_DRONE_COMPLETED") {
-      const completedData = event.data.data || {};
-      Cor3CenterStore.set({ droneCompleted: completedData, droneCompletedUpdatedAt: now }).then(checkAutoDrone, () => {});
-    } else if (type === "COR3_MAIL_CLAIMED" && event.data.source === "DRONE_MISSION") {
-      console.log("[COR3 Helper] Auto-drone: mailbox rewards claimed for", event.data.sourceId);
-      _clearDronePending();
+      if (typeof data?.missionId !== "string" || !data.missionId) return;
+      const pending = _dronePendingAction;
+      if (pending?.action === "launch" && pending.confirmed &&
+          (!pending.missionId || pending.missionId === data.missionId)) _clearDronePending();
+      if (autoDroneClaim?.id === data.missionId && autoDroneClaim.claimed) return;
+      lastDroneOptionsRead = null;
+      Cor3CenterStore.set({ droneCompleted: data, droneCompletedUpdatedAt: now }).then(checkAutoDrone, () => {});
+      scheduleDroneOptionsRefresh(1500);
+    } else if (type === "COR3_MAIL_CLAIMED") {
+      const sourceId = event.data.sourceId;
+      if (typeof sourceId !== "string" || !sourceId || event.data.assumed === true) return;
       Cor3CenterStore.get("droneCompleted", (local) => {
-        const completed = local.droneCompleted;
-        if (!completed || !completed.missionId || completed.missionId === event.data.sourceId) {
-          Cor3CenterStore.remove("droneCompleted");
-          autoDroneClaimedMissionId = null;
-        }
+        if (!currentDroneScope(scope) || local.droneCompleted?.missionId !== sourceId) return;
+        autoDroneClaim = { id: sourceId, claimed: true };
+        Cor3CenterStore.remove("droneCompleted").catch(() => {});
         scheduleDroneOptionsRefresh(1500);
       });
     } else if (type === "COR3_WS_DRONE_EVENT") {
-      checkAutoDroneDecide(event.data.data);
+      checkAutoDroneDecide(data);
     } else if (type === "COR3_WS_DRONE_REPAIR") {
-      _clearDronePending();
-      scheduleDroneOptionsRefresh(1500);
-      console.log("[COR3 Helper] Auto-drone: repair started");
+      acknowledgeDroneAction("repair", scope, data);
     } else if (type === "COR3_WS_DRONE_ARCHIVED") {
-      const arcData = event.data.data || {};
+      const arcData = data || {};
       const items = Array.isArray(arcData.items) ? arcData.items : [];
       Cor3CenterStore.get("droneArchivedData", (prev) => {
+        if (!sameDroneScope(scope, networkScope())) return;
         let mergedItems = items;
         if (prev.droneArchivedData && Array.isArray(prev.droneArchivedData.items) && prev.droneArchivedData.items.length > 0) {
           const seen = new Set(prev.droneArchivedData.items.map((i) => i.id));
@@ -1644,12 +1526,13 @@
         });
       });
     } else if (type === "COR3_WS_DRONE_ERROR") {
-      if(event.data.action==='get.options'&&event.origin===location.origin){
-        const scope=globalThis.Cor3CenterIdentity?.snapshot(),raw=event.data.error?.code||event.data.error?.message;
-        const code=typeof raw==='string'&&/^[A-Za-z][A-Za-z0-9_. -]{0,79}$/.test(raw)?raw:'GAME_ERROR';
-        if(scope)Cor3CenterStore.set({droneOptionsReadError:{documentId:scope.documentId,at:now,code}}).catch(()=>{});
+      if (event.data.action === "get.options") {
+        const raw = event.data.error?.code || event.data.error?.message;
+        const code = typeof raw === "string" && /^[A-Za-z][A-Za-z0-9_. -]{0,79}$/.test(raw) ? raw : "GAME_ERROR";
+        Cor3CenterStore.set({ droneOptionsReadError: { documentId: scope.documentId, at: now, code } }).catch(() => {});
+      } else {
+        handleDroneError(event.data.action, event.data.error);
       }
-      handleDroneError(event.data.action, event.data.error);
     }
   });
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -1684,13 +1567,15 @@
       sendResponse({ success: true });
     }
   });
-  function pollDroneOptions() {
+  function pollDroneOptions(force = false) {
     if (!isContextValid() || !cor3AutomationAllowed()) return;
     const scope = networkScope();
     if (!scope) return;
     const needsOptions = () => {
       const age = Date.now() - (lastDroneOptionsRead?.at || 0);
-      return lastDroneOptionsRead?.accountId !== scope.accountId || lastDroneOptionsRead?.documentId !== scope.documentId || age < 0 || age >= 60000;
+      return (force || lastDroneOptionsRead?.accountId !== scope.accountId || lastDroneOptionsRead?.documentId !== scope.documentId ||
+        age < 0 || age >= 60000) && !(_droneRateLimit?.scope?.accountId === scope.accountId &&
+        _droneRateLimit.scope.documentId === scope.documentId && Date.now() < _droneRateLimit.until);
     };
     if (!needsOptions()) return;
     Cor3CenterStore.get("autoDrone", (settings) => {
@@ -1703,21 +1588,12 @@
   setInterval(pollDroneOptions, 6e4);
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.autoDrone) return;
-    const newVal = changes.autoDrone.newValue;
-    if (newVal && newVal.enabled && !newVal.paused) {
-      console.log("[COR3 Helper] Auto-drone enabled \u2014 checking drone state");
-      window.postMessage({ type: "COR3_REQUEST_DRONE_OPTIONS" }, "*");
-    }
+    const { oldValue, newValue } = changes.autoDrone;
+    if (!newValue?.enabled || newValue.paused) return;
+    if (!oldValue?.enabled || oldValue.paused) pollDroneOptions(true);
+    else checkAutoDrone();
   });
-  setTimeout(() => {
-    Cor3CenterStore.get("autoDrone", (settings) => {
-      const cfg = settings.autoDrone || {};
-      if (cfg.enabled && !cfg.paused) {
-        console.log("[COR3 Helper] Page load: auto-drone enabled \u2014 requesting options");
-        window.postMessage({ type: "COR3_REQUEST_DRONE_OPTIONS" }, "*");
-      }
-    });
-  }, 6e3);
+  setTimeout(pollDroneOptions, 6e3);
 
   // src/content/stash-sort.js
   init_helpers();
@@ -2209,7 +2085,6 @@
   init_auto_update_markets();
   init_auto_send();
   var autoRefreshSettings = { home_jobs: false, dark_jobs: false, soyuz_jobs: false, usol_jobs: false };
-  var autoRefreshRetryPending = { home_jobs: false, dark_jobs: false, soyuz_jobs: false, usol_jobs: false };
   var autoRefreshExpiredRetryAt = { home_jobs: 0, dark_jobs: 0, soyuz_jobs: 0, usol_jobs: 0 };
   function setAutoRefreshSettings(v) {
     autoRefreshSettings = v;
@@ -2260,72 +2135,52 @@
     });
   } catch (e) {
   }
-  function getMarketTimerSeconds(which) {
-    return new Promise((resolve) => {
-      if (!isContextValid()) {
-        resolve(null);
-        return;
-      }
-      try {
-        const key = which === "home_jobs" ? "marketData" : which === "usol_jobs" ? "usolMarketData" : which === "soyuz_jobs" ? "soyuzMarketData" : "darkMarketData";
-        Cor3CenterStore.get(key, (result) => {
-          const data = result[key];
-          if (data && data.nextJobsResetAt) {
-            const diff = new Date(data.nextJobsResetAt).getTime() - Date.now();
-            resolve(diff > 0 ? Math.floor(diff / 1e3) : 0);
-          } else {
-            resolve(null);
-          }
-        });
-      } catch (e) {
-        resolve(null);
-      }
-    });
+  const pinnedMarketKeys = Object.freeze({
+    usol: 'usolMarketDataSummaryV1', soyuz: 'soyuzMarketDataSummaryV1',
+    dark: 'darkMarketDataSummaryV1', home: 'marketDataSummaryV1'
+  });
+  let pinnedMarketChecking = false;
+  function canCheckPinnedMarkets() {
+    if (_autoUpdateMarkets || _seqRefreshRunning || _autoJobsActive || !_initialFetchDone ||
+        navigator.onLine === false || !cor3AutomationAllowed() || !isContextValid()) return false;
+    const q = network().snapshot();
+    return q.active !== 'pinned-market' && !q.queued.includes('pinned-market');
   }
   async function checkAutoRefresh() {
-    if (!cor3AutomationAllowed()) return;
-    if(_autoUpdateMarkets)return; // The cached-deadline clock owns default refreshes; no duplicate pinned loop.
+    if (pinnedMarketChecking) return;
+    const now = Date.now();
+    const names = Object.keys(pinnedMarketKeys).filter(name =>
+      autoRefreshSettings[name + '_jobs'] === true && now >= (autoRefreshExpiredRetryAt[name + '_jobs'] || 0));
+    if (!names.length || !canCheckPinnedMarkets()) return;
+    const scope = networkScope();
+    if (!scope) return;
+    const generation = Cor3Automation.snapshot().generation;
+    const sameOwner = () => {
+      const current = networkScope();
+      return Cor3Automation.validRun(generation) &&
+        current?.accountId === scope.accountId && current?.documentId === scope.documentId;
+    };
+    pinnedMarketChecking = true;
     try {
-      if (!isContextValid()) return;
-      if (_seqRefreshRunning || _autoJobsActive || !_initialFetchDone) return;
-      let needsRefresh = false;
-      let expiredMarkets = [];
-      const now = Date.now();
-      for (const key of ["home_jobs", "dark_jobs", "soyuz_jobs", "usol_jobs"]) {
-        if (!autoRefreshSettings[key]) continue;
-        if (autoRefreshRetryPending[key]) continue;
-        const sec = await getMarketTimerSeconds(key);
-        if (sec !== null && sec <= 0) {
-          if (autoRefreshExpiredRetryAt[key] && now < autoRefreshExpiredRetryAt[key]) continue;
-          needsRefresh = true;
-          expiredMarkets.push(key);
-        }
-      }
-      if (needsRefresh) {
-        setSeqRefreshRunning(true);
-        for (const key of expiredMarkets) {
-          autoRefreshRetryPending[key] = true;
-          autoRefreshExpiredRetryAt[key] = now + 6e4;
-        }
-        var order = [];
-        if (expiredMarkets.includes("usol_jobs")) order.push("usol");
-        if (expiredMarkets.includes("soyuz_jobs")) order.push("soyuz");
-        if (expiredMarkets.includes("dark_jobs")) order.push("dark");
-        if (expiredMarkets.includes("home_jobs")) order.push("home");
-        setMarketRefreshInProgress(true);
-        setAutoUpdateMarketsLastRefresh(Date.now());
-        var msg = { type: "COR3_REFRESH_ALL_MARKETS_SEQ" };
-        if (order.length > 0) msg.order = order;
-        queueMarketRefresh(msg,"pinned-market",()=>{
-          for(const key of ["home_jobs","dark_jobs","soyuz_jobs","usol_jobs"])autoRefreshRetryPending[key]=false;
-        });
-
-      }
-    } catch (e) {
-      if (e.message && e.message.includes("Extension context invalidated")) return;
-    }
+      const data = await Cor3CenterStore.get(names.map(name => pinnedMarketKeys[name]));
+      if (!sameOwner() || !canCheckPinnedMarkets()) return;
+      const checkedAt = Date.now();
+      const order = names.filter(name => {
+        const resetAt = data[pinnedMarketKeys[name]]?.nextJobsResetAt;
+        return autoRefreshSettings[name + '_jobs'] === true && typeof resetAt === 'string' && Date.parse(resetAt) <= checkedAt;
+      });
+      if (!order.length) return;
+      // Queue state owns the busy indicator. A refused or cancelled ticket spends no early retry.
+      queueMarketRefresh({type:'COR3_REFRESH_ALL_MARKETS_SEQ',order},'pinned-market',undefined,()=>{
+        if (!sameOwner() || _autoUpdateMarkets || _autoJobsActive || navigator.onLine === false ||
+            order.some(name => autoRefreshSettings[name+'_jobs'] !== true)) throw Error('PINNED_MARKET_READ_REVOKED');
+        for (const name of order) autoRefreshExpiredRetryAt[name + '_jobs'] = Date.now() + 60000;
+      });
+    } catch {
+      // The failed or revoked read leaves existing data and queue state untouched.
+    } finally { pinnedMarketChecking = false; }
   }
-  var autoRefreshIntervalId = setInterval(() => checkAutoRefresh(), 1e3);
+  var autoRefreshIntervalId = setInterval(() => void checkAutoRefresh(), 30000);
 
   // src/content/solvers.js
   var decryptSolverInjected = false;
@@ -2577,16 +2432,8 @@
             display: flex;
         }
         [data-component-name="NotificationsHistory"] .sticker-content {
-            color: transparent;               /* hide original text */
-            position: relative;
-        }
-        [data-component-name="NotificationsHistory"] .sticker-content::before {
-            content: "Notifications";         /* duplicate the word */
-            position: absolute;
-            left: 0;
+            display: inline-block;
             transform: scaleX(-1);
-            color: #FFFFFF;   /* re\u2011apply the original colour */
-            white-space: pre;                 /* keep spacing */
         }
         [data-component-name="NotificationsHistory"] .go3673730358,
         [data-component-name="NotificationsHistory"] > div:last-child {
@@ -3040,7 +2887,9 @@
         return;
       }
       if (request.action === "requestExpeditions") {
-        window.postMessage({ type: "COR3_REQUEST_EXPEDITIONS" }, "*");
+        const ticket=getAutomationActive();
+        const requireSnapshot=mercLaunchAttempt?.attemptedAt!=null&&mercLaunchAttempt.ticketId===ticket?.id&&currentMercDispatch(ticket);
+        window.postMessage({type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot},location.origin);
         sendResponse({ success: true });
       } else if (request.action === "requestNetworkMap") {
         window.postMessage({ type: "COR3_REQUEST_NETWORK_MAP" }, "*");
@@ -3497,7 +3346,6 @@
   }
 
   // src/content/ws-relay.js
-  var _containerOpenRetries = 0;
   var DAILY_HACK_DIAG_MAX = 200;
   var dailyHackDiagnostics = [];
   Cor3CenterStore.get("dailyHackDiagnostics", (data) => {
@@ -3532,20 +3380,16 @@
       if (event.source !== window) return;
       if (!isContextValid()) return;
       const now = Date.now();
-      if(event.origin===location.origin && event.data?.type==='COR3_WINGS_SNAPSHOT' && cor3AutomationAllowed() && networkScope()){
-        const {action,snapshot}=event.data, clean=globalThis.Cor3PageLifetime?.wings(action,snapshot);
-        if(clean)Cor3CenterStore.set({[action==='get.page'?'wingsPage':'wingsHistory']:{...clean,at:now}});
-        return;
-      }
       if(event.origin===location.origin&&event.data?.type==='COR3_READ_STATE'&&cor3AutomationAllowed()){
         const value=event.data,status=['loading','ok','partial','blocked','unavailable','cancelled'].includes(value.status)?value.status:null;
         const codes=['READ_STARTED','READ_COMPLETE','READ_RESUMED','SCOPE_CHANGED','READ_CANCELLED','TRANSPORT_UNAVAILABLE','MARKET_UNREACHABLE','ENDPOINT_UNCONFIRMED','MARKET_DATA_TIMEOUT','MERC_DATA_TIMEOUT','MERC_READ_FAILED','CONFIG_READ_FAILED','MERC_DATA_INVALID','CONFIG_UNAVAILABLE','MERC_CONFIGURE_UNCONFIRMED','MERC_CONFIGURE_FAILED'];
         const match=/^market:(home|dark|soyuz|usol):(all|jobs)$/.exec(value.key||'');
-        if(status&&match&&codes.includes(value.code)){
+        const hasRevision=Number.isSafeInteger(value.jobsReadId)&&value.jobsReadId>0;
+        if(status&&match&&codes.includes(value.code)&&(status!=='ok'||hasRevision)){
           const doc=globalThis.Cor3CenterIdentity?.snapshot()?.documentId;
           if(doc){
             const proof={status,at:now,documentId:doc};
-            if(status==='ok'&&Number.isSafeInteger(value.jobsReadId)&&value.jobsReadId>0)proof.jobsReadId=value.jobsReadId;
+            if(status==='ok')proof.jobsReadId=value.jobsReadId;
             Cor3CenterStore.update('marketReadProofs',{[match[1]]:proof}).then(()=>{
               if(status==='ok'&&cor3AutomationAllowed()&&globalThis.Cor3CenterIdentity?.snapshot()?.documentId===doc)
                 globalThis.Cor3InPageControls?.wakeAutoMarket?.(0);
@@ -3573,10 +3417,10 @@
       }
       if (event.data && event.data.type === "COR3_WS_EXPEDITIONS") {
         expeditionLog("expeditions");
-        Cor3CenterStore.set({ expeditionsData: event.data.expeditions, expeditionsDataUpdatedAt: now });
+        void observeMercExpeditions(event.data.expeditions, event.data.authoritative === true, event.data.partial === true, now);
         var exps = event.data.expeditions || [];
         var hasActive = exps.some(function(e) {
-          return e.status === "IN_PROGRESS";
+          return e?.status === "IN_PROGRESS";
         });
         if (!hasActive) {
           Cor3CenterStore.get("expeditionLaunchError", function(result) {
@@ -3586,7 +3430,6 @@
             }
           });
         }
-        checkAutoSendOnExpeditionData(event.data.expeditions);
       }
       if (event.data && event.data.type === "COR3_WS_DECISIONS") {
         Cor3CenterStore.set({ expeditionDecisions: event.data.decisions });
@@ -3656,155 +3499,25 @@
       if (event.data && event.data.type === "COR3_WS_MERCENARIES") {
         Cor3CenterStore.set({ mercenariesData: event.data.data, mercenariesUpdatedAt: now });
       }
-      if (event.data && event.data.type === "COR3_CORE_MERCS_DONE") {
+      if (event.data?.type === "COR3_CORE_MERCS_DONE" && (!event.data.status || event.data.status === 'ok')) {
         Cor3CenterStore.set({ coreMercsDone: Date.now() });
       }
-      if (event.data && event.data.type === "COR3_USOL_MERCS_DONE") {
+      if (event.data?.type === "COR3_USOL_MERCS_DONE" && (!event.data.status || event.data.status === 'ok')) {
         Cor3CenterStore.set({ usolMercsDone: Date.now() });
         setInitialMercsReady(true);
       }
       if (event.data && event.data.type === "COR3_WS_USOL_MERCENARIES") {
         Cor3CenterStore.set({ usolMercenariesData: event.data.data, usolMercenariesUpdatedAt: now });
       }
-      if (event.data && event.data.type === "COR3_WS_MERC_CONFIGURE" && event.data.mercenaryId) {
+      if (event.data?.type === "COR3_WS_MERC_CONFIGURE" && event.data.mercenaryId && !event.data.quoteRequestId) {
         Cor3CenterStore.get("mercConfigData", (result) => {
           const configs = result.mercConfigData || {};
           configs[event.data.mercenaryId] = event.data.data;
           Cor3CenterStore.set({ mercConfigData: configs, mercConfigUpdatedAt: now });
         });
       }
-      if (event.data && event.data.type === "COR3_CORE_MERCS_DONE" && autoSendAwaitingUsolMercs) {
-        setAutoSendAwaitingUsolMercs(false);
-        if (!autoSendInProgress || getAutomationActive() && getAutomationActive().type !== "auto-send") {
-          console.log("[COR3 Helper] Auto-send: USOL merc refresh skipped (no longer active)");
-        } else {
-          let onUsolMercsDoneForAutoSend = function(evt) {
-            if (_usolMercHandled) return;
-            if (evt.data && evt.data.type === "COR3_USOL_MERCS_DONE") {
-              _usolMercHandled = true;
-              window.removeEventListener("message", onUsolMercsDoneForAutoSend);
-              clearTimeout(usolMercsTimeout);
-              console.log("[COR3 Helper] Auto-send: USOL mercs refreshed, proceeding to select merc");
-              setAutoSendAwaitingMercenaries(true);
-              window.postMessage({ type: "COR3_CORE_MERCS_DONE" }, "*");
-            }
-            if (evt.data && evt.data.type === "COR3_WS_USOL_MARKET_UNREACHABLE") {
-              _usolMercHandled = true;
-              window.removeEventListener("message", onUsolMercsDoneForAutoSend);
-              clearTimeout(usolMercsTimeout);
-              console.log("[COR3 Helper] Auto-send: USOL market unreachable \u2014 proceeding with CORE mercs only");
-              setAutoSendUsolSkipped(true);
-              setAutoSendAwaitingMercenaries(true);
-              window.postMessage({ type: "COR3_CORE_MERCS_DONE" }, "*");
-            }
-          };
-          console.log("[COR3 Helper] Auto-send: CORE mercs refreshed, now fetching USOL mercs...");
-          setTimeout(() => {
-            if (!autoSendInProgress) return;
-            window.postMessage({ type: "COR3_REQUEST_USOL_MERCENARIES" }, "*");
-          }, 500);
-          var _usolMercHandled = false;
-          window.addEventListener("message", onUsolMercsDoneForAutoSend);
-          var usolMercsTimeout = setTimeout(() => {
-            if (_usolMercHandled) return;
-            _usolMercHandled = true;
-            window.removeEventListener("message", onUsolMercsDoneForAutoSend);
-            console.log("[COR3 Helper] Auto-send: USOL mercs timeout \u2014 proceeding with CORE mercs only");
-            setAutoSendAwaitingMercenaries(true);
-            window.postMessage({ type: "COR3_CORE_MERCS_DONE" }, "*");
-          }, 3e4);
-        }
-      }
-      if (event.data && event.data.type === "COR3_CORE_MERCS_DONE" && autoSendAwaitingMercenaries) {
-        setAutoSendAwaitingMercenaries(false);
-        Cor3CenterStore.get("autoSendMerc", (settings) => {
-          if (!settings.autoSendMerc || !settings.autoSendMerc.enabled) {
-            console.log("[COR3 Helper] Auto-send: disabled, aborting");
-            setAutoSendInProgress(false);
-            _automationFinish("auto-send");
-            return;
-          }
-          Cor3CenterStore.get(["mercenariesData", "usolMercenariesData", "mercConfigData", "expeditionConfigData", "usolExpeditionConfigData"], (localData) => {
-            let coreMercs = [];
-            const coreRaw = localData.mercenariesData;
-            if (coreRaw) {
-              if (coreRaw.mercenaries) coreMercs = coreRaw.mercenaries;
-              else if (Array.isArray(coreRaw)) coreMercs = coreRaw;
-            }
-            coreMercs.forEach((m) => {
-              m._market = "core";
-            });
-            const coreElite = coreRaw && coreRaw.eliteSlots || [];
-            coreElite.forEach((es) => {
-              if (es.mercenary && !coreMercs.find((m) => m.id === es.mercenary.id)) {
-                es.mercenary._market = "core";
-                es.mercenary._isElite = true;
-                coreMercs.push(es.mercenary);
-              }
-            });
-            let usolMercs = [];
-            const usolData = localData.usolMercenariesData;
-            if (usolData && !_autoSendUsolSkipped) {
-              let raw = usolData;
-              if (raw && !Array.isArray(raw) && raw.mercenaries) usolMercs = raw.mercenaries;
-              else if (Array.isArray(raw)) usolMercs = raw;
-              usolMercs.forEach((m) => {
-                m._market = "usol";
-              });
-              const usolElite = usolData && usolData.eliteSlots || [];
-              usolElite.forEach((es) => {
-                if (es.mercenary && !usolMercs.find((m) => m.id === es.mercenary.id)) {
-                  es.mercenary._market = "usol";
-                  es.mercenary._isElite = true;
-                  usolMercs.push(es.mercenary);
-                }
-              });
-            } else if (_autoSendUsolSkipped) {
-              console.log("[COR3 Helper] Auto-send: USOL mercs skipped (market unreachable)");
-            }
-            const allMercs = [...coreMercs, ...usolMercs];
-            const configs = localData.mercConfigData || {};
-            const eliteIds = /* @__PURE__ */ new Set();
-            coreElite.forEach((es) => {
-              if (es.mercenary) eliteIds.add(es.mercenary.id);
-            });
-            const usolElite2 = usolData && usolData.eliteSlots || [];
-            usolElite2.forEach((es) => {
-              if (es.mercenary) eliteIds.add(es.mercenary.id);
-            });
-            allMercs.forEach((m) => {
-              if (!m._isElite) m._isElite = eliteIds.has(m.id);
-            });
-            const rules = settings.autoSendMerc;
-            if (!cor3AutomationAllowed() || !autoSendInProgress) return;
-            if (creditFloorBlocks(rules)) {
-              setAutoSendInProgress(false);
-              _automationFinish("auto-send");
-              return;
-            }
-            if (rules.locationConfigId) for (const mercenary of allMercs) {
-              const config = mercenary._market === "usol" ? localData.usolExpeditionConfigData : localData.expeditionConfigData;
-              mercenary._locationUnavailable = !expeditionRules.selectExpeditionLocation(config, rules, []);
-            }
-            const choice = expeditionRules.selectMercenary(allMercs, configs, rules);
-            if (choice.warning) expeditionLog("mercenary-fallback");
-            if (!choice.id) {
-              expeditionLog("no-mercenary");
-              Cor3CenterStore.set({ mercWarning: "Auto expedition paused: no mercenary meets the current rules and has a quote." });
-              setAutoSendUsolSkipped(false);
-              setAutoSendMercRetryCount(0);
-              setAutoSendInProgress(false);
-              _automationFinish("auto-send");
-              return;
-            }
-            const mercId = choice.id;
-            if (choice.warning) Cor3CenterStore.set({ mercWarning: choice.warning });
-            else Cor3CenterStore.remove("mercWarning");
-            setAutoSendUsolSkipped(false);
-            proceedWithMerc(mercId, allMercs, settings, localData);
-          });
-        });
-      }
+      if (event.data?.type === "COR3_CORE_MERCS_DONE") receiveMercQuoteBatch(event,'core');
+      if (event.data?.type === "COR3_USOL_MERCS_DONE") receiveMercQuoteBatch(event,'usol');
       if (event.data && event.data.type === "COR3_WS_EXPEDITION_ARCHIVED") {
         const archivedId = event.data.data && event.data.data.id;
         if (archivedId) {
@@ -3821,67 +3534,51 @@
       if (event.data && event.data.type === "COR3_WS_USOL_EXPEDITION_CONFIG") {
         Cor3CenterStore.set({ usolExpeditionConfigData: event.data.data });
       }
-      if (event.data && event.data.type === "COR3_WS_CONTAINER_OPENED") {
-        const expId = autoSendExpeditionId;
-        if (event.data.error) {
-          const msg = event.data.error.message || JSON.stringify(event.data.error);
-          console.log("[COR3 Helper] Auto-send: open.container failed:", msg);
-          if (msg === "insufficient-credits") {
-            if (!autoSendInProgress || !expId) return;
-            void deferMercCredits("Insufficient credits to open reward container").catch(()=>{});
-            setAutoSendInProgress(false);
-            setAutoSendExpeditionId(null);
-            _automationFinish("auto-send");
-            return;
-          }
-          if (isTransientBusyMessage(msg) && expId) {
-            _containerOpenRetries++;
-            if (_containerOpenRetries <= 3) {
-              const delay = 4e3 * _containerOpenRetries;
-              console.log("[COR3 Helper] Auto-send: container busy \u2014 retrying payment in", delay + "ms");
-              setTimeout(async () => {
-                const { autoSendMerc } = await Cor3CenterStore.get("autoSendMerc").catch(() => ({}));
-                if (cor3AutomationAllowed() && autoSendMerc?.enabled && autoSendMerc.autoClaim !== false && autoSendInProgress && autoSendExpeditionId === expId) {
-                  window.postMessage({ type: "COR3_OPEN_CONTAINER", expeditionId: expId }, "*");
-                } else if (autoSendExpeditionId === expId) {
-                  setAutoSendInProgress(false);
-                  setAutoSendExpeditionId(null);
-                  _automationFinish("auto-send");
-                }
-              }, delay);
-              return;
-            }
-          }
-          Cor3CenterStore.set({ mercWarning: "Failed to open reward container: " + msg });
-          setAutoSendInProgress(false);
-          setAutoSendExpeditionId(null);
-          _automationFinish("auto-send");
+      if (event.origin === location.origin && event.data?.type === 'COR3_WS_CONTAINER_OPENED') {
+        const claim = mercClaim;
+        if (!currentMercClaim(claim, 'payment') || event.data.expeditionId !== claim.id) return;
+        if (!event.data.error && event.data.data) {
+          waitForMercMail(claim);
           return;
         }
-        if (autoSendInProgress && expId) {
-          _containerOpenRetries = 0;
-          console.log("[COR3 Helper] Auto-send: container paid \u2014 rewards are in the mailbox, claiming\u2026");
-          window.postMessage({ type: "COR3_CHECK_MAIL", source: "EXPEDITION", sourceId: expId }, "*");
+        const reason = event.data.error?.message ?? event.data.error;
+        if (reason === 'insufficient-credits') {
+          claim.phase = 'rejected';
+          void Promise.all([deferMercCredits('Insufficient credits to open reward container'), clearMercPayment(claim.id)])
+            .finally(() => finishMercClaim(claim)).catch(()=>{});
+        } else {
+          expeditionLog('mercenary-payment-unconfirmed');
+          finishMercClaim(claim, true);
         }
       }
+      if (event.origin === location.origin && event.data?.type === 'COR3_CONTAINER_NOT_SENT') {
+        const claim = mercClaim;
+        if (!currentMercClaim(claim, 'payment') || event.data.expeditionId !== claim.id || event.data.claimTicket !== claim.task.id) return;
+        claim.phase = 'rejected';
+        void clearMercPayment(claim.id).finally(() => finishMercClaim(claim, true)).catch(()=>{});
+      }
+      if (event.data?.type === 'COR3_AUTO_MERC_LAUNCH_ATTEMPTED') {
+        const ticket=getAutomationActive();
+        if(matchesMercLaunch(event,ticket))mercLaunchAttempt.attemptedAt??=now;
+      }
       if (event.data && event.data.type === "COR3_WS_INSUFFICIENT_CREDITS") {
-        if (!autoSendInProgress || network().current()?.type!=="auto-send") return;
+        const ticket=getAutomationActive();
+        if (!matchesMercLaunch(event,ticket)) return;
+        mercLaunchAttempt=null;
         void deferMercCredits("Insufficient credits to launch expedition").catch(()=>{});
         setAutoSendInProgress(false);
         _automationFinish("auto-send");
         setAutoSendExpeditionId(null);
       }
-      if (event.data && event.data.type === "COR3_MAIL_CLAIMED" && event.data.source === "EXPEDITION") {
-        if (autoSendExpeditionId && event.data.sourceId === autoSendExpeditionId) {
-          onExpeditionCollected(event.data.sourceId);
-        } else {
-          console.log("[COR3 Helper] Auto-send: ignoring stale expedition mail", event.data.sourceId);
-        }
-      }
+      if (event.origin === location.origin && event.data?.type === 'COR3_MAIL_CLAIMED' && event.data.source === 'EXPEDITION' && event.data.assumed !== true)
+        void onExpeditionCollected(event.data.sourceId);
       if (event.data && event.data.type === "COR3_WS_GAMEPLAY") {
         Cor3CenterStore.set({ gameplayData: event.data.data, gameplayDataUpdatedAt: now });
       }
       if (event.data && event.data.type === "COR3_WS_MERC_NOT_AVAILABLE") {
+        const ticket = getAutomationActive();
+        if (!matchesMercLaunch(event,ticket)) return;
+        mercLaunchAttempt=null;
         setAutoSendMercRetryCount(_autoSendMercRetryCount + 1);
         if (_autoSendMercRetryCount <= MAX_MERC_RETRIES) {
           console.log("[COR3 Helper] Auto-send: Mercenary not available \u2014 retry " + _autoSendMercRetryCount + "/" + MAX_MERC_RETRIES + ", refreshing merc data...");
@@ -3890,11 +3587,13 @@
           setAutoSendInProgress(true);
           if (!getAutomationActive()) setAutomationActive({ type: "auto-send", startedAt: Date.now() });
           _broadcastQueueStatus();
-          setAutoSendAwaitingMercenaries(false);
-          setAutoSendAwaitingUsolMercs(true);
           setTimeout(() => {
-            if (!autoSendInProgress) return;
-            window.postMessage({ type: "COR3_REQUEST_MERCENARIES" }, "*");
+            if (!currentMercDispatch(ticket)) return;
+            Cor3CenterStore.get('autoSendMerc',({autoSendMerc})=>{
+              if (!currentMercDispatch(ticket)) return;
+              if (!autoSendMerc?.enabled || creditFloorBlocks(autoSendMerc)) {finishMercQuoteRound(ticket);return;}
+              requestCoreMercQuotes(ticket,autoSendMerc);
+            });
           }, 2e3 + Math.floor(Math.random() * 1e3));
         } else {
           console.log("[COR3 Helper] Auto-send: Mercenary not available after " + MAX_MERC_RETRIES + " retries \u2014 aborting");
@@ -3905,13 +3604,27 @@
         }
       }
       if (event.data && event.data.type === "COR3_WS_EXPEDITION_LAUNCHED") {
-        expeditionLog("mercenary-launched");
-        console.log("[COR3 Helper] Expedition launched successfully");
-        setAutoSendInProgress(false);_automationFinish("auto-send");
-        setAutoSendMercRetryCount(0);
-        Cor3CenterStore.remove("mercWarning");
+        const ticket=getAutomationActive();
+        if (!matchesMercLaunch(event,ticket)) return;
+        finishConfirmedMercLaunch(ticket);
       }
       if (event.data && event.data.type === "COR3_WS_EXPEDITION_LAUNCH_ERROR") {
+        const ticket = getAutomationActive();
+        if (!matchesMercLaunch(event,ticket)) return;
+        if(holdUnconfirmedMercLaunch(event.data))return;
+        const attempted=mercLaunchAttempt.attemptedAt!=null;
+        mercLaunchAttempt=null;
+        if(event.data.error==='EXPEDITION_SETTINGS_CHANGED'&&event.data.confirmedNotSent===true){
+          setAutoSendExpeditionBlocked(false);
+          setAutoSendInProgress(false);
+          setAutoSendMercRetryCount(0);
+          _automationFinish('auto-send',ticket.id);
+          Cor3CenterStore.remove('autoSendExpeditionBlocked');
+          Cor3CenterStore.get(['autoSendMerc','expeditionsData'],data=>{
+            if(data.autoSendMerc?.enabled)checkAutoSendOnExpeditionData(data.expeditionsData);
+          });
+          return;
+        }
         expeditionLog("mercenary-launch-error");
         console.log("[COR3 Helper] Expedition launch error:", event.data.error);
         if (event.data.error === "Maximum 1 active expedition allowed") {
@@ -3933,6 +3646,7 @@
             window.postMessage({ type: "COR3_REQUEST_EXPEDITIONS" }, "*");
           }, 8e3);
         } else {
+          deferMercConnectionRetry(event.data,attempted);
           Cor3CenterStore.set({
             expeditionLaunchError: {
               error: event.data.error,
@@ -3945,49 +3659,21 @@
         }
       }
       if (event.data && event.data.type === "COR3_WS_EXPEDITION_ELITE_REQUIRED") {
-        console.log("[COR3 Helper] Elite merc required \u2014 retrying with default location");
-        Cor3CenterStore.get(["lastExpeditionLaunchData", "autoSendMerc"], (result) => {
-          if (!cor3AutomationAllowed() || !result.autoSendMerc?.enabled ||
-              expeditionRules.hasDispatchConstraints(result.autoSendMerc)) {
-            expeditionLog("mercenary-launch-error");
-            return;
-          }
-          const launch = result.lastExpeditionLaunchData;
-          if (!launch) return;
-          const isUsol = launch.marketId === "019e4065-6ae8-760d-8724-58ab4f2cf7d7";
-          const configKey = isUsol ? "usolExpeditionConfigData" : "expeditionConfigData";
-          Cor3CenterStore.get(configKey, (cfgResult) => {
-            const cfg = cfgResult[configKey];
-            if (!cfg || !cfg.locations || cfg.locations.length === 0) return;
-            const DEFAULT_LOC_NAMES = ["Skylift Remains", "Koute Mining and Reprocessing Outpost"];
-            const loc = cfg.locations.find((l) => DEFAULT_LOC_NAMES.includes(l.name)) || cfg.locations[0];
-            const zone = loc.zones && loc.zones[0] ? loc.zones[0] : null;
-            const goal = zone && zone.goals && zone.goals[0] ? zone.goals[0] : null;
-            if (!zone || !goal) return;
-            if (loc.id === launch.locationConfigId) {
-              console.log("[COR3 Helper] Already using default location \u2014 no alternative available");
-              return;
-            }
-            const retryConfig = { ...launch, locationConfigId: loc.id, zoneConfigId: zone.id, goalId: goal.id };
-            Cor3CenterStore.set({ lastExpeditionLaunchData: retryConfig });
-            console.log("[COR3 Helper] Retrying expedition with location:", loc.name || loc.id);
-            setTimeout(async () => {
-              const { autoSendMerc } = await Cor3CenterStore.get("autoSendMerc").catch(() => ({}));
-              if (!cor3AutomationAllowed() || !autoSendMerc?.enabled || expeditionRules.hasDispatchConstraints(autoSendMerc)) return;
-              window.postMessage({ type: "COR3_LAUNCH_EXPEDITION", config: retryConfig }, "*");
-            }, 2e3 + Math.floor(Math.random() * 1e3));
-          });
-        });
+        const ticket=getAutomationActive();
+        if(!matchesMercLaunch(event,ticket))return;
+        const attempt=mercLaunchAttempt;
+        mercLaunchAttempt=null;
+        void retryMercEliteRejection(ticket,attempt);
       }
       if (event.data && event.data.type === "COR3_WS_EXPEDITION_RETRY_LAUNCH") {
+        const ticket = getAutomationActive();
+        if (!matchesMercLaunch(event,ticket)) return;
+        mercLaunchAttempt=null;
         console.log("[COR3 Helper] Retrying expedition launch");
         Cor3CenterStore.get(["lastExpeditionLaunchData", "autoSendMerc"], (result) => {
-          if (cor3AutomationAllowed() && result.autoSendMerc?.enabled &&
+          if (currentMercDispatch(ticket) && result.autoSendMerc?.enabled &&
               !expeditionRules.hasDispatchConstraints(result.autoSendMerc) && result.lastExpeditionLaunchData) {
-            window.postMessage({
-              type: "COR3_RELAUNCH_EXPEDITION",
-              data: result.lastExpeditionLaunchData
-            }, "*");
+            postMercAutoLaunch(ticket,result.lastExpeditionLaunchData,result.autoSendMerc);
           }
         });
       }
@@ -4040,74 +3726,49 @@
   init_auto_update_markets();
   init_auto_send();
   function setupEngineRelay() {
+    const solverHints = new Map([
+      ["COR3_AUTOJOB_ENABLE_DECRYPT_SOLVER", ["decrypt", "autoDecryptEnabled", injectDecryptSolver]],
+      ["COR3_AUTOJOB_ENABLE_SIMPLE_DECRYPT_SOLVER", ["simple", "autoSimpleDecryptEnabled", injectSimpleDecryptSolver]],
+      ["COR3_AUTOJOB_ENABLE_ICE_WALL_SOLVER", ["ice", "autoIceWallEnabled", injectIceWallSolver]]
+    ]);
+    const levels = new Set(["info", "success", "warn", "error", "debug"]);
+    function storeSolverStatus(feature, key, event) {
+      const { data } = event;
+      if (event.origin !== location.origin || !lifecycleScheduler.accepts(feature, data) ||
+          typeof data.message !== "string") return;
+      const redact = globalThis.Cor3RunLog?.text;
+      if (!redact) return;
+      const message = redact(data.message.slice(0, 2048)).slice(0, 240);
+      const level = levels.has(data.level) ? data.level : "info";
+      Cor3CenterStore.set({ [key]: { message, level, timestamp: Date.now() } }).catch(() => {});
+    }
     window.addEventListener("message", (event) => {
       if (event.source !== window) return;
       if (!isContextValid()) return;
-      if (event.data && /^COR3_AUTOJOB_ENABLE_/.test(event.data.type) && !cor3AutomationAllowed()) return;
-      if (event.data && event.data.type === "COR3_AUTOJOB_ENABLE_DECRYPT_SOLVER") {
-        const gameDecryptEpoch = lifecycleScheduler.capture("decrypt");
-        if (!lifecycleScheduler.valid("decrypt", gameDecryptEpoch)) return;
-        Cor3CenterStore.get("autoDecryptEnabled", (result) => {
-          if (!lifecycleScheduler.valid("decrypt", gameDecryptEpoch)) return;
-    if (!cor3AutomationAllowed()) return;
-          if (!result.autoDecryptEnabled) {
-            Cor3CenterStore.set({ autoDecryptEnabled: true });
-            console.log("[COR3 Helper] Auto Job: Enabling decrypt solver for minigame");
-          }
-          injectDecryptSolver();
+      const hint = solverHints.get(event.data?.type);
+      if (hint) {
+        if (event.origin !== location.origin || !cor3AutomationAllowed()) return;
+        const [feature, key, inject] = hint;
+        const epoch = lifecycleScheduler.capture(feature);
+        if (!lifecycleScheduler.valid(feature, epoch)) return;
+        Cor3CenterStore.get(key, (result) => {
+          if (result?.[key] === true && isContextValid() &&
+              lifecycleScheduler.valid(feature, epoch) && cor3AutomationAllowed()) inject();
         });
+        return;
       }
       if (event.data && event.data.type === "COR3_DECRYPT_STATUS") {
         if(event.origin!==location.origin||!lifecycleScheduler.accepts('decrypt',event.data))return;
         const messages={TERMINAL_WATCHING:'终端解密正在等待挑战',TERMINAL_STARTED:'终端解密已开始',TERMINAL_GUESS_SUBMITTED:'终端参数已核对并提交一次',TERMINAL_FEEDBACK_RECEIVED:'终端收到本次反馈，继续缩小候选',TERMINAL_MATCHED:'终端反馈全部匹配',TERMINAL_ALREADY_MATCHED:'终端已有全部匹配记录',TERMINAL_SESSION_CHANGED:'终端挑战已变化，本次操作结束',TERMINAL_NAVIGATION_UNCONFIRMED:'终端参数切换未确认，未提交答案',TERMINAL_FIELDS_CHANGED:'终端字段已变化，未提交答案',TERMINAL_FIELDS_UNSUPPORTED:'终端参数格式暂不支持，未提交答案',TERMINAL_RESPONSE_UNCONFIRMED:'终端本次提交反馈未确认，不重复提交',TERMINAL_FEEDBACK_INCONSISTENT:'终端反馈不一致，停止本次猜测',TERMINAL_FAILED:'终端解密发生错误'};
-        const code=event.data.code;if(!Object.hasOwn(messages,code))return;const level=['TERMINAL_NAVIGATION_UNCONFIRMED','TERMINAL_FIELDS_CHANGED','TERMINAL_FIELDS_UNSUPPORTED','TERMINAL_RESPONSE_UNCONFIRMED','TERMINAL_FEEDBACK_INCONSISTENT','TERMINAL_FAILED'].includes(code)?'warn':'info';
+        const code=event.data.code;if(typeof code!=='string'||!Object.hasOwn(messages,code))return;const level=['TERMINAL_NAVIGATION_UNCONFIRMED','TERMINAL_FIELDS_CHANGED','TERMINAL_FIELDS_UNSUPPORTED','TERMINAL_RESPONSE_UNCONFIRMED','TERMINAL_FEEDBACK_INCONSISTENT','TERMINAL_FAILED'].includes(code)?'warn':'info';
         runtimeLog?.log('terminal.'+(level==='warn'?'warning':'progress'),messages[code],{reason:code},level);
         Cor3CenterStore.set({decryptSolverStatus:{message:messages[code],code,level,timestamp:Date.now()}}).catch(()=>{});
       }
-      if (event.data && event.data.type === "COR3_ICE_WALL_STATUS") {
-        Cor3CenterStore.set({
-          iceWallSolverStatus: {
-            message: event.data.message,
-            level: event.data.level || "info",
-            timestamp: Date.now()
-          }
-        });
+      if (event.data?.type === "COR3_ICE_WALL_STATUS") {
+        storeSolverStatus("ice", "iceWallSolverStatus", event);
       }
-      if (event.data && event.data.type === "COR3_SIMPLE_DECRYPT_STATUS") {
-        if (event.origin !== location.origin || !lifecycleScheduler.accepts("simple", event.data)) return;
-        Cor3CenterStore.set({
-          simpleDecryptSolverStatus: {
-            message: event.data.message,
-            level: event.data.level || "info",
-            timestamp: Date.now()
-          }
-        });
-      }
-      if (event.data && event.data.type === "COR3_AUTOJOB_ENABLE_SIMPLE_DECRYPT_SOLVER") {
-        const gameSimpleDecryptEpoch = lifecycleScheduler.capture("simple");
-        if (!lifecycleScheduler.valid("simple", gameSimpleDecryptEpoch)) return;
-        Cor3CenterStore.get("autoSimpleDecryptEnabled", (result) => {
-          if (!lifecycleScheduler.valid("simple", gameSimpleDecryptEpoch)) return;
-          if (!cor3AutomationAllowed()) return;
-          if (!result.autoSimpleDecryptEnabled) {
-            Cor3CenterStore.set({ autoSimpleDecryptEnabled: true });
-            console.log("[COR3 Helper] Auto Job: Enabling Simple Decrypt solver for minigame");
-          }
-          injectSimpleDecryptSolver();
-        });
-      }
-      if (event.data && event.data.type === "COR3_AUTOJOB_ENABLE_ICE_WALL_SOLVER") {
-        const gameIceEpoch = lifecycleScheduler.capture("ice");
-        if (!lifecycleScheduler.valid("ice", gameIceEpoch)) return;
-        Cor3CenterStore.get("autoIceWallEnabled", (result) => {
-          if (!lifecycleScheduler.valid("ice", gameIceEpoch)) return;
-          if (!cor3AutomationAllowed()) return;
-          if (!result.autoIceWallEnabled) {
-            Cor3CenterStore.set({ autoIceWallEnabled: true });
-            console.log("[COR3 Helper] Auto Job: Enabling ICE Wall solver for minigame");
-          }
-          injectIceWallSolver();
-        });
+      if (event.data?.type === "COR3_SIMPLE_DECRYPT_STATUS") {
+        storeSolverStatus("simple", "simpleDecryptSolverStatus", event);
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_LOG") {
         queueAutoJobLog(event.data.msg, event.data.level);
@@ -4180,9 +3841,10 @@
         runtimeLog?.log('page.ice-wait','ICE Wall 等待安全通道，观察页面是否恢复');
 
       }
-      if (event.data && event.data.type === "COR3_ALL_MARKETS_REFRESHED") {
+      if (event.origin === location.origin && event.data?.type === "COR3_ALL_MARKETS_REFRESHED" &&
+          ["ok", "partial", "cancelled"].includes(event.data.status)) {
         setMarketRefreshInProgress(false);
-        Cor3CenterStore.set({ _allMarketsRefreshed: Date.now() });
+        if (event.data.status === "ok") Cor3CenterStore.set({ _allMarketsRefreshed: Date.now() });
       }
       if (event.data && event.data.type === "COR3_TOKEN_EXPIRED") {
         dailySession = null;
@@ -4191,13 +3853,12 @@
         setInitialFetchDone(false);
         Cor3CenterStore.remove(["initialFetchDoneAt", "sessionAuthDocumentId", "sessionAuthReadyAt"]);
         if (autoSendInProgress) {
+          cancelMercAutoLaunch(null);
+          mercLaunchAttempt=null;
           console.log("[COR3 Helper] Token expired \u2014 aborting in-progress auto-send");
           setAutoSendInProgress(false);
           setAutoSendExpeditionId(null);
-          setAutoSendAwaitingMercenaries(false);
-          setAutoSendAwaitingUsolMercs(false);
           setAutoSendDeferredWaiting(false);
-          setAutoSendUsolSkipped(false);
           setAutoSendMercRetryCount(0);
           _automationFinish("auto-send");
         }
@@ -4238,33 +3899,21 @@
       if (event.data && event.data.type === "COR3_VALUABLE_MAINTENANCE_UPDATE") {
         Cor3CenterStore.set({ valuableMaintenanceData: event.data.data });
       }
-      if (event.data && event.data.type === "COR3_VALUABLE_FORCE_MAINT_BATCH_PROGRESS") {
+      if (event.origin === location.origin && event.data?.type === "COR3_VALUABLE_FORCE_MAINT_BATCH_PROGRESS") {
         Cor3CenterStore.get("forceMaintenanceInProgress", function(res) {
           var fm = res.forceMaintenanceInProgress;
-          if (fm && fm.batch) {
-            fm.currentServerId = event.data.currentServerId;
-            fm.serverIds = event.data.serverIds;
-            Cor3CenterStore.set({ forceMaintenanceInProgress: fm });
+          if (fm?.batch && Array.isArray(fm.serverIds) && fm.serverIds.includes(event.data.currentServerId)) {
+            Cor3CenterStore.set({ forceMaintenanceInProgress: {...fm,currentServerId:event.data.currentServerId} });
           }
         });
       }
-      if (event.data && event.data.type === "COR3_VALUABLE_FORCE_MAINT_SERVER_DONE") {
-        Cor3CenterStore.set({ valuableForceMaintenanceServerDone: { serverId: event.data.serverId, serverName: event.data.serverName, ts: Date.now() } });
-        Cor3CenterStore.get("valuableMaintenanceData", function(res) {
-          var mData = res.valuableMaintenanceData;
-          if (mData && mData.servers) {
-            for (var si = 0; si < mData.servers.length; si++) {
-              if (mData.servers[si].id === event.data.serverId) {
-                mData.servers[si].maintenanceEndsAt = mData.servers[si].maintenanceEndsAt || new Date(Date.now() + 36e5).toISOString();
-                mData.servers[si].timeUntilMaintenance = null;
-                break;
-              }
-            }
-            Cor3CenterStore.set({ valuableMaintenanceData: mData });
-          }
-        });
+      if (event.origin === location.origin && event.data?.type === "COR3_VALUABLE_FORCE_MAINT_SERVER_DONE") {
+        const {serverId, maintenanceEndsAt} = event.data;
+        if (typeof serverId === "string" && typeof maintenanceEndsAt === "string" && Date.parse(maintenanceEndsAt) > Date.now()) {
+          Cor3CenterStore.set({ valuableForceMaintenanceServerDone: {serverId, maintenanceEndsAt, ts:Date.now()} });
+        }
       }
-      if (event.data && event.data.type === "COR3_VALUABLE_FORCE_MAINT_DONE") {
+      if (event.origin === location.origin && event.data?.type === "COR3_VALUABLE_FORCE_MAINT_DONE") {
         var fmDoneData = { done: true };
         if (event.data.error) {
           fmDoneData.error = event.data.error;
@@ -4315,7 +3964,9 @@
     if (area !== "local" || !changes.autoSendMerc) return;
     relayMercInsurance();
     const newVal = changes.autoSendMerc.newValue || {};
+    cancelMercAutoLaunch(newVal);
     rememberMercInterval(newVal);
+    if (!newVal.enabled) clearMercConnectionRetry();
     if (newVal.enabled) {
       console.log("[COR3 Helper] Auto-send settings changed \u2014 checking expedition data");
       Cor3CenterStore.get("expeditionsData", (result) => {
@@ -4341,7 +3992,8 @@
     dailySession = null;
     globalThis.Cor3InPageControls?.stopAutoMarket();
     network().cancel();dailyNetworkTask=null;
-    observedCredits = undefined;mercCreditHold=null;mercCheckScope=null;mercCheckAt=0;recoveryDisabled=false;lastPageWait=null;recoveryMonitor?.reset();
+    mercLaunchAttempt=null;
+    observedCredits = undefined;mercCreditHold=null;mercConnectionRetry=null;lastMercConnectionProbe=null;mercCheckScope=null;mercCheckAt=0;mercClaimReadAt=0;_collectedExpeditionIds.clear();disabledRecoveryScope=null;lastPageWait=null;recoveryMonitor?.reset();
     _automationQueue = [];
     _automationActive = null;
     _broadcastQueueStatus();
@@ -4350,24 +4002,20 @@
     setMarketRefreshInProgress(false);
     setAutoSendInProgress(false);
     setAutoSendExpeditionId(null);
-    setAutoSendAwaitingMercenaries(false);
-    setAutoSendAwaitingUsolMercs(false);
+    clearMercQuoteRound();
     setAutoSendDeferredWaiting(false);
     setAutoSendMercRetryCount(0);
     _clearDronePending();
     autoDroneInProgress = false;
+    autoDroneOptionsScope = null;
+    autoDroneClaim = null;
+    autoDroneResolvedEvents.clear();
+    _droneRateLimit = null;
+    lastAutoLaunch = refusedAutoLaunch = null;
     if (_droneOptionsRefreshTimer) clearTimeout(_droneOptionsRefreshTimer);
     _droneOptionsRefreshTimer = null;
     lastDroneOptionsRead = null;
-    if (_active && _active.timer) clearTimeout(_active.timer);
-    _active = null;
-    _queue = [];
-    _queuedIds.clear();
-    _forcedSources.clear();
-    _watched.forEach(w => { if (w.timer) clearTimeout(w.timer); });
-    _watched.clear();
-    if (_itemClaimResolver) _itemClaimResolver.finish({ ok: false, error: "Automation paused." });
-    _fallbackActive = false;
+    expeditionMailbox?.reset();
     clearDailyHackTimer();
     releaseDailyHackLock();
     _dailyHackAutoStarted = false;
@@ -4381,12 +4029,18 @@
     const queue = network().snapshot();
     if (queue.active !== 'auto-jobs' && !queue.queued.includes('auto-jobs')) {
       Cor3CenterStore.reconcileJobs().then(({cleared}) => {
-        if (cleared && Cor3Automation.validRun(runToken)) globalThis.Cor3InPageControls?.wakeAutoMarket(0);
+        if (cleared && Cor3Automation.validRun(runToken)) {
+          globalThis.Cor3RuntimeLog?.log('jobs.interrupted','旧页面的委托执行已中断；未确认结果保留在历史中',null,'warn');
+          globalThis.Cor3InPageControls?.wakeAutoMarket(0);
+        }
       }).catch(() => {});
     }
     globalThis.Cor3InPageControls?.startAutoMarket();
     globalThis.Cor3RuntimeLog?.log('page.ready','当前账号页面许可已确认');
+    const recovery=globalThis.Cor3PageLifetime?.takeRecovery?.(networkScope());
+    if(recovery)globalThis.Cor3RuntimeLog?.log('page.recovered',recovery);
     globalThis.Cor3RequestBootstrap?.();
+    expeditionMailbox?.requestMail();
     window.postMessage({type:'COR3_SESSION_REPLAY_REQUEST'},location.origin);
     Cor3CenterStore.get(['autoUpdateMarkets','autoDailyHackEnabled'],data=>{
       if(!Cor3Automation.validRun(runToken))return;

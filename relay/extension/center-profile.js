@@ -7,6 +7,8 @@
   const error = code => Object.assign(Error(code), { code });
 
   function create(storage = api.storage.local) {
+    let writes = Promise.resolve();
+
     async function verify(account, check) {
       if (!accountPattern.test(account)) throw error("CENTER_IDENTITY_FORMAT");
       await check();
@@ -19,13 +21,16 @@
     }
     return Object.freeze({
       verify,
-      async remember(account, check) {
-        if (!await verify(account, check)) {
+      remember(account, check) {
+        const task = writes.then(async () => {
+          if (await verify(account, check)) return;
           await check();
           await storage.set({ [key]: { version: 1, accountId: account } });
-        }
-        const saved = await verify(account, check);
-        if (!saved) throw error("CENTER_ACCOUNT_SAVE_FAILED");
+          const saved = await verify(account, check);
+          if (!saved) throw error("CENTER_ACCOUNT_SAVE_FAILED");
+        });
+        writes = task.catch(() => {});
+        return task;
       }
     });
   }

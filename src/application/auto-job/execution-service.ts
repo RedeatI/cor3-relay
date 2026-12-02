@@ -28,6 +28,10 @@ export interface JobExecutionError {
     readonly stage?: string;
 }
 
+function cancelled(): Result<never, JobExecutionError> {
+    return err({ code: 'JOB_CANCELLED', message: 'Job run cancelled', retryable: false, stage: 'cancelled' });
+}
+
 function stageForJobError(code: JobExecutionErrorCode): string {
     if (code === 'NO_SERVER') return 'route';
     if (code === 'TAKE_FAILED') return 'take';
@@ -115,7 +119,7 @@ export class JobExecutionService implements JobExecutionPort {
     }
 
     async executeDetailed(job: JobOffer): Promise<Result<JobReward, JobExecutionError>> {
-        if (this.shouldStop?.()) return err({ code: 'JOB_CANCELLED', message: 'Job run cancelled', retryable: false, stage: 'cancelled' });
+        if (this.shouldStop?.()) return cancelled();
         if (!job.serverId && !isServerlessJob(job.type)) {
             return err({ code: 'NO_SERVER', message: 'Job has no server id' });
         }
@@ -135,10 +139,12 @@ export class JobExecutionService implements JobExecutionPort {
                     });
                 }
             }
+            if (this.shouldStop?.()) return cancelled();
             if (this.beforeTake) {
                 const market = await this.beforeTake(current);
                 if (!market.ok) return err({ code: 'TAKE_FAILED', message: market.error.message, retryable: true, stage: 'take' });
             }
+            if (this.shouldStop?.()) return cancelled();
             const take = await this.actions.take(current);
             if (!take.ok) return err({ code: 'TAKE_FAILED', message: take.error.message, retryable: true, stage: 'take' });
             await this.pace?.();
@@ -151,10 +157,12 @@ export class JobExecutionService implements JobExecutionPort {
 
         if (this.beforeTarget && current.serverId) {
             await this.pace?.();
+            if (this.shouldStop?.()) return cancelled();
             const target = await this.beforeTarget(current);
             if (!target.ok) return err({ code: 'ACTION_FAILED', message: target.error.message, retryable: true, stage: 'route' });
         }
 
+        if (this.shouldStop?.()) return cancelled();
         switch (current.type) {
             case 'IP Injection':
                 return this.injectIps(current);
@@ -214,7 +222,7 @@ export class JobExecutionService implements JobExecutionPort {
         const target = files.value.find((file) =>
             file.jobId === job.id
             || refs.some((ref) => ref.fileId === file.fileId || (ref.name !== undefined && ref.name === file.name)),
-        ) ?? files.value.find((file) => file.source === 'job');
+        );
         if (!target) return this.complete(job);
         const result = await this.actions.deleteFile(job.serverId!, target.fileId);
         if (!result.ok) return err({ code: 'ACTION_FAILED', message: result.error.message });
@@ -567,10 +575,12 @@ export class JobExecutionService implements JobExecutionPort {
 
     private async complete(job: JobOffer): Promise<Result<JobReward, JobExecutionError>> {
         await this.pace?.();
+        if (this.shouldStop?.()) return cancelled();
         if (this.beforeComplete) {
             const hook = await this.beforeComplete(job);
             if (!hook.ok) return err({ code: 'COMPLETE_FAILED', message: hook.error.message, ...retryMetadata(hook.error) });
         }
+        if (this.shouldStop?.()) return cancelled();
         const result = await this.actions.complete(job);
         if (!result.ok) return err({ code: 'COMPLETE_FAILED', message: result.error.message, ...retryMetadata(result.error) });
         return ok(result.value);

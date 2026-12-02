@@ -1,20 +1,29 @@
 /* Alarm wakeups only target the already verified tab/document. Never find another tab. */
 (function(root){'use strict';
  function create({api=root.chrome||root.browser,binding=root.Cor3CenterBinding,store=root.Cor3CenterStore,now=()=>Date.now()}={}){
+  const validTime=at=>Number.isFinite(at)&&at>0;
   const name=b=>'cor3DailyCheck:'+b.accountId+':'+b.documentId;let revision=0,tail=Promise.resolve();
   const commit=fn=>{const next=tail.then(fn,fn);tail=next.catch(()=>{});return next;};
   async function sync(){const version=++revision,b=binding.snapshot();if(!b)return;
    try{const data=await store.get(['autoDailyHackEnabled','dailyHackNextCheckAt','helperMode']);if(version!==revision||!binding.isCurrent(b))return;
     await commit(async()=>{if(version!==revision||!binding.isCurrent(b))return;
-     if(data.autoDailyHackEnabled!==true||data.helperMode||!Number.isFinite(data.dailyHackNextCheckAt)){await api.alarms.clear(name(b));return;}
+     if(data.autoDailyHackEnabled!==true||data.helperMode||!validTime(data.dailyHackNextCheckAt)){await api.alarms.clear(name(b));return;}
      await api.alarms.create(name(b),{when:Math.max(now()+1000,data.dailyHackNextCheckAt)});
     });
    }catch{}
   }
-  async function wake(alarm){const b=binding.snapshot();if(!b||alarm.name!==name(b))return;
-   try{const data=await store.get(['autoDailyHackEnabled','dailyHackNextCheckAt','helperMode']);if(!binding.isCurrent(b)||data.autoDailyHackEnabled!==true||data.helperMode||!root.Cor3Automation?.allowed())return;
-    if(data.dailyHackNextCheckAt>now()){await sync();return;}
-    await binding.guard(b.tabId,()=>api.tabs.sendMessage(b.tabId,{type:'cor3-daily-wake',documentId:b.documentId},{frameId:0}),b);
+  async function wake(alarm){
+   const version=revision,b=binding.snapshot();
+   if(!b||alarm.name!==name(b))return;
+   const admitted=()=>version===revision&&binding.isCurrent(b)&&root.Cor3Automation?.allowed();
+   try{
+    const data=await store.get(['autoDailyHackEnabled','dailyHackNextCheckAt','helperMode']);
+    if(!admitted()||data.autoDailyHackEnabled!==true||data.helperMode)return;
+    if(!validTime(data.dailyHackNextCheckAt)||data.dailyHackNextCheckAt>now()){await sync();return;}
+    await binding.guard(b.tabId,()=>{
+     if(!admitted()||data.dailyHackNextCheckAt>now())return;
+     return api.tabs.sendMessage(b.tabId,{type:'cor3-daily-wake',documentId:b.documentId},{frameId:0});
+    },b);
    }catch{}
   }
   api.alarms.onAlarm.addListener(wake);

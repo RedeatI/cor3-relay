@@ -20,4 +20,29 @@ describe('ChromeTabMarketDataAdapter', () => {
         });
         expect((await adapter.fetchMarket('m1')).ok).toBe(false);
     });
+    it('shares reads by both tab and market', async () => {
+        let tab = 1;
+        let finishRead!: (value: unknown) => void;
+        const held = new Promise<unknown>((resolve) => { finishRead = resolve; });
+        const sent: number[] = [];
+        const result = (id: number) => ({ ok: true, value: { options: { credits: id }, lots: [], jobs: [] } });
+        const adapter = new ChromeTabMarketDataAdapter({
+            findCor3Tab: async () => tab,
+            send: async (id) => {
+                sent.push(id);
+                return id === 1 ? held : result(id);
+            },
+        });
+        const first = adapter.fetchMarket('market');
+        const same = adapter.fetchMarket('market');
+        await Promise.resolve();
+        tab = 2;
+        const separate = adapter.fetchMarket('market');
+        await Promise.resolve();
+        finishRead(result(1));
+        await expect(same).resolves.toEqual(result(1));
+        await expect(first).resolves.toEqual(result(1));
+        await expect(separate).resolves.toEqual(result(2));
+        expect(sent).toEqual([1, 2]);
+    });
 });

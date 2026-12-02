@@ -23,6 +23,31 @@ test('Daily invalid, past and near resets retry within fifteen minutes and handl
 test('redaction covers nested credentials, circular data, error text and JSON/URL strings',()=>{const c=vm.createContext({});vm.runInContext(src('run-log.js'),c);const value={Authorization:'Bearer synthetic-only',cookie:'synthetic-cookie',sessionId:'synthetic-session',password:'synthetic-password',access_token:'synthetic-access',safe:'okay',inner:{bearerToken:'synthetic-bearer'}};value.loop=value;const output=JSON.stringify(c.Cor3RunLog.redact(value));for(const secret of ['synthetic-only','synthetic-cookie','synthetic-session','synthetic-password','synthetic-access','synthetic-bearer'])assert.ok(!output.includes(secret));assert.match(output,/okay/);const text=c.Cor3RunLog.text('Bearer synthetic-bearer {"access_token":"synthetic-access"} ?token=synthetic-query');assert.ok(!text.includes('synthetic-'));});
 test('run logs are bounded, deduplicated and scoped to the current document',async()=>{let now=0,scope={accountId:'a',documentId:'one'};const saved=[],c=vm.createContext({});vm.runInContext(src('run-log.js'),c);const log=c.Cor3RunLog.create({now:()=>now,scope:()=>scope,sink:p=>saved.push(plain(p))});log.log('queue.started','start',{Authorization:'synthetic-secret'});log.log('queue.started','start',{Authorization:'synthetic-secret'});assert.equal(log.snapshot().length,1);for(let i=0;i<150;i++){now+=2000;log.log('queue.started','start');}await log.flush();assert.equal(log.snapshot().length,120);assert.ok(!JSON.stringify(saved).includes('synthetic-secret'));scope={accountId:'b',documentId:'two'};log.log('page.ready','ready');await log.flush();assert.equal(log.snapshot().length,1);assert.equal(saved.at(-1).documentId,'two');});
 test('queued log persistence is abandoned when its document is revoked',async()=>{let scope={accountId:'a',documentId:'one'};const c=vm.createContext({}),saved=[];vm.runInContext(src('run-log.js'),c);const log=c.Cor3RunLog.create({scope:()=>scope,sink:p=>saved.push(p)});log.log('page.ready','ready');scope=null;await log.flush();assert.equal(saved.length,0);});
+test('redaction keeps diagnostic lines and structured fields while masking full credential values',()=>{
+ const c=vm.createContext({});vm.runInContext(src('run-log.js'),c);
+ const log=c.Cor3RunLog;
+ assert.equal(log.text('Cookie: one=fixture-a; two=fixture-b\nstatus recorded'),'Cookie: [REDACTED]\nstatus recorded');
+ const value=JSON.parse(log.text('{"session_id":"fixture-escaped\\\"tail","refreshToken":"fixture-secret","ordinary":"ok"}'));
+ assert.deepEqual(value,{session_id:'[REDACTED]',refreshToken:'[REDACTED]',ordinary:'ok'});
+ assert.equal(log.redact({clientSecret:'fixture-hidden'}).clientSecret,'[REDACTED]');
+});
+test('run log deduplication tolerates BigInt, caps its data, and hides the last account on scope loss',async()=>{
+ let at=1000,scope={accountId:'a',documentId:'one'};
+ const c=vm.createContext({});vm.runInContext(src('run-log.js'),c);
+ const log=c.Cor3RunLog.create({scope:()=>scope,now:()=>at});
+ log.log('page.ready','first',{count:1n});
+ log.log('page.ready','first',{count:1n});
+ assert.equal(log.snapshot().length,1);
+ assert.equal(log.snapshot()[0].data.count,'1');
+ at=900;
+ log.log('page.ready','first',{count:1n});
+ assert.equal(log.snapshot()[0].at,900);
+ log.log('page.ready','bounded',Array(12).fill('x'.repeat(1000)));
+ assert.equal(log.snapshot().at(-1).data,'[Truncated]');
+ scope=null;
+ assert.equal(log.snapshot().length,0);
+ await log.flush();
+});
 
 test('actual market bridge queues four panel reads and rejects unrelated/late completion messages',async()=>{
  const f=coordinator(),listeners=new Set(),callbacks={},sent=[],wakes=[];const w={addEventListener:(type,fn)=>listeners.add(fn),removeEventListener:(type,fn)=>listeners.delete(fn),postMessage(m){sent.push(m);queueMicrotask(()=>{const event={data:m,source:w,origin:'https://cor3.gg'};f.c.mainReceive(event);for(const fn of [...listeners])fn(event);});}};
@@ -35,11 +60,11 @@ test('actual market bridge queues four panel reads and rejects unrelated/late co
  callbacks.Market();await flush();assert.match(f.q.current().type,/DARK_MARKET$/);callbacks.Market();await flush();assert.match(f.q.current().type,/DARK_MARKET$/);callbacks.DarkMarket();await flush();callbacks.SoyuzMarket();await flush();callbacks.UsolMarket();await flush();assert.equal(f.q.current(),null);assert.equal(wakes.length,4);assert.equal(wakes.at(-1),null);
 });
 
-function alarmFixture(){let b={accountId:'FREEL_FF000009-0009',tabId:7,documentId:'doc-a'},at=10000;const data={autoDailyHackEnabled:true,dailyHackNextCheckAt:9000,helperMode:false},events={},calls=[];const event=name=>({addListener:fn=>events[name]=fn});const api={alarms:{onAlarm:event('alarm'),create:async(...a)=>calls.push(['create',...a]),clear:async(...a)=>calls.push(['clear',...a])},storage:{onChanged:event('storage')},tabs:{query(){assert.fail('tab fallback');},sendMessage:async(...a)=>calls.push(['send',...a])}};const binding={snapshot:()=>b,isCurrent:x=>x===b,guard:async(id,fn,x)=>{assert.equal(x,b);assert.equal(id,b.tabId);return fn();},onBound:fn=>events.bound=fn,onRevoke:fn=>events.revoke=fn};const c=vm.createContext({Cor3Automation:{allowed:()=>true}});vm.runInContext(src('daily-background.js'),c);const instance=c.Cor3DailyBackgroundFactory.create({api,binding,store:{get:async()=>({...data})},now:()=>at});return {c,instance,data,calls,events,change:x=>b=x};}
+function alarmFixture({beforeSend=async()=>{}}={}){let b={accountId:'FREEL_FF000009-0009',tabId:7,documentId:'doc-a'},at=10000;const data={autoDailyHackEnabled:true,dailyHackNextCheckAt:9000,helperMode:false},events={},calls=[];const event=name=>({addListener:fn=>events[name]=fn});const api={alarms:{onAlarm:event('alarm'),create:async(...a)=>calls.push(['create',...a]),clear:async(...a)=>calls.push(['clear',...a])},storage:{onChanged:event('storage')},tabs:{query(){assert.fail('tab fallback');},sendMessage:async(...a)=>calls.push(['send',...a])}};const binding={snapshot:()=>b,isCurrent:x=>x===b,guard:async(id,fn,x)=>{assert.equal(x,b);assert.equal(id,b.tabId);await beforeSend();return fn();},onBound:fn=>events.bound=fn,onRevoke:fn=>events.revoke=fn};const c=vm.createContext({Cor3Automation:{allowed:()=>true}});vm.runInContext(src('daily-background.js'),c);const instance=c.Cor3DailyBackgroundFactory.create({api,binding,store:{get:async()=>({...data})},now:()=>at});return {c,instance,data,calls,events,change:x=>b=x};}
 test('background alarm wakes only the already bound game tab and document',async()=>{const f=alarmFixture();await f.instance.sync();assert.equal(f.calls[0][0],'create');await f.instance.wake({name:'cor3DailyCheck:FREEL_FF000009-0009:doc-a'});const send=f.calls.find(x=>x[0]==='send');assert.equal(send[1],7);assert.equal(send[2].documentId,'doc-a');assert.equal(send[3].frameId,0);});
 test('background alarm never binds another account, runs paused/off, or executes before due',async()=>{for(const mode of ['off','paused','unbound','future']){const f=alarmFixture();if(mode==='off')f.data.autoDailyHackEnabled=false;if(mode==='paused')f.data.helperMode=true;if(mode==='unbound')f.change(null);if(mode==='future')f.data.dailyHackNextCheckAt=999999;await f.instance.wake({name:'cor3DailyCheck:FREEL_FF000009-0009:doc-a'});assert.ok(!f.calls.some(x=>x[0]==='send'),mode);}});
 
-test('unchanged account profile, defaults and Simple bridge are retained byte for byte',()=>{for(const name of ['center-profile.js','center-feature-defaults.js','solver-profile.js','simple-decrypt-bridge.js']){const hashes=JSON.parse(readFileSync(new URL('retained-hashes.json',import.meta.url),'utf8'));assert.equal(createHash('sha256').update(src(name)).digest('hex'),hashes[name],name);}});
+test('the unchanged Simple bridge is retained byte for byte',()=>{const hashes=JSON.parse(readFileSync(new URL('retained-hashes.json',import.meta.url),'utf8'));const name='simple-decrypt-bridge.js';assert.equal(createHash('sha256').update(src(name)).digest('hex'),hashes[name],name);});
 
 function dailyFixture({state={hasClaimedToday:true},status=200,token=true,enabled=true,lock=null}={}){
  const f=coordinator(),data={autoDailyHackEnabled:enabled,helperMode:false,...(token?{bearerToken:'Bearer synthetic-only'}:{})},timers=[],injections=[],requests=[];
@@ -118,4 +143,32 @@ test('status panel distinguishes unread/stale state and excludes another account
  const callbacks={},output={textContent:''},details={open:true,addEventListener:(name,fn)=>callbacks[name]=fn},binding={accountId:'current',documentId:'current-doc'};let fail=false,data={networkRuntimeStatus:{accountId:'previous',documentId:'previous-doc'}};
  const c=vm.createContext({document:{getElementById:id=>id==='runtimeStatus'?details:output},Cor3CenterUi:{ready:Promise.resolve(),binding:async()=>binding},Cor3CenterStore:{get:async()=>{if(fail)throw Error('synthetic');return data;},onChanged:{addListener(){}}}});vm.runInContext(src('runtime-status-ui.js'),c);await flush();assert.match(output.textContent,/尚未读取/);
  data={networkRuntimeStatus:{accountId:'current',documentId:'current-doc',active:'auto-daily',queued:['auto-send'],lease:{owner:'auto-daily'}},automationRunLogs:{accountId:'previous',documentId:'current-doc',entries:[{at:1,code:'foreign',message:'foreign-account-entry'}]}};callbacks.toggle();await flush();assert.match(output.textContent,/auto-daily/);assert.match(output.textContent,/auto-send/);assert.ok(!output.textContent.includes('foreign-account-entry'));fail=true;callbacks.toggle();await flush();assert.match(output.textContent,/许可或账号未确认/);
+});
+
+test('an alarm with a missing or invalid due time never wakes the bound page', async()=>{
+ for(const timestamp of [undefined, null, 0, -1, '1234', NaN]){
+  const f=alarmFixture();
+  f.data.dailyHackNextCheckAt=timestamp;
+  await f.instance.wake({name:'cor3DailyCheck:FREEL_FF000009-0009:doc-a'});
+  assert.deepEqual(f.calls.map(call=>call[0]),['clear']);
+ }
+});
+
+test('an alarm observes explicit disable, pause and rescheduling while the verified tab is being resolved',async()=>{
+ for(const state of [{autoDailyHackEnabled:false},{dailyHackNextCheckAt:60000},{helperMode:true}]){
+  let admit,entered;
+  const enteredGuard=new Promise(resolve=>{entered=resolve});
+  const gate=new Promise(resolve=>{admit=resolve});
+  const f=alarmFixture({beforeSend:()=>{entered();return gate}});
+  const pending=f.instance.wake({name:'cor3DailyCheck:FREEL_FF000009-0009:doc-a'});
+  await enteredGuard;
+  Object.assign(f.data,state);
+  const changes=Object.fromEntries(Object.entries(state).map(([key,value])=>[
+   key==='helperMode'?key:'center:FREEL_FF000009-0009:'+key,{newValue:value}
+  ]));
+  f.events.storage(changes,'local');
+  admit();
+  await pending;
+  assert.equal(f.calls.filter(row=>row[0]==='send').length,0);
+ }
 });

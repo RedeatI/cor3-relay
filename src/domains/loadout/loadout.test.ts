@@ -38,6 +38,12 @@ function inventory(ownedHardware: string[]): InventorySnapshot {
 }
 
 describe('Loadout calculator', () => {
+    it('treats loadout module identifiers as data and ignores inherited names', () => {
+        const analysis = calculateLoadout({ cpu, gpu, ram, psu: psu200 }, [{ ...software, id: '__proto__' }]);
+        expect(Object.keys(analysis.software)).toEqual(['__proto__']);
+        expect(abilityPower(analysis, 'toString', 'HACK')).toBe(0);
+    });
+
     it('calculates bootability and ability power', () => {
         const analysis = calculateLoadout({ cpu, gpu, ram, psu: psu200 }, [software]);
         expect(analysis.canBoot).toBe(true);

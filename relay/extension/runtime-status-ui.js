@@ -2,43 +2,114 @@
 (() => {'use strict';
  const details=document.getElementById('runtimeStatus'),output=document.getElementById('runtimeStatusText');
  if(!details||!output)return;
+ output.setAttribute?.('data-language-raw','');
  const keys=['networkRuntimeStatus','automationRunLogs','dailyHackNextCheckAt'];
- const same=(a,b)=>a&&b&&a.documentId===b.documentId&&a.accountId===b.accountId;
- let generation=0,reading=false,pending=false;
- function show(text){if(output.textContent!==text)output.textContent=text;}
+ const sameDocument=(a,b)=>a&&b&&a.documentId===b.documentId&&a.accountId===b.accountId;
+ const sameBinding=(a,b)=>sameDocument(a,b)&&['epoch','tabId','windowId','url'].every(key=>a[key]===b[key]);
+ const language=globalThis.Cor3UiLanguage;
+ const message=(id,fallback,values)=>language?.message?.(id,values)??fallback;
+ const unconfirmed=()=>message('runtime.unconfirmed','当前页面许可或账号未确认');
+ const unread=()=>message('runtime.unread','当前游戏页状态尚未读取');
+ const timedOut=()=>message('runtime.readTimeout','后台读取超时，可重新展开状态');
+ const notRead=()=>message('runtime.notRead','未读取');
+ let generation=0,reading=false,pending=false,parked=false,disposed=false,changeTimer=null;
+ const canRead=()=>!disposed&&!parked&&details.open&&document.visibilityState!=='hidden';
+ let display=null;
+ function repaint(){
+  const text=display?.()??'';
+  if(output.textContent!==text)output.textContent=text;
+ }
+ function show(render){display=render;repaint();}
+ const stopLanguage=language?.onChanged?.(repaint);
  function format(data,binding){
-  const state=data.networkRuntimeStatus,logs=data.automationRunLogs;
-  if(!same(state,binding))return '当前游戏页状态尚未读取';
-  const active=Object.hasOwn(state,'active')?state.active||'空闲':'未读取';
-  const queued=Array.isArray(state.queued)?state.queued.join(' → ')||'无':'未读取';
-  const endpoint=state.lease===null?'空闲':state.lease?.owner||'未读取';
-  const entries=same(logs,binding)&&Array.isArray(logs.entries)?logs.entries.slice(-8).filter(x=>Number.isFinite(x?.at)):[];
-  return [`执行：${active}`,`排队：${queued}`,`端点：${endpoint}${state.lease?.expired?'（超时，等待结束确认）':''}`,state.blocked?`等待：${state.blocked}`:'',Number.isFinite(data.dailyHackNextCheckAt)?`Daily 下次：${new Date(data.dailyHackNextCheckAt).toLocaleString()}`:'Daily 下次：未读取',...entries.map(x=>`${new Date(x.at).toLocaleTimeString()} ${x.code} ${x.message}`)].filter(Boolean).join('\n');
+  const state=data?.networkRuntimeStatus,logs=data?.automationRunLogs;
+  if(!sameDocument(state,binding))return unread();
+  const idle=message('runtime.idle','空闲');
+  const active=state.active===null?idle:(typeof state.active==='string'&&state.active)||notRead();
+  const queued=Array.isArray(state.queued)&&state.queued.every(item=>typeof item==='string'&&item)
+   ?state.queued.join(' → ')||message('runtime.none','无'):notRead();
+  const owner=state.lease?.owner;
+  const endpoint=state.lease===null?idle:(typeof owner==='string'&&owner)||notRead();
+  const entries=sameDocument(logs,binding)&&Array.isArray(logs.entries)?logs.entries.slice(-8).filter(x=>Number.isFinite(x?.at)):[];
+  const at=state.updatedAt,lastRead=Number.isFinite(at)&&at>0&&at<=8.64e15?new Date(at).toLocaleString():'';
+  const daily=Number.isFinite(data.dailyHackNextCheckAt)?new Date(data.dailyHackNextCheckAt).toLocaleString():notRead();
+  const lease=state.lease?.expired
+   ?message('runtime.endpointExpired',`端点：${endpoint}（超时，等待结束确认）`,{state:endpoint})
+   :message('runtime.endpoint',`端点：${endpoint}`,{state:endpoint});
+  return [
+   lastRead?message('runtime.lastRead',`最近读数：${lastRead}`,{time:lastRead}):'',
+   message('runtime.active',`执行：${active}`,{state:active}),
+   message('runtime.queued',`排队：${queued}`,{state:queued}),
+   lease,
+   state.blocked?message('runtime.blocked',`等待：${state.blocked}`,{reason:state.blocked}):'',
+   message('runtime.dailyNext',`Daily 下次：${daily}`,{time:daily}),
+   ...entries.map(x=>`${new Date(x.at).toLocaleTimeString()} ${x.code} ${x.message}`)
+  ].filter(Boolean).join('\n');
  }
  async function refresh(){
-  if(!details.open)return;
+  if(!canRead())return;
   pending=true;
   if(reading)return;
   reading=true;
   try{
-   while(pending&&details.open){
+   while(pending&&canRead()){
     pending=false;
     const ticket=generation;
-    const visible=()=>details.open&&ticket===generation;
+    const visible=()=>canRead()&&ticket===generation;
     try{
      const binding=await Cor3CenterUi.binding();
      if(!visible())continue;
      const data=await Cor3CenterStore.get(keys);
      if(!visible())continue;
      const after=await Cor3CenterUi.binding();
-     if(visible()&&same(binding,after)&&binding.epoch===after.epoch)show(format(data,binding));
+     if(visible())show(sameBinding(binding,after)?()=>format(data,binding):unconfirmed);
     }catch(error){
-     if(visible())show(['CENTER_STORE_TIMEOUT','CENTER_PROBE_TIMEOUT'].includes(error?.message)?'后台读取超时，可重新展开状态':'当前页面许可或账号未确认');
+     if(visible())show(['CENTER_STORE_TIMEOUT','CENTER_PROBE_TIMEOUT'].includes(error?.message)?timedOut:unconfirmed);
     }
    }
   }finally{reading=false;}
  }
- details.addEventListener('toggle',()=>{++generation;if(details.open)void refresh();else pending=false;});
- Cor3CenterStore.onChanged.addListener(changes=>{if(keys.some(key=>Object.hasOwn(changes,key)))void refresh();});
- Cor3CenterUi.ready.then(()=>void refresh()).catch(()=>{});
+ function cancelChangeRefresh(){
+  if(changeTimer===null)return;
+  clearTimeout(changeTimer);
+  changeTimer=null;
+ }
+ function onChange(changes){
+  if(!canRead()||changeTimer!==null||!keys.some(key=>Object.hasOwn(changes,key)))return;
+  changeTimer=setTimeout(()=>{changeTimer=null;void refresh();},250);
+ }
+ function resetView(clear=true){
+  ++generation;
+  pending=false;
+  cancelChangeRefresh();
+  if(clear)show(null);
+ }
+ function refreshVisible(){
+  resetView();
+  if(canRead())void refresh();
+ }
+ function park(event){
+  if(event?.isTrusted===false)return;
+  parked=event?.persisted===true;
+  resetView(parked);
+  if(parked)return;
+  disposed=true;
+  details.removeEventListener?.('toggle',refreshVisible);
+  document.removeEventListener?.('visibilitychange',refreshVisible);
+  globalThis.removeEventListener?.('pagehide',park);
+  globalThis.removeEventListener?.('pageshow',restore);
+  Cor3CenterStore.onChanged.removeListener(onChange);
+  stopLanguage?.();
+ }
+ function restore(event){
+  if(event?.isTrusted===false||!event?.persisted||!parked)return;
+  parked=false;
+  refreshVisible();
+ }
+ details.addEventListener('toggle',refreshVisible);
+ document.addEventListener?.('visibilitychange',refreshVisible);
+ globalThis.addEventListener?.('pagehide',park);
+ globalThis.addEventListener?.('pageshow',restore);
+ Cor3CenterStore.onChanged.addListener(onChange);
+ if(canRead())void refresh();
 })();

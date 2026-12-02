@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { DebugLogLine, PopupPortal } from '../../../application/popup/portal.js';
 import type { PopupPage } from '../AppShell.js';
 import { displayVersion } from '../view-models/version.js';
@@ -50,27 +50,41 @@ export function useDebugLogs(portal: PopupPortal, deps: DebugLogsDeps): DebugLog
     const [debugLogs, setDebugLogs] = useState<readonly DebugLogLine[]>([]);
     const [debugLogsLoading, setDebugLogsLoading] = useState(false);
 
+    const runId = jobRunId ?? autoFinishRunId;
+    const currentRun = useRef(runId);
+    currentRun.current = runId;
+    const readRevision = useRef(0);
+    const loadingRevision = useRef(0);
     const loadDebugLogs = useCallback(async (silent = false) => {
-        if (!silent) setDebugLogsLoading(true);
-        const runId = jobRunId ?? autoFinishRunId;
-        const [global, run] = await Promise.all([
-            portal.debugLogs(300),
-            runId ? portal.runDebugLogs(runId, 300) : Promise.resolve(null),
-        ]);
-        const merged = new Map<string, DebugLogLine>();
-        for (const line of global.ok ? global.value : []) {
-            merged.set(`${line.at}:${line.level}:${line.scope}:${line.message}`, line);
+        const revision = ++readRevision.current;
+        if (!silent) {
+            loadingRevision.current = revision;
+            setDebugLogsLoading(true);
         }
-        if (run?.ok) {
-            for (const line of run.value) {
+        try {
+            const [global, run] = await Promise.all([
+                portal.debugLogs(300),
+                runId ? portal.runDebugLogs(runId, 300) : Promise.resolve(null),
+            ]);
+            if (currentRun.current !== runId || revision !== readRevision.current) return;
+            const merged = new Map<string, DebugLogLine>();
+            for (const line of global.ok ? global.value : []) {
                 merged.set(`${line.at}:${line.level}:${line.scope}:${line.message}`, line);
             }
+            if (run?.ok) {
+                for (const line of run.value) {
+                    merged.set(`${line.at}:${line.level}:${line.scope}:${line.message}`, line);
+                }
+            }
+            const sorted = [...merged.values()].sort((left, right) => left.at - right.at).slice(-299);
+            const status = buildDebugLogStatusLine(portal.versionInfo(), sorted.length, runId, silent);
+            setDebugLogs([status, ...sorted]);
+        } catch {
+            // A transient read failure leaves the previous diagnostic snapshot visible.
+        } finally {
+            if (!silent && loadingRevision.current === revision) setDebugLogsLoading(false);
         }
-        const sorted = [...merged.values()].sort((left, right) => left.at - right.at).slice(-299);
-        const status = buildDebugLogStatusLine(portal.versionInfo(), sorted.length, runId, silent);
-        setDebugLogs([status, ...sorted]);
-        if (!silent) setDebugLogsLoading(false);
-    }, [portal, jobRunId, autoFinishRunId]);
+    }, [portal, runId]);
 
     useEffect(() => {
         if (activePage !== 'developer') return;

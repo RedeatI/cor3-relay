@@ -25,18 +25,21 @@
         await lifecycleRun.sleep(ms);
         assertActive();
     };
-    const hlog = (msg, level, step, details) => {
-        level = level || 'info';
-        console.log('[COR3 Daily Hack] [' + (step || 'log') + '] ' + msg, details || '');
+    const hlog = (msg, level = 'info', step = 'log', details = null) => {
+        if (!masterAllowed()) return;
+        const redactor = globalThis.Cor3RunLog;
+        const message = redactor?.diagnosticMessage(msg) ?? '[Diagnostic redaction unavailable]';
+        const context = redactor?.redact(details) ?? null;
+        console.log('[COR3 Daily Hack] [' + step + '] ' + message, context || '');
         window.postMessage({
             type: 'COR3_DAILY_HACK_LOG',
             lifecycleTicket,
             timestamp: Date.now(),
-            message: msg,
-            level: level,
-            step: step || 'log',
-            details: details || null
-        }, '*');
+            message,
+            level,
+            step,
+            details: context
+        }, location.origin);
     };
 
     function diag(step, message, details, level) {
@@ -212,7 +215,7 @@
     // =============================================
     async function openDailyOpsTab() {
         diag('open.tab', 'Opening Daily Ops tab', {
-            url: location.href,
+            origin: location.origin,
             tabBar: tabBarSnapshot(),
             dailyComponents: dailyComponentSnapshot()
         });
@@ -320,7 +323,7 @@
 
         const groups = Array.from(timeline.querySelectorAll('.pulse-group'));
         diag('solve.signal', 'Pulse groups collected', { count: groups.length });
-        const pulses = groups.map((g, i) => {
+        const pulses = groups.map(g => {
             const isShort = !!g.querySelector('.pulse-bar.short');
             const longCount = g.querySelectorAll('.pulse-bar.long').length;
             if (isShort) return 'S';
@@ -328,7 +331,6 @@
             const bar = g.querySelector('.pulse-bar');
             if (bar?.classList.contains('short')) return 'S';
             if (bar?.classList.contains('long')) return 'L';
-            console.log(`[COR3 Daily Hack] Pulse group #${i} couldn't be classified. Using "?".`);
             return '?';
         });
 
@@ -367,8 +369,7 @@
             value = binaryResult;
         }
 
-        hlog(`Signal Hack → Type: ${encoding}, Value: ${value}`);
-        console.log(`[COR3 Daily Hack] Pulses: ${pulses.join(' ')}`);
+        diag('solve.signal', 'Signal decoded', { encoding });
 
         // Step C: Click "Select Encoding" (next-button)
         await sleep(500);
@@ -427,7 +428,7 @@
             return false;
         }
         setInputValue(codeInput, value);
-        diag('solve.signal', 'Entered code', { value });
+        diag('solve.signal', 'Entered code');
         await sleep(400);
 
         // Step G: Click "CONFIRM CODE"
@@ -458,6 +459,9 @@
                 result: selectorInfo('.result-title')
             }, 'warn');
         }
+
+        if (!resultTitle) return 'verify-claim';
+        if (!resultTitle.classList.contains('success')) return false;
 
         // Step I: Close windows (decode screen + daily ops)
         await sleep(500);
@@ -566,7 +570,7 @@
                 issues = match ? match.issues : null;
             }
             if (!issues || !issues.length) {
-                console.log('[COR3 Daily Hack] Could not map analysis block to picked issues:', lineText);
+                diag('solve.log', 'Could not map analysis block to selected entries', null, 'warn');
                 return false;
             }
 
@@ -582,11 +586,11 @@
                         click(errBtn);
                         await sleep(25);
                     } else {
-                        console.log('[COR3 Daily Hack] Could not find error-type-button for:', label);
+                        diag('solve.log', 'Could not find a matching error type button', null, 'warn');
                         return false;
                     }
                 }
-                hlog(`Fixed: ${lineText.substring(0, 40)}...`);
+                hlog('Log entry fixed');
             }
         }
         await sleep(1000);
@@ -675,7 +679,7 @@
             return {success:solved === true, verifyClaim:solved === 'verify-claim'};
         }
         diag('attempt.start', 'Starting Daily Ops attempt', {
-            url: location.href,
+            origin: location.origin,
             tabBar: tabBarSnapshot(),
             dailyComponents: dailyComponentSnapshot()
         });
@@ -737,19 +741,12 @@
             solved = false;
         }
 
-        if (puzzle === 'log') return {success:solved === true, verifyClaim:solved === 'verify-claim'};
-        // Verify success by checking for .result-title.success
-        const resultTitle = document.querySelector('.result-title');
-        if (resultTitle && resultTitle.classList.contains('success')) {
-            return { success: true };
-        }
-
-        return { success: solved === true, abort: false };
+        return {success:solved === true, verifyClaim:solved === 'verify-claim'};
     }
 
     async function run() {
         diag('solver.start', 'Solver started — full automation mode', {
-            url: location.href,
+            origin: location.origin,
             maxAttempts: MAX_ATTEMPTS,
             tabBar: tabBarSnapshot(),
             dailyComponents: dailyComponentSnapshot()
@@ -775,7 +772,7 @@
             }
 
             if (result.verifyClaim) {
-                hlog('Submitted log check; verifying the Daily claim', 'info', 'claim.verify');
+                hlog('Submitted Daily task; verifying the claim', 'info', 'claim.verify');
                 if (masterAllowed()) window.postMessage({type:'COR3_DAILY_HACK_RUN_FINISHED',lifecycleTicket,success:false,reason:'verify_claim'}, location.origin);
                 cleanup();
                 return;
@@ -783,9 +780,9 @@
             if (result.success) {
                 hlog('✅ Daily hack completed successfully!', 'success');
                 // Keep the persistent toggle enabled and let the scheduler pick the next check.
-                if (masterAllowed()) window.postMessage({ type: 'COR3_DAILY_HACK_RUN_FINISHED', lifecycleTicket, success: true, reason: 'success' }, '*');
+                if (masterAllowed()) window.postMessage({ type: 'COR3_DAILY_HACK_RUN_FINISHED', lifecycleTicket, success: true, reason: 'success' }, location.origin);
                 // Refresh daily ops data so UI reflects completion
-                if (masterAllowed()) window.postMessage({ type: 'COR3_DAILY_HACK_REFRESH', lifecycleTicket }, '*');
+                if (masterAllowed()) window.postMessage({ type: 'COR3_DAILY_HACK_REFRESH', lifecycleTicket }, location.origin);
                 cleanup();
                 return;
             }
@@ -797,7 +794,7 @@
 
         // All attempts failed — keep the persistent toggle enabled and retry later.
         hlog(`Daily hack failed after ${MAX_ATTEMPTS} attempts — will retry later`, 'error');
-        if (masterAllowed()) window.postMessage({ type: 'COR3_DAILY_HACK_RUN_FINISHED', lifecycleTicket, success: false, reason: 'attempts_exhausted' }, '*');
+        if (masterAllowed()) window.postMessage({ type: 'COR3_DAILY_HACK_RUN_FINISHED', lifecycleTicket, success: false, reason: 'attempts_exhausted' }, location.origin);
         cleanup();
     }
 

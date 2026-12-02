@@ -48,6 +48,7 @@ export interface DroneDataCachePort {
 
 export class DroneDataCacheStore implements DroneDataCachePort {
     private memory: DroneCacheEntry | null = null;
+    private writeQueue: Promise<void> = Promise.resolve();
     private readonly repository: VersionedRepository<DroneCacheEntry>;
 
     constructor(area: StorageArea) {
@@ -64,18 +65,32 @@ export class DroneDataCacheStore implements DroneDataCachePort {
     }
 
     async get(): Promise<DroneState | null> {
-        // The persisted schema intentionally stores only the stable fields;
-        // repairSecondsRemaining is a transient value, so the cast is safe.
-        if (this.memory) return this.memory.value as DroneState;
-        const stored = await this.repository.get();
-        if (!stored) return null;
-        this.memory = stored;
-        return stored.value as DroneState;
+        const stored = this.memory ?? await this.repository.get();
+        this.memory ??= stored;
+        if (!this.memory) return null;
+        const { drone, batteryRestoreSeconds, ...value } = this.memory.value;
+        return {
+            ...value,
+            drone: drone ? { ...drone, repairSecondsRemaining: null } : null,
+            ...(batteryRestoreSeconds !== undefined ? { batteryRestoreSeconds } : {}),
+        };
     }
 
-    async set(value: DroneState): Promise<void> {
-        const entry = stateSchema.parse({ at: Date.now(), value });
-        this.memory = entry;
-        await this.repository.set(entry);
+    set(value: DroneState): Promise<void> {
+        const { drone } = value;
+        let stableDrone = null;
+        if (drone) {
+            const { repairSecondsRemaining: _remaining, ...details } = drone;
+            stableDrone = details;
+        }
+        const run = async (): Promise<void> => {
+            const entry = { at: Date.now(), value: { ...value, drone: stableDrone } };
+            const valid = stateSchema.parse(entry);
+            await this.repository.set(valid);
+            this.memory = valid;
+        };
+        const next = this.writeQueue.then(run);
+        this.writeQueue = next.catch(() => {});
+        return next;
     }
 }

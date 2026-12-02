@@ -555,14 +555,14 @@ export function AutoExpeditionCard({
                                     {dronePhase === 'maintenance' ? (
                                         <p class="v2-stage-note">
                                             {drone.drone?.repairSecondsRemaining !== null && drone.drone?.repairSecondsRemaining !== undefined
-                                                ? tr('Repair ready in {time}', { time: formatRemaining(new Date(now + drone.drone.repairSecondsRemaining * 1000).toISOString(), now) })
+                                                ? tr('Repair ready in {time}', { time: formatRemaining(now + drone.drone.repairSecondsRemaining * 1000, now) })
                                                 : tr('Waiting for repair')}
                                         </p>
                                     ) : null}
                                     {dronePhase === 'charging' ? (
                                         <p class="v2-stage-note">
                                             {droneNextAvailableAt !== null
-                                                ? tr('Next sortie in {time}', { time: formatRemaining(new Date(droneNextAvailableAt).toISOString(), now) })
+                                                ? tr('Next sortie in {time}', { time: formatRemaining(droneNextAvailableAt, now) })
                                                 : tr('Waiting for battery')}
                                             {droneTargetMission ? ` · ${droneTargetMission.name}` : ''}
                                         </p>

@@ -678,9 +678,9 @@ function inspectDownloaded(input,job,refs={}){
     found=result(files.filter(x=>stems.has(x.name.replace(/\.[^.]+$/,'').toLowerCase())&&compatible(x)),'stem');if(found)return found;
     // A late unrelated file-update cannot override explicit task identity.
     if(ids.length||names.length)return {file:null,reason:normalized.length?'unmatched':'empty',count:normalized.length};
-    // Without task identity use only one unambiguous, format-compatible candidate.
-    candidates=files.filter(x=>expected&&extensionOf(x.name)&&matchesTargetValue(extensionOf(x.name),expected)&&(x.isEncrypted||x.isNew||cipherTypes.has(extensionOf(x.name).toLowerCase())));
-    return result(candidates,'unique-format')||{file:null,reason:normalized.length?'unmatched':'empty',count:normalized.length};
+    // Without task identity, require a scoped task update as well as a matching format.
+    candidates=files.filter(x=>x.id===refs.fileId&&x.name===refs.fileName&&expected&&extensionOf(x.name)&&matchesTargetValue(extensionOf(x.name),expected)&&(x.isEncrypted||x.isNew||cipherTypes.has(extensionOf(x.name).toLowerCase())));
+    return result(candidates,'event')||{file:null,reason:normalized.length?'unmatched':'empty',count:normalized.length};
 }
 function selectDownloaded(files,job,refs={}){return inspectDownloaded(files,job,refs).file;}
 function targetMatches(loadout,hardware,softwareIds){
@@ -734,7 +734,7 @@ function executeOwned(hardware,softwareIds,ports){
             if(reply?.error)throw Error('LOADOUT_APPLY_FAILED: '+String(reply.error.message||reply.error.kind||'game-error').slice(0,160));
             if(!reply?.data)throw Error('LOADOUT_APPLY_UNCONFIRMED');
             const step=steps[i],actual=reply.data;
-            const observed=step.cmd==='loadout.equip.hardware'?Object.values(actual.equippedHardware||{}).some(x=>x?.id===step.id):
+            const observed=step.cmd==='loadout.equip.hardware'?actual.equippedHardware?.[step.slot]?.id===step.id:
                 (actual.equippedSoftware||[]).some(x=>x.id===step.id)===(step.cmd==='loadout.equip.software');
             if(!observed)throw Error('LOADOUT_STEP_UNCONFIRMED');
             if(i<steps.length-1)await ports.sleep(500);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { DRONE_EXPEDITION_PROFILE, droneRefreshDelayMs } from '../../../application/popup/catalog.js';
 import type { AutoDroneStatus, PopupPortal } from '../../../application/popup/portal.js';
 import type { DroneState } from '../../../domains/drone/model.js';
@@ -30,16 +30,26 @@ export interface DroneStatus {
 export function useDrone(portal: PopupPortal, deps: DroneDeps): DroneStatus {
     const { activePage, expeditionPanelOpen, reloadSettings } = deps;
     const [drone, setDrone] = useState<DroneState | null>(null);
-    const [droneBusy, setDroneBusy] = useState(false);
+    const [droneActionBusy, setDroneBusy] = useState(false);
+    const [droneViewBusy, setDroneViewBusy] = useState(false);
+    const droneViewRevision = useRef(0);
+    const droneStatusRevision = useRef(0);
     const [autoDrone, setAutoDrone] = useState<AutoDroneStatus | null>(null);
     const [autoDroneInterval, setAutoDroneInterval] = useState(5);
 
     const loadDrone = useCallback(async (): Promise<DroneState | null> => {
-        setDroneBusy(true);
-        const response = await portal.droneView();
-        if (response.ok) setDrone(response.value);
-        setDroneBusy(false);
-        return response.ok ? response.value : null;
+        const revision = ++droneViewRevision.current;
+        setDroneViewBusy(true);
+        try {
+            const response = await portal.droneView();
+            if (revision !== droneViewRevision.current || !response.ok) return null;
+            setDrone(response.value);
+            return response.value;
+        } catch {
+            return null;
+        } finally {
+            if (revision === droneViewRevision.current) setDroneViewBusy(false);
+        }
     }, [portal]);
 
     const autoRunDrone = useCallback(async () => {
@@ -50,8 +60,9 @@ export function useDrone(portal: PopupPortal, deps: DroneDeps): DroneStatus {
     }, [portal, loadDrone]);
 
     const loadAutoDrone = useCallback(async () => {
-        const response = await portal.autoDroneStatus();
-        if (response.ok) {
+        const revision = ++droneStatusRevision.current;
+        const response = await portal.autoDroneStatus().catch(() => null);
+        if (revision === droneStatusRevision.current && response?.ok) {
             setAutoDrone(response.value);
             setAutoDroneInterval(response.value.intervalMinutes);
         }
@@ -59,6 +70,10 @@ export function useDrone(portal: PopupPortal, deps: DroneDeps): DroneStatus {
 
     useEffect(() => {
         void loadAutoDrone();
+        return () => {
+            droneViewRevision.current += 1;
+            droneStatusRevision.current += 1;
+        };
     }, [loadAutoDrone]);
 
     const toggleAutoDrone = useCallback(async (): Promise<string | null> => {
@@ -78,5 +93,5 @@ export function useDrone(portal: PopupPortal, deps: DroneDeps): DroneStatus {
             : 60_000;
     }, { enabled: activePage === 'automation' && expeditionPanelOpen });
 
-    return { drone, droneBusy, autoDrone, loadDrone, autoRunDrone, loadAutoDrone, toggleAutoDrone };
+    return { drone, droneBusy: droneActionBusy || droneViewBusy, autoDrone, loadDrone, autoRunDrone, loadAutoDrone, toggleAutoDrone };
 }

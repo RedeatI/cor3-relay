@@ -20,7 +20,7 @@ export interface VersionedRepositoryOptions<T> {
 }
 
 /**
- * The envelope is parsed separately from the payload so a future schema can
+ * The envelope is parsed separately from the payload so a newer schema can
  * migrate the inner data instead of discarding the whole record.
  */
 const envelopeSchema = z.object({
@@ -47,8 +47,10 @@ export class VersionedRepository<T> {
             if (envelope.data.schemaVersion === this.options.schemaVersion) {
                 return this.parseData(envelope.data.data);
             }
-            const migrated = this.options.migrate?.(envelope.data.data, envelope.data.schemaVersion);
-            if (migrated !== null && migrated !== undefined) return migrated;
+            if (envelope.data.schemaVersion < this.options.schemaVersion) {
+                const migrated = this.options.migrate?.(envelope.data.data, envelope.data.schemaVersion);
+                if (migrated !== null && migrated !== undefined) return migrated;
+            }
             this.logger?.warn('storage', 'Ignoring incompatible storage schema', {
                 key: this.options.key,
                 expected: this.options.schemaVersion,

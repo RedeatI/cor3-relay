@@ -1,7 +1,7 @@
 import type { NetworkSnapshot } from '../../domains/network/model.js';
 import type { GameError } from '../game/ports.js';
 import type { Clock } from '../../kernel/clock.js';
-import { ok, type Result } from '../../kernel/result.js';
+import { err, ok, type Result } from '../../kernel/result.js';
 
 export interface NetworkSnapshotSource {
     getSnapshot(): Promise<Result<NetworkSnapshot, GameError>>;
@@ -25,6 +25,9 @@ const DEFAULT_FALLBACK_MAX_AGE_MS = 30 * 60_000;
 
 export class NetworkSnapshotService {
     private cached: CacheEntry | null = null;
+    private generation = 0;
+    private nextRefresh = 0;
+    private lastAcceptedRefresh = 0;
     private lastWarning: { readonly key: string; readonly at: number } | null = null;
     private readonly ttlMs: number;
     private readonly fallbackMaxAgeMs: number;
@@ -43,13 +46,21 @@ export class NetworkSnapshotService {
     }
 
     async get(force = false): Promise<Result<NetworkSnapshot, GameError>> {
-        const now = this.clock.now();
-        if (!force && this.cached && now - this.cached.fetchedAt < this.ttlMs) {
+        const cachedAge = this.cached ? this.clock.now() - this.cached.fetchedAt : null;
+        if (!force && this.cached && cachedAge !== null && cachedAge >= 0 && cachedAge < this.ttlMs) {
             return ok(this.cached.snapshot);
         }
+        const generation = this.generation;
+        const refresh = ++this.nextRefresh;
         const result = await this.source.getSnapshot();
+        if (generation !== this.generation) {
+            return err({ code: 'GAME_MAP_INVALIDATED', message: 'The network map was invalidated during refresh' });
+        }
+        const now = this.clock.now();
         if (result.ok) {
+            if (this.cached && refresh < this.lastAcceptedRefresh) return ok(this.cached.snapshot);
             this.cached = { snapshot: result.value, fetchedAt: now };
+            this.lastAcceptedRefresh = refresh;
             this.lastWarning = null;
             if (this.onUpdate) {
                 try {
@@ -60,11 +71,15 @@ export class NetworkSnapshotService {
                     });
                 }
             }
-            return result;
+            if (generation !== this.generation) {
+                return err({ code: 'GAME_MAP_INVALIDATED', message: 'The network map was invalidated during refresh' });
+            }
+            return ok(this.cached?.snapshot ?? result.value);
         }
         const cacheAgeMs = this.cached ? now - this.cached.snapshot.capturedAt : null;
         const usableCache = this.cached !== null
             && cacheAgeMs !== null
+            && cacheAgeMs >= 0
             && cacheAgeMs <= this.fallbackMaxAgeMs;
         const key = `${result.error.code}:${result.error.message}`;
         if (!this.lastWarning || this.lastWarning.key !== key || now - this.lastWarning.at >= 30_000) {
@@ -88,11 +103,14 @@ export class NetworkSnapshotService {
 
     /** Restore the last known good map after a service-worker restart. */
     hydrate(snapshot: NetworkSnapshot): void {
+        if (this.generation !== 0 || this.cached) return;
         this.cached = { snapshot, fetchedAt: snapshot.capturedAt };
     }
 
     invalidate(): void {
+        this.generation += 1;
         this.cached = null;
+        this.lastWarning = null;
     }
 
     getCached(): NetworkSnapshot | null {

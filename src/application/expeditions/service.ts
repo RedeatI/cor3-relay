@@ -33,17 +33,18 @@ export interface ExpeditionLaunchConfig {
     readonly hasInsurance: boolean;
 }
 
-function numberFrom(value: unknown, keys: readonly string[]): number | null {
+function numberFrom(value: unknown, keys: readonly string[], nonnegative = false): number | null {
     if (!value || typeof value !== 'object') return null;
     const queue: unknown[] = [value];
     const seen = new Set<unknown>();
-    while (queue.length > 0) {
-        const current = queue.shift();
+    for (let index = 0; index < queue.length; index++) {
+        const current = queue[index];
         if (!current || typeof current !== 'object' || seen.has(current)) continue;
         seen.add(current);
         for (const key of keys) {
+            if (!Object.hasOwn(current, key)) continue;
             const candidate = (current as Record<string, unknown>)[key];
-            if (typeof candidate === 'number' && Number.isFinite(candidate)) return candidate;
+            if (typeof candidate === 'number' && Number.isFinite(candidate) && (!nonnegative || candidate >= 0)) return candidate;
         }
         for (const nested of Object.values(current)) {
             if (nested && typeof nested === 'object') queue.push(nested);
@@ -59,9 +60,9 @@ function numberFrom(value: unknown, keys: readonly string[]): number | null {
  * depth.
  */
 export function totalCostInfo(value: unknown): { readonly total: number | null; readonly explicit: boolean } {
-    const explicit = numberFrom(value, ['totalCost', 'total_cost', 'totalPrice', 'total_price']);
+    const explicit = numberFrom(value, ['totalCost', 'total_cost', 'totalPrice', 'total_price'], true);
     if (explicit !== null) return { total: explicit, explicit: true };
-    const fallback = numberFrom(value, ['cost', 'price']);
+    const fallback = numberFrom(value, ['cost', 'price'], true);
     return { total: fallback, explicit: false };
 }
 
@@ -228,7 +229,18 @@ export class ExpeditionService {
     async readyExpeditions(marketId: string): Promise<Result<readonly ActiveExpedition[], { readonly code: string; readonly message: string }>> {
         const overview = await this.overview(marketId, { includeMercenaries: false, includeConfig: false });
         if (!overview.ok) return overview;
-        return ok([...overview.value.active, ...overview.value.archived].filter(isExpeditionReady));
+        const ready = new Map<string, ActiveExpedition>();
+        const claimed = new Set<string>();
+        for (const entry of [...overview.value.active, ...overview.value.archived]) {
+            if (!entry.id) continue;
+            if (entry.status.trim().toUpperCase() === 'CLAIMED') {
+                claimed.add(entry.id);
+                ready.delete(entry.id);
+            } else if (!claimed.has(entry.id) && isExpeditionReady(entry)) {
+                ready.set(entry.id, entry);
+            }
+        }
+        return ok([...ready.values()]);
     }
 
     async openContainer(expeditionId: string): Promise<Result<void, { readonly code: string; readonly message: string }>> {

@@ -4,6 +4,10 @@
   const DEFAULT_MAX_MERC_COST = 15000, DEFAULT_REPAIR_DURABILITY = 60, DEFAULT_LOW_BATTERY = 30;
   const DEFAULT_LOOT_WEIGHT = 1, DEFAULT_RISK_WEIGHT = -5;
   const MANUAL_FALLBACK_WARNING = "Pinned mercenary unavailable under current rules; using automatic selection.";
+  const goals = globalThis.Cor3ExpeditionGoals;
+  function own(record, key) {
+    return record && Object.hasOwn(record, key) ? record[key] : null;
+  }
   function bool(value, fallback) {
     return typeof value === "boolean" ? value : fallback;
   }
@@ -20,11 +24,13 @@
   function normalizeMercPriority(raw) {
     const s = raw || {};
     return {
+      goal: goals?.normalize(s.goal) ?? "default",
       autoChooseMerc: bool(s.autoChooseMerc, false),
       // false = existing 4-tier policy
       autoChooseUsolFirst: bool(s.autoChooseUsolFirst, true),
       // true = existing USOL preference
       ignoreEliteMerc: bool(s.ignoreEliteMerc, false),
+      smartBudgetEnabled: bool(s.smartBudgetEnabled, false),
       applyMercCostLimiter: bool(s.applyMercCostLimiter, false),
       maxMercCost: intInRange(s.maxMercCost, DEFAULT_MAX_MERC_COST, 0, 999999),
       mercenaryId: idOrNull(s.mercenaryId),
@@ -50,6 +56,7 @@
   function normalizeDronePriority(raw) {
     const s = raw || {};
     return {
+      goal: goals?.normalize(s.goal) ?? "default",
       // These two gates are read by the content side as `=== false`, so a
       // missing value MUST normalize to true — otherwise the popup renders
       // them unchecked and writes back false on the next settings change.
@@ -81,61 +88,97 @@
   function nameOf(merc) {
     return String(merc.callsign || merc.name || "");
   }
-  function compareDefault(a, b, configs, p) {
-    const eliteA = a._isElite ? 0 : 1;
-    const eliteB = b._isElite ? 0 : 1;
-    if (eliteA !== eliteB) return eliteA - eliteB;
-    if (p.autoChooseUsolFirst) {
-      const marketA = a._market === "usol" ? 0 : 1;
-      const marketB = b._market === "usol" ? 0 : 1;
-      if (marketA !== marketB) return marketA - marketB;
+  function compareMerc(a, b, policy, quote) {
+    const left = a.merc, right = b.merc;
+    if (!policy.autoChooseMerc) {
+      const elite = Number(!!right._isElite) - Number(!!left._isElite);
+      if (elite) return elite;
     }
-    const costA = finiteOr(globalThis.Cor3ExpeditionCost?.totalCostInfo(configs[a.id]).total??configs[a.id].totalCost, Infinity);
-    const costB = finiteOr(globalThis.Cor3ExpeditionCost?.totalCostInfo(configs[b.id]).total??configs[b.id].totalCost, Infinity);
-    if (costA !== costB) return costA - costB;
-    const riskA = finiteOr(configs[a.id].riskScore, 0);
-    const riskB = finiteOr(configs[b.id].riskScore, 0);
-    if (riskA !== riskB) return riskA - riskB;
-    return nameOf(a).localeCompare(nameOf(b));
-  }
-  function compareCheapest(a, b, configs, p) {
-    if (p.autoChooseUsolFirst) {
-      const marketA = a._market === "usol" ? 0 : 1;
-      const marketB = b._market === "usol" ? 0 : 1;
-      if (marketA !== marketB) return marketA - marketB;
+    if (policy.autoChooseUsolFirst) {
+      const market = Number(right._market === "usol") - Number(left._market === "usol");
+      if (market) return market;
     }
-    const costA = finiteOr(globalThis.Cor3ExpeditionCost?.totalCostInfo(configs[a.id]).total??configs[a.id].totalCost, Infinity);
-    const costB = finiteOr(globalThis.Cor3ExpeditionCost?.totalCostInfo(configs[b.id]).total??configs[b.id].totalCost, Infinity);
+    const costA = quote(a).total ?? Infinity;
+    const costB = quote(b).total ?? Infinity;
     if (costA !== costB) return costA - costB;
-    const riskA = finiteOr(configs[a.id].riskScore, 0);
-    const riskB = finiteOr(configs[b.id].riskScore, 0);
+    const riskA = finiteOr(own(a.config, "riskScore"), 0);
+    const riskB = finiteOr(own(b.config, "riskScore"), 0);
     if (riskA !== riskB) return riskA - riskB;
-    return nameOf(a).localeCompare(nameOf(b));
+    return nameOf(left).localeCompare(nameOf(right));
   }
-  function selectMercenary(allMercs, configs, rawPriority) {
+  function bestBy(candidates, compare) {
+    let best = null;
+    for (const candidate of candidates) {
+      if (best === null || compare(candidate, best) < 0) best = candidate;
+    }
+    return best;
+  }
+  function balanceBudget(policy, credits) {
+    const reserve = policy.pauseBelowCredits ? policy.minCredits : 0;
+    if (!policy.smartBudgetEnabled && reserve === 0) return null;
+    if (!Number.isSafeInteger(credits) || credits < 0) return {reason:'credit-unknown'};
+    if (credits < reserve) return {reason:'credit-floor'};
+    const spendable = credits - reserve;
+    const cap = policy.smartBudgetEnabled ? globalThis.Cor3ExpeditionCost?.smartSpendableLimit?.(spendable) : spendable;
+    if (!Number.isSafeInteger(cap)) return {reason:'credit-unknown'};
+    return {reserve,maxTotalCost:policy.applyMercCostLimiter ? Math.min(cap,policy.maxMercCost) : cap};
+  }
+  function mercLaunchBudget(rawPriority, credits) {
+    return balanceBudget(normalizeMercPriority(rawPriority), credits);
+  }
+  function selectMercenary(allMercs, configs, rawPriority, credits) {
     const p = normalizeMercPriority(rawPriority);
+    const budget = balanceBudget(p,credits);
+    if (budget?.reason) return {id:null,merc:null,reason:budget.reason,warning:''};
+    const maxTotalCost = budget?.maxTotalCost ?? (p.applyMercCostLimiter?p.maxMercCost:null);
     const quotes = configs || {};
     const list = Array.isArray(allMercs) ? allMercs : [];
-    let available = list.filter((m) => m && m.status === "AVAILABLE" && quotes[m.id]);
-    if (p.ignoreEliteMerc) available = available.filter((m) => !m._isElite);
-    if (p.applyMercCostLimiter) available = available.filter(m => {
-      const quote = globalThis.Cor3ExpeditionCost?.totalCostInfo(quotes[m.id])||{total:quotes[m.id].totalCost,explicit:true};
-      const cost = quote.explicit?quote.total:null;
-      return cost != null && cost !== "" && Number.isFinite(Number(cost)) && Number(cost) <= p.maxMercCost;
-    });
-    if (p.locationConfigId) available = available.filter(m => !m._locationUnavailable);
-    const pinned = p.mercenaryId && available.find(m => m.id === p.mercenaryId);
-    if (pinned) return { id: pinned.id, merc: pinned, reason: "manual", warning: "" };
-    const warning = p.mercenaryId ? MANUAL_FALLBACK_WARNING : "";
-    if (available.length === 0) {
-      return { id: null, merc: null, reason: "no-candidate", warning };
+    const quoteMemo = new Map();
+    const quoteKey = merc => merc._quoteKey || merc.id;
+    function quote({ config, merc }) {
+      const key = quoteKey(merc);
+      if (!quoteMemo.has(key)) {
+        const cost = globalThis.Cor3ExpeditionCost?.totalCostInfo(config);
+        if (cost) {
+          quoteMemo.set(key, cost);
+        } else {
+          const raw = own(config, "totalCost");
+          const total = typeof raw === "number" || typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+          const explicit = Number.isFinite(total) && total >= 0;
+          quoteMemo.set(key, { total: explicit ? total : null, explicit });
+        }
+      }
+      return quoteMemo.get(key);
     }
-    const sorted = available.slice();
-    sorted.sort(p.autoChooseMerc ? (a, b) => compareCheapest(a, b, quotes, p) : (a, b) => compareDefault(a, b, quotes, p));
+    const available = [];
+    for (const merc of list) {
+      if (!merc || merc.status !== "AVAILABLE" || typeof merc.id !== "string" || !merc.id || !Object.hasOwn(quotes, quoteKey(merc))) continue;
+      if ((p.ignoreEliteMerc && merc._isElite) || (p.locationConfigId && merc._locationUnavailable)) continue;
+      const config = quotes[quoteKey(merc)];
+      if (!config || typeof config !== "object") continue;
+      const candidate = { merc, config };
+      if (maxTotalCost !== null) {
+        const cost = quote(candidate);
+        if (!cost.explicit || cost.total > maxTotalCost) continue;
+      }
+      if (merc.id === p.mercenaryId) return { id: merc.id, merc, reason: "manual", warning: "" };
+      available.push(candidate);
+    }
+    const warning = p.mercenaryId ? MANUAL_FALLBACK_WARNING : "";
+    if (available.length === 0) return { id: null, merc: null, reason: "no-candidate", warning };
+    const compare = (a, b) => compareMerc(a, b, p, quote);
+    const preferred = goals?.select(p.goal, available, candidate => {
+      if (p.goal === "fast" || p.goal === "low-risk") return {
+        duration: own(candidate.config, "durationSeconds"), risk: own(candidate.config, "riskScore")
+      };
+      const cost = quote(candidate);
+      return { cost: cost.explicit ? cost.total : null };
+    }, compare);
+    const winner = (preferred ?? bestBy(available, compare)).merc;
     return {
-      id: sorted[0].id,
-      merc: sorted[0],
-      reason: p.autoChooseMerc ? "cheapest" : "default",
+      id: winner.id,
+      merc: winner,
+      reason: preferred ? "goal-" + p.goal : p.autoChooseMerc ? "cheapest" : "default",
       warning
     };
   }
@@ -145,37 +188,55 @@
       _risk: loc.baseRisk || 0
     });
   }
+  function comparePayableDrone(left, right) {
+    return left.cost - right.cost ||
+      (left.risk ?? 0) - (right.risk ?? 0) ||
+      (left.duration ?? 0) - (right.duration ?? 0);
+  }
   function pickDroneMission(options, rawPriority) {
     const p = normalizeDronePriority(rawPriority);
     if (!options || !Array.isArray(options.locations) || options.locations.length === 0) return null;
     if (!p.autoChooseLocation && p.locationConfigId) {
       const loc = options.locations.find(l => l?.id === p.locationConfigId);
       if (!loc || !Array.isArray(loc.missions) || loc.missions.length === 0) return null;
-      const mission = p.missionId ? loc.missions.find(m => m?.id === p.missionId) : loc.missions[0];
+      const mission = p.missionId ? loc.missions.find(m => m?.id === p.missionId) : loc.missions.find(m => typeof m?.id === "string" && m.id);
       return mission ? buildDroneCandidate(mission, loc) : null;
     }
-    let best = null;
+    const rawBattery = own(options.battery, "current");
+    const battery = p.goal === "default" ? null : goals.amount(rawBattery);
+    let best = null, lowestVerifiedCost = null;
+    const payable = [];
     for (const loc of options.locations) {
-      for (const m of loc.missions || []) {
-        const cand = buildDroneCandidate(m, loc);
+      if (typeof loc?.id !== "string" || !loc.id || !Array.isArray(loc.missions)) continue;
+      for (const mission of loc.missions) {
+        if (typeof mission?.id !== "string" || !mission.id) continue;
+        if (battery !== null) {
+          const cost = goals.amount(own(mission, "batteryCost"));
+          if (cost === null) continue;
+          const row = { mission, loc, cost, risk: goals.amount(own(loc, "baseRisk")), duration: goals.amount(own(mission, "durationSeconds")) };
+          if (cost <= battery) payable.push(row);
+          else if (!lowestVerifiedCost || comparePayableDrone(row, lowestVerifiedCost) < 0) lowestVerifiedCost = row;
+          continue;
+        }
         if (!best) {
-          best = cand;
+          best = { mission, loc };
           continue;
         }
-        const cCost = cand.batteryCost || 0;
-        const bCost = best.batteryCost || 0;
-        if (cCost !== bCost) {
-          if (cCost < bCost) best = cand;
-          continue;
-        }
-        if (cand._risk !== best._risk) {
-          if (cand._risk < best._risk) best = cand;
-          continue;
-        }
-        if ((cand.durationSeconds || 0) < (best.durationSeconds || 0)) best = cand;
+        const cost = mission.batteryCost || 0, bestCost = best.mission.batteryCost || 0;
+        const risk = loc.baseRisk || 0, bestRisk = best.loc.baseRisk || 0;
+        if (cost !== bestCost ? cost < bestCost : risk !== bestRisk ? risk < bestRisk :
+          (mission.durationSeconds || 0) < (best.mission.durationSeconds || 0)) best = { mission, loc };
       }
     }
-    return best;
+    if (battery === null) return best ? buildDroneCandidate(best.mission, best.loc) : null;
+    if (payable.length === 0) {
+      // The existing recharge check uses numeric battery readings. Unknown costs cannot prove a payable option.
+      return lowestVerifiedCost && typeof rawBattery === "number" ? buildDroneCandidate(lowestVerifiedCost.mission, lowestVerifiedCost.loc) : null;
+    }
+    const preferred = goals.select(p.goal, payable, row => row, comparePayableDrone);
+    const chosen = preferred ?? bestBy(payable, comparePayableDrone);
+    const candidate = buildDroneCandidate(chosen.mission, chosen.loc);
+    return preferred ? { ...candidate, selectionGoal: p.goal } : candidate;
   }
   function shouldWaitForFullCharge(battery, rawPriority) {
     const p = normalizeDronePriority(rawPriority);
@@ -213,7 +274,7 @@
   }
   function hasDispatchConstraints(raw) {
     const p = normalizeMercPriority(raw);
-    return !!(p.locationConfigId || p.mercenaryId || p.ignoreEliteMerc || p.applyMercCostLimiter || p.pauseBelowCredits);
+    return !!(p.locationConfigId || p.mercenaryId || p.ignoreEliteMerc || p.smartBudgetEnabled || p.applyMercCostLimiter || p.pauseBelowCredits || p.goal !== "default");
   }
-  globalThis.Cor3ExpeditionPriority = Object.freeze({normalizeMercPriority, normalizeDronePriority, normalizeDecisionPriority, selectExpeditionLocation, selectMercenary, pickDroneMission, shouldWaitForFullCharge, droneNeedsRepair, resolveDecisionOverrides, shouldPauseForCredits, hasDispatchConstraints});
+  globalThis.Cor3ExpeditionPriority = Object.freeze({normalizeMercPriority, normalizeDronePriority, normalizeDecisionPriority, selectExpeditionLocation, selectMercenary, pickDroneMission, shouldWaitForFullCharge, droneNeedsRepair, resolveDecisionOverrides, shouldPauseForCredits, mercLaunchBudget, hasDispatchConstraints});
 })();

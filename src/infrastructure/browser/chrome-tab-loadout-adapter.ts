@@ -9,7 +9,7 @@ import { loadStaticCatalog } from './static-catalog.js';
 import { mergeCatalogs } from '../../application/catalog/catalog.js';
 
 export class ChromeTabLoadoutAdapter implements LoadoutRuntimePort, LoadoutApplyPort {
-    private pendingGet: Promise<Result<LoadoutRuntime, GameError>> | null = null;
+    private readonly pendingGet = new Map<number, Promise<Result<LoadoutRuntime, GameError>>>();
 
     constructor(
         private readonly tabs: TabMessagePort,
@@ -21,18 +21,17 @@ export class ChromeTabLoadoutAdapter implements LoadoutRuntimePort, LoadoutApply
      * automations asking for the loadout at the same time used to fail with
      * "Request already pending: loadout:get.options"; share the in-flight read.
      */
-    get(): Promise<Result<LoadoutRuntime, GameError>> {
-        if (this.pendingGet) return this.pendingGet;
-        const pending = this.read();
-        this.pendingGet = pending;
-        return pending.finally(() => {
-            if (this.pendingGet === pending) this.pendingGet = null;
-        });
-    }
-
-    private async read(): Promise<Result<LoadoutRuntime, GameError>> {
+    async get(): Promise<Result<LoadoutRuntime, GameError>> {
         const tabId = await this.tabs.findCor3Tab();
         if (tabId === null) return err({ code: 'NO_COR3_TAB', message: 'No cor3.gg tab found' });
+        const existing = this.pendingGet.get(tabId);
+        if (existing) return existing;
+        const pending = this.read(tabId).finally(() => this.pendingGet.delete(tabId));
+        this.pendingGet.set(tabId, pending);
+        return pending;
+    }
+
+    private async read(tabId: number): Promise<Result<LoadoutRuntime, GameError>> {
         try {
             const response = await this.tabs.send(tabId, { type: 'V2_LOADOUT_GET' });
             const result = unwrapTabResult(response, { code: 'LOADOUT_COMMAND_FAILED', message: 'Loadout command failed' });

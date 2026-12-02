@@ -38,4 +38,26 @@ describe('ChromeTabLoadoutAdapter', () => {
         expect(await adapter.equipSoftware('sw1')).toEqual({ ok: true, value: undefined });
         expect(sent).toEqual([{ type: 'V2_EQUIP_SOFTWARE', moduleConfigId: 'sw1' }]);
     });
+    it('does not borrow a paused loadout response from a different tab', async () => {
+        let tab = 1;
+        let finishRead!: (value: unknown) => void;
+        const held = new Promise<unknown>((resolve) => { finishRead = resolve; });
+        const sent: number[] = [];
+        const adapter = new ChromeTabLoadoutAdapter({
+            findCor3Tab: async () => tab,
+            send: async (id) => {
+                sent.push(id);
+                return id === 1 ? held : { ok: true, value: { ...rawLoadout, equippedSoftware: [] } };
+            },
+        });
+        const first = adapter.get();
+        await Promise.resolve();
+        tab = 2;
+        const second = adapter.get();
+        await Promise.resolve();
+        finishRead({ ok: true, value: rawLoadout });
+        await expect(second).resolves.toMatchObject({ ok: true, value: { inventory: { equippedSoftwareIds: [] } } });
+        await expect(first).resolves.toMatchObject({ ok: true, value: { inventory: { equippedSoftwareIds: ['sw1'] } } });
+        expect(sent).toEqual([1, 2]);
+    });
 });

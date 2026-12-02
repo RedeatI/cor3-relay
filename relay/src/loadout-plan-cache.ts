@@ -20,10 +20,23 @@ function fingerprint(loadout: ReturnType<typeof loadoutSchema.parse>, candidates
     let invalid = false;
     const numeric = (value: unknown) => { if (value == null) return null; if (typeof value !== 'number' || !Number.isFinite(value)) invalid = true; return value; };
     const strings = (value: unknown) => { if (value == null) return null; if (!Array.isArray(value) || value.some(x=>typeof x!=='string')) invalid = true; return value; };
+    const abilityFields = (value: unknown) => {
+        const ability = record(value);
+        return [ability.type, numeric(ability.minPower), numeric(ability.maxPower), list(ability.power).map(numeric),
+            strings(ability.fileTypes), strings(ability.serverTypes)];
+    };
+    const candidateRows = Array.isArray(candidates) ? candidates.map(value => {
+        const candidate = record(value);
+        return [record(candidate.sw).id ?? candidate.id, abilityFields(candidate.spec)] as const;
+    }) : null;
+    if (candidateRows) {
+        const ids = candidateRows.map(([id]) => id);
+        if (ids.some(id => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) return null;
+    }
     const payload = [generation, hardware.map(value => { const item=record(value),specs=record(item.specs);return [item.id,item.slot,item.category,specKeys.map(key=>numeric(specs[key]))]; }), software.map(value => {
         const item=record(value),consuming=record(item.consuming),abilities=Array.isArray(item.abilities)?item.abilities:Array.isArray(item.specs)?item.specs:item.specs?[item.specs]:[];
-        return [item.id, resources.map(key=>{const values=consuming[key];if(values==null)return null;if(!Array.isArray(values)){invalid=true;return null;}return values.map(numeric);}), abilities.map(value=>{const ability=record(value);return [ability.type,numeric(ability.minPower),numeric(ability.maxPower),list(ability.power).map(numeric),strings(ability.fileTypes),strings(ability.serverTypes)];})];
-    }), Object.entries(record(loadout.equippedHardware)).map(([slot,value])=>[slot,record(value).id]), list(loadout.equippedSoftware).map(value=>record(value).id), Array.isArray(candidates)?candidates.map(value=>record(record(value).sw).id ?? record(value).id):null];
+        return [item.id, resources.map(key=>{const values=consuming[key];if(values==null)return null;if(!Array.isArray(values)){invalid=true;return null;}return values.map(numeric);}), abilities.map(abilityFields)];
+    }), Object.entries(record(loadout.equippedHardware)).map(([slot,value])=>[slot,record(value).id]), list(loadout.equippedSoftware).map(value=>record(value).id), candidateRows];
     if (invalid) return null;
     try { const text=JSON.stringify(payload);return text.length<=65536?text:null; } catch { return null; }
 }

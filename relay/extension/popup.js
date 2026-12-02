@@ -8,417 +8,28 @@
     return pending;
   }
   // src/popup/i18n.js
-  var _lang = globalThis.Cor3UiLanguage?.get() || "en";
-  var _listeners = /* @__PURE__ */ new Set();
-  var _observer = null;
-  var _translating = false;
-  var STATIC_ZH = {
-    // Section / panel titles
-    "Pinned Timers": "\u56FA\u5B9A\u8BA1\u65F6\u5668",
-    "\u{1F4CC} Pinned Timers": "\u{1F4CC} \u56FA\u5B9A\u8BA1\u65F6\u5668",
-    "Automation/QoL Toggles": "\u81EA\u52A8\u5316/\u4FBF\u5229\u5F00\u5173",
-    "Hack Automation Toggles": "\u7834\u89E3\u81EA\u52A8\u5316\u5F00\u5173",
-    "Objective Automation Toggles": "\u76EE\u6807\u81EA\u52A8\u5316\u5F00\u5173",
-    "QoL Toggles": "\u4FBF\u5229\u5F00\u5173",
-    "Info Panel Toggles": "\u4FE1\u606F\u9762\u677F\u5F00\u5173",
-    "Daily Ops": "\u6BCF\u65E5\u884C\u52A8",
-    "\u{1F4C5} Daily Ops": "\u{1F4C5} \u6BCF\u65E5\u884C\u52A8",
-    "Markets": "\u5E02\u573A",
-    "\u{1F3EA} Markets": "\u{1F3EA} \u5E02\u573A",
-    "Expeditions": "\u8FDC\u5F81",
-    "Inventory": "\u4ED3\u5E93",
-    "Loadout": "\u914D\u88C5",
-    "\u{1F5A5}\uFE0F Loadout": "\u{1F5A5}\uFE0F \u914D\u88C5",
-    "Hardwares": "\u786C\u4EF6",
-    "\u2699\uFE0F Hardwares": "\u2699\uFE0F \u786C\u4EF6",
-    "Softwares": "\u8F6F\u4EF6",
-    "\u{1F4BE} Softwares": "\u{1F4BE} \u8F6F\u4EF6",
-    "System Overview": "\u7CFB\u7EDF\u6982\u89C8",
-    "\u{1F4CA} System Overview": "\u{1F4CA} \u7CFB\u7EDF\u6982\u89C8",
-    "Status: Ready": "\u72B6\u6001\uFF1A\u5C31\u7EEA",
-    "Show toggles \u25BE": "\u5C55\u5F00\u5F00\u5173 \u25BE",
-    "Hide toggles \u25B4": "\u6536\u8D77\u5F00\u5173 \u25B4",
-    // Toggle labels
-    "Helper-Only Mode": "\u4EC5\u8F85\u52A9\u6A21\u5F0F",
-    "\u{1F6E1}\uFE0F Helper-Only Mode": "\u{1F6E1}\uFE0F \u4EC5\u8F85\u52A9\u6A21\u5F0F",
-    "(hides automation)": "\uFF08\u9690\u85CF\u81EA\u52A8\u5316\uFF09",
-    "Auto Decrypt Hacking": "\u81EA\u52A8\u89E3\u5BC6\u7834\u89E3",
-    "Auto ICE Wall Hacking": "\u81EA\u52A8 ICE Wall \u7834\u89E3",
-    "Auto Simple Decrypt Hacking": "\u81EA\u52A8\u7B80\u5355\u89E3\u5BC6\u7834\u89E3",
-    "Auto Daily Hacking": "\u81EA\u52A8\u6BCF\u65E5\u7834\u89E3",
-    "Auto Job Solver UI": "\u81EA\u52A8\u4EFB\u52A1\u6C42\u89E3\u5668\u754C\u9762",
-    "\u{1F916} Auto Job Solver UI": "\u{1F916} \u81EA\u52A8\u4EFB\u52A1\u6C42\u89E3\u5668\u754C\u9762",
-    "Auto Valuable Seller UI": "\u81EA\u52A8\u8D35\u91CD\u7269\u54C1\u51FA\u552E\u754C\u9762",
-    "\u{1F48E} Auto Valuable Seller UI": "\u{1F48E} \u81EA\u52A8\u8D35\u91CD\u7269\u54C1\u51FA\u552E\u754C\u9762",
-    "Auto Update Markets": "\u81EA\u52A8\u5237\u65B0\u5E02\u573A",
-    "Auto Cleanup Failed Jobs": "\u81EA\u52A8\u6E05\u7406\u5931\u8D25\u4EFB\u52A1",
-    "Auto NPC Chat": "\u81EA\u52A8 NPC \u5BF9\u8BDD",
-    "Auto Chat Log": "\u81EA\u52A8\u5BF9\u8BDD\u65E5\u5FD7",
-    "No auto chat activity yet.": "\u6682\u65E0\u81EA\u52A8\u5BF9\u8BDD\u8BB0\u5F55\u3002",
-    "endpoint switched": "\u5DF2\u5207\u6362\u8282\u70B9",
-    "endpoint already": "\u5DF2\u5728\u76EE\u6807\u8282\u70B9",
-    "endpoint failed": "\u8282\u70B9\u5207\u6362\u5931\u8D25",
-    "Secret Link/Server Finder": "\u9690\u85CF\u8FDE\u63A5/\u670D\u52A1\u5668\u67E5\u627E",
-    "\u{1F50D} Secret Link/Server Finder": "\u{1F50D} \u9690\u85CF\u8FDE\u63A5/\u670D\u52A1\u5668\u67E5\u627E",
-    "Disable Desktop Glitch/Wave": "\u7981\u7528\u684C\u9762\u6545\u969C/\u6CE2\u7EB9",
-    "\u{1F3A8} Disable Desktop Glitch/Wave": "\u{1F3A8} \u7981\u7528\u684C\u9762\u6545\u969C/\u6CE2\u7EB9",
-    "Disable Network Fog": "\u7981\u7528\u7F51\u7EDC\u8FF7\u96FE",
-    "\u{1F3A8} Disable Network Fog": "\u{1F3A8} \u7981\u7528\u7F51\u7EDC\u8FF7\u96FE",
-    "Move Notifications To Left": "\u901A\u77E5\u79FB\u52A8\u5230\u5DE6\u4FA7",
-    "\u{1F4CC} Move Notifications To Left": "\u{1F4CC} \u901A\u77E5\u79FB\u52A8\u5230\u5DE6\u4FA7",
-    // Status / common
-    "Off": "\u5173\u95ED",
-    "On": "\u5F00\u542F",
-    "Active": "\u8FD0\u884C\u4E2D",
-    "Inactive": "\u672A\u8FD0\u884C",
-    "Running": "\u8FD0\u884C\u4E2D",
-    "Paused": "\u5DF2\u6682\u505C",
-    "Ready": "\u5C31\u7EEA",
-    "Loading...": "\u52A0\u8F7D\u4E2D...",
-    "Loading\u2026": "\u52A0\u8F7D\u4E2D\u2026",
-    "Claimed": "\u5DF2\u9886\u53D6",
-    "Unclaimed": "\u672A\u9886\u53D6",
-    "Claim": "\u9886\u53D6",
-    "Save": "\u4FDD\u5B58",
-    "Cancel": "\u53D6\u6D88",
-    "Insurance:": "\u4FDD\u9669\uFF1A",
-    "Yes": "\u662F",
-    "No": "\u5426",
-    "Pending": "\u5F85\u5904\u7406",
-    "Resolved": "\u5DF2\u5904\u7406",
-    "AUTO-RESOLVED": "\u81EA\u52A8\u5904\u7406",
-    "RESOLVED": "\u5DF2\u5904\u7406",
-    "PENDING": "\u5F85\u5904\u7406",
-    "No data": "\u6682\u65E0\u6570\u636E",
-    "AVAILABLE": "\u53EF\u7528",
-    "RESTING": "\u4F11\u606F\u4E2D",
-    "IN_PROGRESS": "\u8FDB\u884C\u4E2D",
-    "PREPARING": "\u51C6\u5907\u4E2D",
-    "RUNNING": "\u8FDB\u884C\u4E2D",
-    "COMPLETED": "\u5DF2\u5B8C\u6210",
-    "FAILED": "\u5931\u8D25",
-    "ARCHIVED": "\u5DF2\u5F52\u6863",
-    "FULL_SUCCESS": "\u5B8C\u5168\u6210\u529F",
-    "PARTIAL_SUCCESS": "\u90E8\u5206\u6210\u529F",
-    "FAILURE": "\u5931\u8D25",
-    "SUCCESS": "\u6210\u529F",
-    "DEATH": "\u6B7B\u4EA1",
-    "DAMAGED": "\u635F\u574F",
-    "SEVERELY_DAMAGED": "\u4E25\u91CD\u635F\u574F",
-    "DESTROYED": "\u5DF2\u6467\u6BC1",
-    "No active expeditions.": "\u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u8FDC\u5F81\u3002",
-    "No pending decisions found.": "\u6CA1\u6709\u5F85\u5904\u7406\u7684\u51B3\u7B56\u3002",
-    "No expedition data yet.": "\u6682\u65E0\u8FDC\u5F81\u6570\u636E\u3002",
-    "Loading expedition data...": "\u6B63\u5728\u52A0\u8F7D\u8FDC\u5F81\u6570\u636E...",
-    "No archived expeditions found.": "\u6CA1\u6709\u5DF2\u5F52\u6863\u7684\u8FDC\u5F81\u3002",
-    "Loading archived expeditions...": "\u6B63\u5728\u52A0\u8F7D\u5DF2\u5F52\u6863\u8FDC\u5F81...",
-    "No mercenaries found.": "\u6CA1\u6709\u53EF\u7528\u96C7\u4F63\u5175\u3002",
-    "Loading mercenaries...": "\u6B63\u5728\u52A0\u8F7D\u96C7\u4F63\u5175...",
-    "Waiting for mercenary data...": "\u6B63\u5728\u7B49\u5F85\u96C7\u4F63\u5175\u6570\u636E...",
-    "No drone data yet. Click \u{1F504} to refresh.": "\u6682\u65E0\u65E0\u4EBA\u673A\u6570\u636E\uFF0C\u70B9\u51FB \u{1F504} \u5237\u65B0\u3002",
-    "No active drone mission.": "\u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u65E0\u4EBA\u673A\u4EFB\u52A1\u3002",
-    "No active mission decisions.": "\u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u4EFB\u52A1\u51B3\u7B56\u3002",
-    "No archived drone missions found.": "\u6CA1\u6709\u5DF2\u5F52\u6863\u7684\u65E0\u4EBA\u673A\u4EFB\u52A1\u3002",
-    "Requesting drone data...": "\u6B63\u5728\u8BF7\u6C42\u65E0\u4EBA\u673A\u6570\u636E...",
-    "Loading archived drone missions...": "\u6B63\u5728\u52A0\u8F7D\u5DF2\u5F52\u6863\u7684\u65E0\u4EBA\u673A\u4EFB\u52A1...",
-    "No items found.": "\u6CA1\u6709\u7269\u54C1\u3002",
-    "Loading inventory...": "\u6B63\u5728\u52A0\u8F7D\u4ED3\u5E93...",
-    "Requesting inventory from server...": "\u6B63\u5728\u4ECE\u670D\u52A1\u5668\u8BF7\u6C42\u4ED3\u5E93\u6570\u636E...",
-    "No loadout data yet": "\u6682\u65E0\u914D\u88C5\u6570\u636E",
-    "No data yet": "\u6682\u65E0\u6570\u636E",
-    // Market labels / job reset
-    "Market-1 Jobs Reset": "\u5E02\u573A-1 \u4EFB\u52A1\u91CD\u7F6E",
-    "Market-2 Jobs Reset": "\u5E02\u573A-2 \u4EFB\u52A1\u91CD\u7F6E",
-    "Market-3 Jobs Reset": "\u5E02\u573A-3 \u4EFB\u52A1\u91CD\u7F6E",
-    "Market-4 Jobs Reset": "\u5E02\u573A-4 \u4EFB\u52A1\u91CD\u7F6E",
-    "Credits": "\u4FE1\u7528\u70B9",
-    "Jobs": "\u4EFB\u52A1",
-    "Items": "\u7269\u54C1",
-    "Lots": "\u6302\u5355",
-    "Next reset": "\u4E0B\u6B21\u91CD\u7F6E",
-    "Jobs Reset": "\u4EFB\u52A1\u91CD\u7F6E",
-    // Inventory / sorting
-    "Rarity": "\u7A00\u6709\u5EA6",
-    "Tag": "\u6807\u7B7E",
-    "Sell": "\u51FA\u552E",
-    "Sort": "\u6574\u7406",
-    "Smart Sort": "\u667A\u80FD\u6574\u7406",
-    "Compact Sort": "\u7D27\u51D1\u6574\u7406",
-    "Sell Price": "\u51FA\u552E\u4EF7\u683C",
-    "Total Value": "\u603B\u4EF7\u503C",
-    // Auto Job Solver / Auto Valuable Seller UI
-    "\u{1F916} Auto Job Solver": "\u{1F916} \u81EA\u52A8\u4EFB\u52A1\u6C42\u89E3\u5668",
-    "\u25B6 Start Auto Jobs": "\u25B6 \u5F00\u59CB\u81EA\u52A8\u4EFB\u52A1",
-    "\u25A0 Stop Auto Jobs": "\u25A0 \u505C\u6B62\u81EA\u52A8\u4EFB\u52A1",
-    "\u{1F504} Auto Finish All Jobs": "\u{1F504} \u81ea\u52a8\u5b8c\u6210\u6240\u6709\u4efb\u52a1",
-    "\u{1F3AF} Auto Finish All \u2014 Job Types": "\u{1F3AF} \u81EA\u52A8\u5B8C\u6210 \u2014 \u4EFB\u52A1\u7C7B\u578B",
-    "Select All Types": "\u5168\u9009\u7C7B\u578B",
-    "Only new market jobs are filtered; taken jobs always run. No selection = all types.": "\u4EC5\u7B5B\u9009\u5E02\u573A\u65B0\u4EFB\u52A1\uFF0C\u5DF2\u63A5\u4EFB\u52A1\u7167\u5E38\u5B8C\u6210\uFF1B\u672A\u52FE\u9009\u4EFB\u4F55\u7C7B\u578B\u65F6\u6309\u5168\u90E8\u7C7B\u578B\u6267\u884C\u3002",
-    "\u{1F5A5}\uFE0F Debug Console": "\u{1F5A5}\uFE0F \u8C03\u8BD5\u63A7\u5236\u53F0",
-    "Logs": "\u65E5\u5FD7",
-    "Loading job data...": "\u6B63\u5728\u52A0\u8F7D\u4EFB\u52A1\u6570\u636E...",
-    "No job data yet.": "\u6682\u65E0\u4EFB\u52A1\u6570\u636E\u3002",
-    "No logs yet.": "\u6682\u65E0\u65E5\u5FD7\u3002",
-    "All jobs completed or expired.": "\u6240\u6709\u4EFB\u52A1\u5DF2\u5B8C\u6210\u6216\u5DF2\u8FC7\u671F\u3002",
-    "Refreshing (sequential)...": "\u6B63\u5728\u4F9D\u6B21\u5237\u65B0...",
-    "\u{1F48E} Auto Valuable Seller": "\u{1F48E} \u81EA\u52A8\u8D35\u91CD\u7269\u54C1\u51FA\u552E",
-    "Servers": "\u670D\u52A1\u5668",
-    "Downloads": "\u4E0B\u8F7D",
-    "Maintenance": "\u7EF4\u62A4",
-    "\u25B6 Start Valuable Seller": "\u25B6 \u5F00\u59CB\u81EA\u52A8\u51FA\u552E",
-    "\u25B6 Start Valuable Search": "\u25B6 \u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1",
-    'No valuable data yet. Click "Start Valuable Search" to scan servers.': "\u6682\u65E0\u8D35\u91CD\u7269\u54C1\u6570\u636E\u3002\u70B9\u51FB\u201C\u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1\u201D\u626B\u63CF\u670D\u52A1\u5668\u3002",
-    'No download data yet. Click "Start Valuable Search" to scan.': "\u6682\u65E0\u4E0B\u8F7D\u6570\u636E\u3002\u70B9\u51FB\u201C\u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1\u201D\u626B\u63CF\u3002",
-    'Run "Start Valuable Search" to see the maintenance status of servers. If no servers are shown after the search, there is no upcoming or active maintenance.': "\u8FD0\u884C\u201C\u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1\u201D\u4EE5\u67E5\u770B\u670D\u52A1\u5668\u7EF4\u62A4\u72B6\u6001\u3002\u5982\u679C\u641C\u7D22\u540E\u6CA1\u6709\u663E\u793A\u670D\u52A1\u5668\uFF0C\u5219\u6CA1\u6709\u5373\u5C06\u8FDB\u884C\u6216\u6B63\u5728\u8FDB\u884C\u7684\u7EF4\u62A4\u3002",
-    // Version / updates
-    "Check for Updates": "\u68C0\u67E5\u66F4\u65B0",
-    "You're up to date!": "\u5DF2\u662F\u6700\u65B0\u7248\u672C\uFF01",
-    "Updates detected:": "\u68C0\u6D4B\u5230\u66F4\u65B0\uFF1A",
-    "Download from GitHub": "\u4ECE GitHub \u4E0B\u8F7D"
-  };
-  var ERROR_ZH = {
-    "Unknown error": "\u672A\u77E5\u9519\u8BEF",
-    "unknown error": "\u672A\u77E5\u9519\u8BEF",
-    "IP already exists on server": "\u8BE5 IP \u5DF2\u5B58\u5728\u4E8E\u670D\u52A1\u5668",
-    "Server IP limit reached": "\u670D\u52A1\u5668 IP \u6570\u91CF\u5DF2\u8FBE\u4E0A\u9650",
-    "No path to server (unreachable)": "\u65E0\u6CD5\u5230\u8FBE\u670D\u52A1\u5668\uFF08\u4E0D\u53EF\u8FBE\uFF09",
-    "Server is in maintenance": "\u670D\u52A1\u5668\u7EF4\u62A4\u4E2D",
-    "Missing required software": "\u7F3A\u5C11\u6240\u9700\u8F6F\u4EF6",
-    "Not enough hack power": "\u7834\u89E3\u7B97\u529B\u4E0D\u8DB3",
-    "No hacking software": "\u6CA1\u6709\u7834\u89E3\u8F6F\u4EF6",
-    "Cannot read SAI file": "\u65E0\u6CD5\u8BFB\u53D6 SAI \u6587\u4EF6",
-    "Access token expired or invalid": "\u8BBF\u95EE\u4EE4\u724C\u8FC7\u671F\u6216\u65E0\u6548",
-    "Session token expired": "\u4F1A\u8BDD\u4EE4\u724C\u5DF2\u8FC7\u671F",
-    "Job already taken previously": "\u4EFB\u52A1\u5DF2\u88AB\u63A5\u53D6",
-    "Job no longer available": "\u4EFB\u52A1\u5DF2\u4E0D\u53EF\u7528",
-    "Job has expired": "\u4EFB\u52A1\u5DF2\u8FC7\u671F",
-    "Job conditions not met": "\u4EFB\u52A1\u6761\u4EF6\u672A\u6EE1\u8DB3",
-    "File not found on server": "\u670D\u52A1\u5668\u4E0A\u627E\u4E0D\u5230\u6587\u4EF6",
-    "Log not found on server": "\u670D\u52A1\u5668\u4E0A\u627E\u4E0D\u5230\u65E5\u5FD7",
-    "Access denied to server": "\u670D\u52A1\u5668\u8BBF\u95EE\u88AB\u62D2\u7EDD",
-    "Rate limited \u2014 too many requests": "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u5DF2\u88AB\u9650\u6D41",
-    "File not found on server/folder": "\u670D\u52A1\u5668/\u6587\u4EF6\u5939\u4E2D\u627E\u4E0D\u5230\u6587\u4EF6",
-    "Market not reachable": "\u5E02\u573A\u4E0D\u53EF\u8FBE",
-    "Unable to decrypt that file extension. Please install the appropriate decryption software": "\u65E0\u6CD5\u89E3\u5BC6\u8BE5\u6587\u4EF6\u6269\u5C55\u540D\uFF0C\u8BF7\u5B89\u88C5\u76F8\u5E94\u7684\u89E3\u5BC6\u8F6F\u4EF6",
-    "Insufficient decrypt power for this file": "\u8BE5\u6587\u4EF6\u89E3\u5BC6\u7B97\u529B\u4E0D\u8DB3",
-    "File is already decrypted": "\u6587\u4EF6\u5DF2\u89E3\u5BC6",
-    "Job is not available (stale data)": "\u4EFB\u52A1\u4E0D\u53EF\u7528\uFF08\u6570\u636E\u8FC7\u671F\uFF09",
-    "No cor3.gg tab": "\u672A\u627E\u5230 cor3.gg \u6807\u7B7E\u9875",
-    "Insufficient credits to launch expedition": "\u4FE1\u7528\u70B9\u4E0D\u8DB3\uFF0C\u65E0\u6CD5\u6D3E\u9063\u8FDC\u5F81",
-    "Insufficient credits to open reward container. Auto-send disabled.": "\u4FE1\u7528\u70B9\u4E0D\u8DB3\uFF0C\u65E0\u6CD5\u5F00\u542F\u5956\u52B1\u5BB9\u5668\u3002\u81EA\u52A8\u6D3E\u9063\u5DF2\u7981\u7528\u3002",
-    "Auto expedition paused: automatic mercenary selection returned no mercenary.": "\u81EA\u52A8\u8FDC\u5F81\u5DF2\u6682\u505C\uFF1A\u81EA\u52A8\u9009\u62E9\u672A\u8FD4\u56DE\u53EF\u7528\u96C7\u4F63\u5175\u3002",
-    "Auto expedition paused: the selected expedition location is missing zone/goal config.": "\u81EA\u52A8\u8FDC\u5F81\u5DF2\u6682\u505C\uFF1A\u6240\u9009\u8FDC\u5F81\u5730\u70B9\u7F3A\u5C11\u533A\u57DF/\u76EE\u6807\u914D\u7F6E\u3002",
-    "Auto expedition paused: stash is full. Clear stash space, then turn Auto expedition off and on to resume.": "\u81EA\u52A8\u8FDC\u5F81\u5DF2\u6682\u505C\uFF1A\u4ED3\u5E93\u5DF2\u6EE1\u3002\u8BF7\u6E05\u7406\u4ED3\u5E93\u7A7A\u95F4\uFF0C\u7136\u540E\u5173\u95ED\u518D\u5F00\u542F\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u4EE5\u6062\u590D\u3002",
-    "Auto expedition paused: not enough credits. Earn credits, then turn Auto expedition off and on to resume.": "\u81EA\u52A8\u8FDC\u5F81\u5DF2\u6682\u505C\uFF1A\u4FE1\u7528\u70B9\u4E0D\u8DB3\u3002\u8BF7\u83B7\u53D6\u66F4\u591A\u4FE1\u7528\u70B9\uFF0C\u7136\u540E\u5173\u95ED\u518D\u5F00\u542F\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u4EE5\u6062\u590D\u3002",
-    "Auto drone paused. Re-enable Auto expedition to resume.": "\u81EA\u52A8\u65E0\u4EBA\u673A\u5DF2\u6682\u505C\u3002\u8BF7\u91CD\u65B0\u542F\u7528\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u4EE5\u6062\u590D\u3002",
-    "Drone is destroyed \u2014 auto-drone paused. Repair or replace the drone.": "\u65E0\u4EBA\u673A\u5DF2\u6467\u6BC1\u2014\u2014\u81EA\u52A8\u8FDC\u5F81\u5DF2\u6682\u505C\u3002\u8BF7\u7EF4\u4FEE\u6216\u66F4\u6362\u65E0\u4EBA\u673A\u3002"
-  };
-  var ERROR_PHRASES_ZH = [
-    ["Auto expedition paused:", "\u81EA\u52A8\u8FDC\u5F81\u5DF2\u6682\u505C\uFF1A"],
-    ["no available mercenary with expedition data. All candidates may be resting or missing configure data.", "\u6CA1\u6709\u53EF\u7528\u4E14\u5DF2\u83B7\u53D6\u8FDC\u5F81\u6570\u636E\u7684\u96C7\u4F63\u5175\u3002\u6240\u6709\u5019\u9009\u53EF\u80FD\u90FD\u5728\u4F11\u606F\u6216\u7F3A\u5C11\u914D\u7F6E\u6570\u636E\u3002"],
-    [" USOL market is unreachable.", " USOL \u5E02\u573A\u4E0D\u53EF\u8FBE\u3002"],
-    ["selected mercenary is no longer available (status: ", "\u6240\u9009\u96C7\u4F63\u5175\u5DF2\u4E0D\u53EF\u7528\uFF08\u72B6\u6001\uFF1A"],
-    ["no expedition config available for ", "\u6CA1\u6709\u53EF\u7528\u7684\u8FDC\u5F81\u914D\u7F6E\uFF1A"],
-    ["Failed to open reward container: ", "\u5F00\u542F\u5956\u52B1\u5BB9\u5668\u5931\u8D25\uFF1A"],
-    ["Mercenary not available after ", "\u96C7\u4F63\u5175\u4E0D\u53EF\u7528\uFF0C\u5DF2\u91CD\u8BD5 "],
-    [" retries. Merc data may be stale.", " \u6B21\u3002\u96C7\u4F63\u5175\u6570\u636E\u53EF\u80FD\u5DF2\u8FC7\u671F\u3002"],
-    ["Expedition action still in progress \u2014 retrying shortly\u2026", "\u8FDC\u5F81\u64CD\u4F5C\u4ECD\u5728\u5904\u7406\u4E2D\u2014\u2014\u7A0D\u540E\u91CD\u8BD5\u2026"],
-    ["Turn Auto expedition off and on to retry.", "\u8BF7\u5173\u95ED\u518D\u5F00\u542F\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u4EE5\u91CD\u8BD5\u3002"],
-    ["stash is full. Clear stash space, then turn Auto expedition off and on to resume.", "\u4ED3\u5E93\u5DF2\u6EE1\u3002\u8BF7\u6E05\u7406\u4ED3\u5E93\u7A7A\u95F4\uFF0C\u7136\u540E\u5173\u95ED\u518D\u5F00\u542F\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u4EE5\u6062\u590D\u3002"],
-    ["not enough credits. Earn credits, then turn Auto expedition off and on to resume.", "\u4FE1\u7528\u70B9\u4E0D\u8DB3\u3002\u8BF7\u83B7\u53D6\u66F4\u591A\u4FE1\u7528\u70B9\uFF0C\u7136\u540E\u5173\u95ED\u518D\u5F00\u542F\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u4EE5\u6062\u590D\u3002"],
-    ["Rate limited \u2014 retrying in ", "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\u2014\u2014\u6B63\u5728\u91CD\u8BD5\uFF1A"],
-    ["Rate limited \u2014 auto-dispatch disabled after ", "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\u2014\u2014\u81EA\u52A8\u8FDC\u5F81\u5DF2\u7981\u7528\uFF0C\u91CD\u8BD5\u6B21\u6570\uFF1A"],
-    [" retries. Re-enable to resume.", " \u6B21\u3002\u91CD\u65B0\u542F\u7528\u540E\u7EE7\u7EED\u3002"],
-    ["Drone repair failed: ", "\u65E0\u4EBA\u673A\u7EF4\u4FEE\u5931\u8D25\uFF1A"],
-    ["Drone launch failed: ", "\u65E0\u4EBA\u673A\u6D3E\u9063\u5931\u8D25\uFF1A"],
-    ["Drone claim failed: ", "\u65E0\u4EBA\u673A\u9886\u53D6\u5931\u8D25\uFF1A"],
-    ["Drone ", "\u65E0\u4EBA\u673A "],
-    [" deferred (", " \u64CD\u4F5C\u5EF6\u8FDF\uFF08"],
-    [") \u2014 retrying\u2026", "\uFF09\u2014\u2014 \u6B63\u5728\u91CD\u8BD5\u2026"],
-    ["Auto-send disabled.", "\u81EA\u52A8\u6D3E\u9063\u5DF2\u7981\u7528\u3002"]
-  ];
+  const popupLanguage = globalThis.Cor3UiLanguage;
   function translateErrorText(text) {
-    if (_lang !== "zh" || text == null) return text == null ? "" : String(text);
-    let out = String(text);
-    if (ERROR_ZH[out]) return ERROR_ZH[out];
-    for (const [en, zh] of ERROR_PHRASES_ZH) {
-      if (out.indexOf(en) !== -1) out = out.split(en).join(zh);
-    }
-    return out;
+    return text == null ? "" : String(text);
   }
-  var PHRASE_ZH = [
-    ["Battery Cost:", "\u7535\u91CF\u6D88\u8017\uFF1A"],
-    ["Total Cost:", "\u603B\u8D39\u7528\uFF1A"],
-    ["Open Cost:", "\u5F00\u542F\u8D39\u7528\uFF1A"],
-    ["Sell Price:", "\u51FA\u552E\u4EF7\u683C\uFF1A"],
-    ["Next Task:", "\u4E0B\u4E00\u4EFB\u52A1\uFF1A"],
-    ["Next reset:", "\u4E0B\u6B21\u91CD\u7F6E\uFF1A"],
-    ["Grace period ends:", "\u5BBD\u9650\u671F\u7ED3\u675F\uFF1A"],
-    ["Remaining:", "\u5269\u4F59\uFF1A"],
-    ["Deadline:", "\u622A\u6B62\u65F6\u95F4\uFF1A"],
-    ["Expires in:", "\u5269\u4F59\u65F6\u95F4\uFF1A"],
-    ["Task:", "\u4EFB\u52A1\uFF1A"],
-    ["Claimed:", "\u5DF2\u9886\u53D6\uFF1A"],
-    ["Streak:", "\u8FDE\u7EED\u5929\u6570\uFF1A"],
-    ["Difficulty:", "\u96BE\u5EA6\uFF1A"],
-    ["Bonus:", "\u5956\u52B1\uFF1A"],
-    ["Reward:", "\u5956\u52B1\uFF1A"],
-    ["Credits:", "\u4FE1\u7528\u70B9\uFF1A"],
-    ["Jobs:", "\u4EFB\u52A1\uFF1A"],
-    ["Items:", "\u7269\u54C1\uFF1A"],
-    ["Lots:", "\u6302\u5355\uFF1A"],
-    ["Status:", "\u72B6\u6001\uFF1A"],
-    ["Location:", "\u5730\u70B9\uFF1A"],
-    ["Mission:", "\u4EFB\u52A1\uFF1A"],
-    ["Risk:", "\u98CE\u9669\uFF1A"],
-    ["Loot:", "\u6218\u5229\u54C1\uFF1A"],
-    ["Battery:", "\u7535\u91CF\uFF1A"],
-    ["Durability:", "\u8010\u4E45\uFF1A"],
-    ["Cost:", "\u8D39\u7528\uFF1A"]
-  ];
-  function translatePhrases(text) {
-    let out = text;
-    for (const [en, zh] of PHRASE_ZH) {
-      if (out.indexOf(en) !== -1) out = out.split(en).join(zh);
-    }
-    return out;
+  function popupMessage(key, values, english) {
+    return popupLanguage?.message?.(key, values) ?? english;
   }
-  function getUiLang() {
-    return _lang;
+  function setPopupMessage(node, key, values, english) {
+    if (!node) return;
+    if (popupLanguage?.setMessage) popupLanguage.setMessage(node, key, values);
+    else node.textContent = english;
   }
-  function t(en, zh) {
-    return _lang === "zh" ? zh : en;
+  function setPopupAttribute(node, attribute, key, values, english) {
+    if (popupLanguage?.setMessageAttribute) popupLanguage.setMessageAttribute(node, attribute, key, values);
+    else node.setAttribute(attribute, english);
   }
-  function translateStatus(text) {
-    if (_lang !== "zh" || text == null) return text;
-    return STATIC_ZH[String(text)] || String(text);
-  }
-  function marketLabel(name) {
-    if (name == null) return "";
-    const text = String(name);
-    if (_lang !== "zh") return text;
-    return text.replace(/\bMarkets\b/g, "\u5E02\u573A").replace(/\bMarket\b/g, "\u5E02\u573A");
+  function popupLocaleTag() {
+    return popupLanguage?.locale?.()?.formatTag ?? "en-US";
   }
   function onLangChange(fn) {
-    _listeners.add(fn);
-    return () => _listeners.delete(fn);
+    popupLanguage?.onChanged(fn);
   }
-  function applyStaticTranslations() {
-    document.querySelectorAll("[data-i18n-en]").forEach((el) => {
-      const text = _lang === "zh" ? el.dataset.i18nZh : el.dataset.i18nEn;
-      if (text != null) el.textContent = text;
-    });
-    document.querySelectorAll("[data-i18n-title-en]").forEach((el) => {
-      const text = _lang === "zh" ? el.dataset.i18nTitleZh : el.dataset.i18nTitleEn;
-      if (text != null) el.title = text;
-    });
-  }
-  function shouldSkipTextNode(node) {
-    const parent = node.parentElement;
-    if (!parent) return true;
-    if (parent.closest("script, style, [data-i18n-en]")) return true;
-    return false;
-  }
-  function translateTextNode(node) {
-    if (!node || node.nodeType !== Node.TEXT_NODE || shouldSkipTextNode(node)) return;
-    const current = node.nodeValue;
-    if (!node.__i18nOriginal || current !== node.__i18nOriginal && current !== node.__i18nLast) {
-      node.__i18nOriginal = current;
-    }
-    const original = node.__i18nOriginal;
-    const trimmed = original.trim();
-    if (!trimmed) return;
-    let translated = trimmed;
-    if (_lang === "zh") {
-      if (STATIC_ZH[trimmed] != null) {
-        translated = STATIC_ZH[trimmed];
-      } else {
-        translated = marketLabel(translatePhrases(trimmed));
-      }
-    }
-    const next = original.replace(trimmed, translated);
-    node.__i18nLast = next;
-    if (node.nodeValue !== next) node.nodeValue = next;
-  }
-  function translateTextIn(root) {
-    if (!root) return;
-    if (root.nodeType === Node.TEXT_NODE) {
-      translateTextNode(root);
-      return;
-    }
-    if (root.nodeType !== Node.ELEMENT_NODE && root.nodeType !== Node.DOCUMENT_NODE) return;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-    nodes.forEach(translateTextNode);
-  }
-  function installObserver() {
-    if (_observer || !document.body) return;
-    _observer = new MutationObserver((mutations) => {
-      if (_translating) return;
-      if (_lang !== "zh") return;
-      _translating = true;
-      for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          translateTextIn(node);
-        }
-      }
-      _translating = false;
-    });
-    _observer.observe(document.body, { childList: true, subtree: true });
-  }
-  function applyLangUi() {
-    document.documentElement.lang = _lang === "zh" ? "zh-CN" : "en";
-    if(globalThis.Cor3UiLanguage){_listeners.forEach(fn=>{try{fn(_lang);}catch{}});return;}
-    const btn = document.getElementById("langToggleBtn");
-    if (btn) btn.title = t("Language", "\u8BED\u8A00");
-    document.querySelectorAll("#langDropdown .theme-option").forEach((opt) => {
-      opt.classList.toggle("active", opt.dataset.lang === _lang);
-    });
-    applyStaticTranslations();
-    translateTextIn(document.body);
-    _listeners.forEach((fn) => {
-      try {
-        fn(_lang);
-      } catch (e) {
-      }
-    });
-  }
-  async function setLang(lang) {
-    if(globalThis.Cor3UiLanguage)return globalThis.Cor3UiLanguage.set(lang);
-    _lang = lang === "zh" ? "zh" : "en";
-    await Cor3CenterStore.set({ uiLang: _lang });
-    applyLangUi();
-  }
-  function setupLanguageDropdown() {
-    const btn = document.getElementById("langToggleBtn");
-    const dropdown = document.getElementById("langDropdown");
-    if (!btn || !dropdown) return;
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const themeDropdown2 = document.getElementById("themeDropdown");
-      if (themeDropdown2) themeDropdown2.classList.remove("open");
-      dropdown.classList.toggle("open");
-    });
-    dropdown.querySelectorAll(".theme-option").forEach((opt) => {
-      opt.addEventListener("click", (e) => {
-        e.stopPropagation();
-        dropdown.classList.remove("open");
-        setLang(opt.dataset.lang);
-      });
-    });
-    document.addEventListener("click", () => dropdown.classList.remove("open"));
-  }
-  function init() {
-    if(globalThis.Cor3UiLanguage){const service=globalThis.Cor3UiLanguage;const sync=()=>{_lang=service.get();applyLangUi();};service.onChanged(sync);void service.ready.then(sync);sync();return;}
-    setupLanguageDropdown();
-    installObserver();
-    Cor3CenterStore.get("uiLang", (data) => {
-      _lang = data && data.uiLang === "zh" ? "zh" : "en";
-      applyLangUi();
-    });
-  }
-  init();
 
   // src/popup/state.js
   var state = {
@@ -490,8 +101,6 @@
   });
   themeToggleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    const langDropdown = document.getElementById("langDropdown");
-    if (langDropdown) langDropdown.classList.remove("open");
     themeDropdown.classList.toggle("open");
   });
   themeOptions.forEach((opt) => {
@@ -512,28 +121,36 @@
   function formatTimeAgo(ts) {
     if (!ts) return "";
     const diff = Date.now() - ts;
-    if (diff < 6e4) return t("Updated just now", "\u521A\u521A\u66F4\u65B0");
+    if (diff < 6e4) return popupMessage("popup.updatedJustNow", undefined, "Updated just now");
     const mins = Math.floor(diff / 6e4);
-    if (mins < 60) return t(`Updated ${mins}m ago`, `\u66F4\u65B0\u4E8E ${mins} \u5206\u949F\u524D`);
+    if (mins < 60) return popupMessage("popup.updatedMinutesAgo", { minutes: mins }, `Updated ${mins}m ago`);
     const hrs = Math.floor(mins / 60);
     const remMins = mins % 60;
-    return t(`Updated ${hrs}h ${remMins}m ago`, `\u66F4\u65B0\u4E8E ${hrs} \u5C0F\u65F6 ${remMins} \u5206\u949F\u524D`);
+    return popupMessage("popup.updatedHoursMinutesAgo", { hours: hrs, minutes: remMins }, `Updated ${hrs}h ${remMins}m ago`);
   }
-  function showLastUpdated(el, tsKey) {
-    Cor3CenterStore.get(tsKey, (result) => {
-      const ts = result[tsKey];
-      el.textContent = ts ? formatTimeAgo(ts) : "";
-    });
+  function renderLastUpdated(element, timestamp) {
+    if (!element) return;
+    const label = timestamp ? formatTimeAgo(timestamp) : "";
+    setClockText(element, label);
   }
-  function formatTimeRemaining(dateStr) {
+  function setClockText(node, source) {
+    if (!node) return;
+    const language = globalThis.Cor3UiLanguage;
+    if (language?.setText) language.setText(node, source);
+    else if (node.textContent !== source) node.textContent = source;
+  }
+  function formatCompactCountdown(totalSec) {
+    const hours = Math.floor(totalSec / 3600);
+    const minutes = Math.floor(totalSec % 3600 / 60);
+    const seconds = totalSec % 60;
+    return popupMessage("popup.compactCountdown", { hours, minutes, seconds }, `${hours}h:${minutes}m:${seconds}s`);
+  }
+  function formatTimeRemaining(dateStr, now = Date.now()) {
     if (!dateStr) return "--";
-    const diff = new Date(dateStr).getTime() - Date.now();
-    if (diff <= 0) return "Expired";
-    const totalSec = Math.floor(diff / 1e3);
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor(totalSec % 3600 / 60);
-    const s = totalSec % 60;
-    return `${h}h:${m}m:${s}s`;
+    const diff = new Date(dateStr).getTime() - now;
+    if (!Number.isFinite(diff)) return "--";
+    if (diff <= 0) return popupMessage("popup.expired", {}, "Expired");
+    return formatCompactCountdown(Math.floor(diff / 1e3));
   }
   function humanDelay(min = 400, max = 900) {
     return new Promise((r) => setTimeout(r, min + Math.floor(Math.random() * (max - min))));
@@ -580,6 +197,7 @@
     const isSidePanel = params.get("mode") === "sidepanel";
     if (!isPopout && !isSidePanel) return;
     document.body.classList.add(isPopout ? "mode-popout" : "mode-sidepanel");
+    if (sidePanelBtn) sidePanelBtn.hidden = true;
     const mainView = document.getElementById("mainView");
     if (!mainView) return;
     function makeCard(elements) {
@@ -591,7 +209,6 @@
     const grid = document.createElement("div");
     grid.id = "popoutGrid";
     const headerRow = mainView.querySelector(".header-row");
-    const insertRef = headerRow ? headerRow.nextSibling : mainView.firstChild;
     const wrappedEls = /* @__PURE__ */ new Set();
     function addCard(elements) {
       if (!elements || elements.length === 0) return;
@@ -601,9 +218,8 @@
       grid.appendChild(card);
       for (const el of filtered) wrappedEls.add(el);
     }
-    const helperDiv = mainView.querySelector("#helperModeToggle")?.closest('div[style*="justify-content"]');
     const pinned = document.getElementById("pinnedTimersSection");
-    addCard([helperDiv, pinned].filter(Boolean));
+    addCard([pinned]);
     addCard([mainView.querySelector(".toggles-section")].filter(Boolean));
     addCard([document.getElementById("dailyOpsAutomationPanel")].filter(Boolean));
     addCard([document.getElementById("autoJobSolverSection")].filter(Boolean));
@@ -685,15 +301,25 @@
       card.appendChild(el);
       grid.appendChild(card);
     }
-    mainView.insertBefore(grid, insertRef);
+    if (headerRow) headerRow.after(grid);
+    else mainView.prepend(grid);
   })();
-  if (sidePanelBtn) {
-    sidePanelBtn.addEventListener("click", async () => {
+  if (sidePanelBtn && !sidePanelBtn.hidden) {
+    const panelStatus = document.getElementById("sidePanelStatus");
+    Cor3CenterUi.panelReady.then(available => {
+      sidePanelBtn.disabled = !available;
+      sidePanelBtn.hidden = !available;
+    });
+    sidePanelBtn.addEventListener("click", async event => {
+      if (!event.isTrusted || sidePanelBtn.disabled) return;
+      sidePanelBtn.disabled = true;
+      panelStatus.hidden = true;
       try {
-        await Cor3CenterUi.panel();
+        await Cor3CenterUi.panel(event);
         window.close();
-      } catch (e) {
-        document.getElementById("centerConnectionStatus").textContent = "侧栏未打开。请在当前游戏标签使用插件弹窗。";
+      } catch {
+        panelStatus.hidden = false;
+        sidePanelBtn.disabled = false;
       }
     });
   }
@@ -709,17 +335,35 @@
   var inventoryLastUpdated = document.getElementById("inventoryLastUpdated");
   var archivedExpLastUpdated = document.getElementById("archivedExpLastUpdated");
   var loadoutLastUpdated = document.getElementById("loadoutLastUpdated");
-  function refreshAllTimestamps() {
-    showLastUpdated(dailyLastUpdated, "dailyOpsUpdatedAt");
-    showLastUpdated(coreMarketLastUpdated, "marketDataUpdatedAt");
-    showLastUpdated(darkMarketLastUpdated, "darkMarketDataUpdatedAt");
-    showLastUpdated(soyuzMarketLastUpdated, "soyuzMarketDataUpdatedAt");
-    showLastUpdated(usolMarketLastUpdated, "usolMarketDataUpdatedAt");
-    showLastUpdated(expeditionLastUpdated, "expeditionsDataUpdatedAt");
-    showLastUpdated(personalDroneLastUpdated, "droneDataUpdatedAt");
-    if (inventoryLastUpdated) showLastUpdated(inventoryLastUpdated, "stashDataUpdatedAt");
-    if (archivedExpLastUpdated) showLastUpdated(archivedExpLastUpdated, "archivedExpeditionsUpdatedAt");
-    if (loadoutLastUpdated) showLastUpdated(loadoutLastUpdated, "loadoutUpdatedAt");
+  const timestamps = [
+    [dailyLastUpdated, "dailyOpsUpdatedAt"],
+    [coreMarketLastUpdated, "marketDataUpdatedAt"],
+    [darkMarketLastUpdated, "darkMarketDataUpdatedAt"],
+    [soyuzMarketLastUpdated, "soyuzMarketDataUpdatedAt"],
+    [usolMarketLastUpdated, "usolMarketDataUpdatedAt"],
+    [expeditionLastUpdated, "expeditionsDataUpdatedAt"],
+    [personalDroneLastUpdated, "droneDataUpdatedAt"],
+    [inventoryLastUpdated, "stashDataUpdatedAt"],
+    [archivedExpLastUpdated, "archivedExpeditionsUpdatedAt"],
+    [loadoutLastUpdated, "loadoutUpdatedAt"]
+  ].filter(([element]) => element);
+  const timestampKeys = timestamps.map(([, key]) => key);
+  let timestampRefreshRunning = false;
+  let timestampRefreshPending = false;
+  async function refreshAllTimestamps() {
+    timestampRefreshPending = true;
+    if (timestampRefreshRunning || !timestampKeys.length) return;
+    timestampRefreshRunning = true;
+    try {
+      await Promise.resolve();
+      while (timestampRefreshPending) {
+        timestampRefreshPending = false;
+        const data = await Cor3CenterStore.get(timestampKeys).catch(() => ({}));
+        for (const [element, key] of timestamps) renderLastUpdated(element, data[key]);
+      }
+    } finally {
+      timestampRefreshRunning = false;
+    }
   }
   onLangChange(() => refreshAllTimestamps());
 
@@ -752,18 +396,35 @@
   function _noData(...parts) {
     const d = document.createElement("div");
     d.className = "no-decisions";
-    parts.forEach((p, i) => {
+    parts.forEach(([key, fallback], i) => {
       if (i > 0) d.appendChild(document.createElement("br"));
-      d.appendChild(document.createTextNode(p));
+      const line = document.createElement("span");
+      setPopupMessage(line, key, undefined, fallback);
+      d.appendChild(line);
     });
     return d;
   }
   function _clearEl(el) {
     el.textContent = "";
   }
-  function _safeSetHtml(el, html) {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    el.replaceChildren(...doc.body.childNodes);
+  const markupEntities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  function _escapeMarkupValue(value) {
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return "";
+    return String(value).replace(/[&<>"']/g, character => markupEntities[character]);
+  }
+  function _gameImageUrl(value) {
+    return globalThis.Cor3LoadoutDetails?.imageUrl(value);
+  }
+  function _itemDescription(value) {
+    return typeof value === "string" && value
+      ? `<span data-language-raw>${_escapeMarkupValue(value)}</span>`
+      : '<span data-i18n-key="popup.noDescriptionAvailable">No description available.</span>';
+  }
+  function _setTrustedMarkup(element, markup) {
+    // Only extension templates and individual values escaped by _escapeMarkupValue go here.
+    const template = document.createElement("template");
+    template.innerHTML = markup;
+    element.replaceChildren(template.content);
   }
 
   // src/popup/daily-ops.js
@@ -774,57 +435,59 @@
   var dailyDifficulty = document.getElementById("dailyDifficulty");
   var dailyStreakBonus = document.getElementById("dailyStreakBonus");
   var refreshDailyBtn = document.getElementById("refreshDailyBtn");
-  function updateDailyTimer() {
-    if (!state.dailyNextTaskTime) {
-      dailyTimerLine.textContent = "\u23F3 Next Task: --:--:--";
-      return;
-    }
-    const now = Date.now();
-    const diff = state.dailyNextTaskTime - now;
-    if (diff <= 0) {
-      dailyTimerLine.textContent = "\u23F3 Next Task: 0h:0m:0s";
-      return;
-    }
-    const totalSec = Math.floor(diff / 1e3);
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor(totalSec % 3600 / 60);
-    const s = totalSec % 60;
-    dailyTimerLine.textContent = `\u23F3 Next Task: ${h}h:${m}m:${s}s`;
+  function formatDailyCountdown(now = Date.now()) {
+    if (!Number.isFinite(state.dailyNextTaskTime) || state.dailyNextTaskTime <= 0) return "--:--:--";
+    const seconds = Math.max(0, Math.floor((state.dailyNextTaskTime - now) / 1e3));
+    return formatCompactCountdown(seconds);
+  }
+  function updateDailyTimer(now) {
+    const remaining = formatDailyCountdown(now);
+    setPopupMessage(dailyTimerLine, "popup.dailyNextTaskRemaining", { remaining }, `⏳ Next Task: ${remaining}`);
   }
   function calcStreakBonus(streak, rewardsData) {
-    if (!rewardsData || !Array.isArray(rewardsData) || streak === void 0 || streak === null) return "--";
-    const dayEntry = rewardsData.find((r) => r.day === streak);
-    if (dayEntry && dayEntry.amount !== void 0) return (dayEntry.amount / 100).toFixed(2);
-    const sorted = rewardsData.filter((r) => r.day <= streak).sort((a, b) => b.day - a.day);
-    if (sorted.length > 0 && sorted[0].amount !== void 0) return (sorted[0].amount / 100).toFixed(2);
-    return "--";
+    if (!Number.isSafeInteger(streak) || streak < 0 || !Array.isArray(rewardsData)) return "--";
+    let best;
+    for (const row of rewardsData) {
+      if (!Number.isSafeInteger(row?.day) || row.day < 0 || row.day > streak || !Number.isFinite(row.amount)) continue;
+      if (row.day === streak) return (row.amount / 100).toFixed(2);
+      if (!best || row.day > best.day) best = row;
+    }
+    return best ? (best.amount / 100).toFixed(2) : "--";
   }
-  async function displayDailyOpsData(data) {
+  let dailyRenderRevision = 0;
+  let dailyCacheRead = 0;
+  async function displayDailyOpsData(data, rewards) {
     if (!data) return;
+    const revision = ++dailyRenderRevision;
+    const streak = Number.isSafeInteger(data.currentStreak) && data.currentStreak >= 0 ? String(data.currentStreak) : "--";
+    const difficulty = typeof data.difficulty === "string" ? data.difficulty : "";
     state.dailyNextTaskTime = data.nextTaskTime ? new Date(data.nextTaskTime).getTime() : null;
-    dailyClaimed.textContent = data.hasClaimedToday ? "Yes" : "No";
-    dailyStreak.textContent = data.currentStreak ?? "--";
-    dailyDifficulty.textContent = data.difficulty ? data.difficulty.charAt(0).toUpperCase() + data.difficulty.slice(1) : "--";
-    const { dailyRewardsData } = await Cor3CenterStore.get("dailyRewardsData");
-    const bonus = calcStreakBonus(data.currentStreak, dailyRewardsData);
-    dailyStreakBonus.textContent = bonus;
+    if (typeof data.hasClaimedToday === "boolean") {
+      if (data.hasClaimedToday) setPopupMessage(dailyClaimed, "popup.yes", {}, "Yes");
+      else setPopupMessage(dailyClaimed, "popup.no", {}, "No");
+    } else setClockText(dailyClaimed, "--");
+    if (dailyStreak.textContent !== streak) setClockText(dailyStreakBonus, "--");
+    setClockText(dailyStreak, streak);
+    setClockText(dailyDifficulty, difficulty ? difficulty.charAt(0).toUpperCase() + difficulty.slice(1) : "--");
     updateDailyTimer();
+    const rows = rewards === undefined ? (await Cor3CenterStore.get("dailyRewardsData")).dailyRewardsData : rewards;
+    if (revision === dailyRenderRevision) setClockText(dailyStreakBonus, calcStreakBonus(data.currentStreak, rows));
   }
   async function fetchDailyOps() {
     dailyStatusLine.style.display = "";
-    dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-cyan);" }, "\u23F3 Refreshing daily ops..."));
+    dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-cyan);" , "data-i18n-key": "popup.refreshingDailyOps"}, popupMessage("popup.refreshingDailyOps", undefined, "⏳ Refreshing daily ops...")));
     try {
       const tab = await getCor3Tab();
       if (!tab) {
         dailyStatusLine.style.display = "";
-        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "\u26A0\uFE0F No cor3.gg tab found"));
+        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.noCor3GgTabFound"}, popupMessage("popup.noCor3GgTabFound", undefined, "⚠️ No cor3.gg tab found")));
         return;
       }
       console.log("[COR3 Helper] Sending fetchDailyOps message to content script");
       const response = await Cor3CenterUi.send(tab.id, { action: "fetchDailyOps" });
       if (response && response.error && (response.error === "token_expired" || response.error.includes("Invalid access token"))) {
         dailyStatusLine.style.display = "";
-        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "\u26A0\uFE0F Access token expired. Page refresh required."));
+        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.accessTokenExpiredPageRefreshRequired"}, popupMessage("popup.accessTokenExpiredPageRefreshRequired", undefined, "⚠️ Access token expired. Page refresh required.")));
         return;
       }
       if (response && response.data) {
@@ -838,10 +501,10 @@
         if (dailyOpsData) {
           await displayDailyOpsData(dailyOpsData);
           dailyStatusLine.style.display = "";
-          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-orange);" }, "\u26A0\uFE0F Using cached data (content script not responding)"));
+          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-orange);" , "data-i18n-key": "popup.usingCachedDataContentScriptNotResponding"}, popupMessage("popup.usingCachedDataContentScriptNotResponding", undefined, "⚠️ Using cached data (content script not responding)")));
         } else {
           dailyStatusLine.style.display = "";
-          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "\u26A0\uFE0F No data available. Refresh the page."));
+          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.noDataAvailableRefreshThePage"}, popupMessage("popup.noDataAvailableRefreshThePage", undefined, "⚠️ No data available. Refresh the page.")));
         }
       } else {
         const { dailyOpsData } = await Cor3CenterStore.get("dailyOpsData");
@@ -855,25 +518,28 @@
         if (dailyOpsData) {
           await displayDailyOpsData(dailyOpsData);
           dailyStatusLine.style.display = "";
-          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-orange);" }, "\u26A0\uFE0F Using cached data (error occurred)"));
+          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-orange);" , "data-i18n-key": "popup.usingCachedDataErrorOccurred"}, popupMessage("popup.usingCachedDataErrorOccurred", undefined, "⚠️ Using cached data (error occurred)")));
         } else {
           dailyStatusLine.style.display = "";
-          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "\u26A0\uFE0F Failed to load daily ops"));
+          dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.failedToLoadDailyOps"}, popupMessage("popup.failedToLoadDailyOps", undefined, "⚠️ Failed to load daily ops")));
         }
       } catch (e2) {
         dailyStatusLine.style.display = "";
-        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "\u26A0\uFE0F Failed to load daily ops"));
+        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.failedToLoadDailyOps"}, popupMessage("popup.failedToLoadDailyOps", undefined, "⚠️ Failed to load daily ops")));
       }
     }
   }
   async function loadCachedDailyOps() {
+    const request = ++dailyCacheRead;
+    const revision = dailyRenderRevision;
     try {
-      const { dailyOpsData, dailyOpsError } = await Cor3CenterStore.get(["dailyOpsData", "dailyOpsError"]);
+      const { dailyOpsData, dailyOpsError, dailyRewardsData } = await Cor3CenterStore.get(["dailyOpsData", "dailyOpsError", "dailyRewardsData"]);
+      if (request !== dailyCacheRead || revision !== dailyRenderRevision) return;
       if (dailyOpsError === "token_expired") {
         dailyStatusLine.style.display = "";
-        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "\u26A0\uFE0F Access token expired. Page refresh required."));
+        dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.accessTokenExpiredPageRefreshRequired"}, popupMessage("popup.accessTokenExpiredPageRefreshRequired", undefined, "⚠️ Access token expired. Page refresh required.")));
       }
-      if (dailyOpsData) await displayDailyOpsData(dailyOpsData);
+      if (dailyOpsData) await displayDailyOpsData(dailyOpsData, dailyRewardsData ?? null);
     } catch (e) {
     }
   }
@@ -894,7 +560,7 @@
     if (!reachLog) return;
     reachLog.style.display = "";
     const line = document.createElement("div");
-    line.textContent = "[" + (/* @__PURE__ */ new Date()).toLocaleTimeString() + "] " + msg;
+    line.textContent = "[" + (/* @__PURE__ */ new Date()).toLocaleTimeString(popupLocaleTag()) + "] " + msg;
     if (color) line.style.color = color;
     reachLog.appendChild(line);
     reachLog.scrollTop = reachLog.scrollHeight;
@@ -943,7 +609,7 @@
     reachSelect.innerHTML = "";
     const defaultOpt = document.createElement("option");
     defaultOpt.value = "";
-    defaultOpt.textContent = "\u2014 select server \u2014";
+    setPopupMessage(defaultOpt, "popup.selectServer", {}, "— select server —");
     reachSelect.appendChild(defaultOpt);
     const sorted = Object.entries(servers).sort((a, b) => (a[1].serverName || "").localeCompare(b[1].serverName || ""));
     for (const [id, info] of sorted) {
@@ -1059,22 +725,24 @@
       const row = _h(
         "div",
         { className: "pinned-timer-row" },
-        _h("div", null, _h("span", { className: "pinned-timer-symbol-daily" }, "\u{1F4C5} "), _h("span", { className: "pinned-timer-label" }, "Daily Ops")),
+        _h("div", null, _h("span", { className: "pinned-timer-symbol-daily" }, "\u{1F4C5} "), _h("span", { className: "pinned-timer-label" , "data-i18n-key": "popup.dailyOps2"}, popupMessage("popup.dailyOps2", undefined, "Daily Ops"))),
         _h("span", { className: "pinned-timer-value", id: "pinnedDailyValue" }, "--:--:--")
       );
       pinnedTimersContainer.appendChild(row);
     }
     function _buildJobRow(pinKey, symbolCls, symbol, name, valueId, autoRefreshId) {
+      const label = _h("span", { className: "pinned-timer-label" });
+      setPopupMessage(label, "popup.pinnedMarketJobs", { market: name }, `${name} Jobs`);
       const row = _h(
         "div",
         { className: "pinned-timer-row" },
-        _h("div", { style: "width: 200%;" }, _h("span", { className: symbolCls }, symbol + " "), _h("span", { className: "pinned-timer-label" }, name + " Jobs")),
+        _h("div", { style: "width: 200%;" }, _h("span", { className: symbolCls }, symbol + " "), label),
         _h("span", { className: "pinned-timer-value", id: valueId }, "--:--:--")
       );
       if (!state.isHelper) {
         const cb = _h("input", { type: "checkbox", id: autoRefreshId });
         if (state.autoRefresh[pinKey]) cb.checked = true;
-        row.appendChild(_h("label", { className: "pinned-auto-refresh", title: "Auto-refresh jobs when timer hits 0" }, cb, " Auto"));
+        row.appendChild(_h("label", { className: "pinned-auto-refresh", title: popupMessage("popup.autoRefreshJobsWhenTimerHits0", undefined, "Auto-refresh jobs when timer hits 0") , "data-i18n-title-key": "popup.autoRefreshJobsWhenTimerHits0"}, cb, " ", _h("span", { "data-i18n-key": "popup.auto" }, popupMessage("popup.auto", undefined, "Auto"))));
         pinnedTimersContainer.appendChild(row);
         cb.addEventListener("change", async () => {
           state.autoRefresh[pinKey] = cb.checked;
@@ -1093,11 +761,10 @@
       if (!key.startsWith("exp_") || !state.pinnedTimers[key]) continue;
       const expId = key.substring(4);
       const endTime = state.expeditionEndTimes[expId];
-      let expLabel = "Expedition";
       const row = _h(
         "div",
         { className: "pinned-timer-row" },
-        _h("span", { className: "pinned-timer-label" }, "\u{1F3AF} ", _h("span", { className: "pinned-exp-label", dataset: { expId } }, expLabel)),
+        _h("span", { className: "pinned-timer-label" }, "\u{1F3AF} ", _h("span", { className: "pinned-exp-label", dataset: { expId }, "data-i18n-key": "popup.pinnedExpedition" }, popupMessage("popup.pinnedExpedition", undefined, "Expedition"))),
         _h("span", { className: "pinned-timer-value pinned-exp-timer", dataset: { expId } }, endTime ? formatTimeRemaining(endTime) : "--:--:--")
       );
       pinnedTimersContainer.appendChild(row);
@@ -1127,9 +794,9 @@
       for (const exp of exps) {
         if (exp.endTime) state.expeditionEndTimes[exp.id] = exp.endTime;
         const labelEl = pinnedTimersContainer.querySelector(`.pinned-exp-label[data-exp-id="${exp.id}"]`);
-        if (labelEl) {
-          labelEl.textContent = `${exp.locationName || "Expedition"} \u2014 ${exp.zoneName || ""}`;
-        }
+        if (!labelEl) continue;
+        if (exp.locationName) setClockText(labelEl, [exp.locationName, exp.zoneName].filter(Boolean).join(" — "));
+        else if (exp.zoneName) setPopupMessage(labelEl, "popup.pinnedExpeditionZone", { zone: exp.zoneName }, `Expedition — ${exp.zoneName}`);
       }
       if (activeDroneId) {
         if (droneMission.endTime) state.expeditionEndTimes[activeDroneId] = droneMission.endTime;
@@ -1137,49 +804,24 @@
         if (labelEl) {
           const loc = droneMission.location && droneMission.location.name || "";
           const mis = droneMission.mission && droneMission.mission.name || "";
-          labelEl.textContent = `${loc} \u2014 ${mis}`;
+          if (loc || mis) setClockText(labelEl, [loc, mis].filter(Boolean).join(" — "));
         }
       }
     });
   }
-  function updatePinnedTimerValues() {
-    const pinnedDaily = document.getElementById("pinnedDailyValue");
-    if (pinnedDaily) {
-      if (!state.dailyNextTaskTime) {
-        pinnedDaily.textContent = "--:--:--";
-      } else {
-        const diff = state.dailyNextTaskTime - Date.now();
-        if (diff <= 0) {
-          pinnedDaily.textContent = "0h:0m:0s";
-        } else {
-          const totalSec = Math.floor(diff / 1e3);
-          const h = Math.floor(totalSec / 3600);
-          const m = Math.floor(totalSec % 3600 / 60);
-          const s = totalSec % 60;
-          pinnedDaily.textContent = `${h}h:${m}m:${s}s`;
-        }
-      }
-    }
-    const pinnedCore = document.getElementById("pinnedCoreJobsValue");
-    if (pinnedCore) {
-      pinnedCore.textContent = state.coreNextJobsResetAt ? formatTimeRemaining(state.coreNextJobsResetAt) : "--:--:--";
-    }
-    const pinnedDark = document.getElementById("pinnedDarkJobsValue");
-    if (pinnedDark) {
-      pinnedDark.textContent = state.bmiNextJobsResetAt ? formatTimeRemaining(state.bmiNextJobsResetAt) : "--:--:--";
-    }
-    const pinnedSoyuz = document.getElementById("pinnedSoyuzJobsValue");
-    if (pinnedSoyuz) {
-      pinnedSoyuz.textContent = state.soyuzNextJobsResetAt ? formatTimeRemaining(state.soyuzNextJobsResetAt) : "--:--:--";
-    }
-    const pinnedUsol = document.getElementById("pinnedUsolJobsValue");
-    if (pinnedUsol) {
-      pinnedUsol.textContent = state.usolNextJobsResetAt ? formatTimeRemaining(state.usolNextJobsResetAt) : "--:--:--";
+  function updatePinnedTimerValues(now, remaining) {
+    setClockText(document.getElementById("pinnedDailyValue"), formatDailyCountdown(now));
+    for (const [id, deadline] of [
+      ["pinnedCoreJobsValue", state.coreNextJobsResetAt],
+      ["pinnedDarkJobsValue", state.bmiNextJobsResetAt],
+      ["pinnedSoyuzJobsValue", state.soyuzNextJobsResetAt],
+      ["pinnedUsolJobsValue", state.usolNextJobsResetAt]
+    ]) {
+      setClockText(document.getElementById(id), deadline ? remaining(deadline) : "--:--:--");
     }
     document.querySelectorAll(".pinned-exp-timer").forEach((el) => {
-      const expId = el.dataset.expId;
-      const endTime = state.expeditionEndTimes[expId];
-      el.textContent = endTime ? formatTimeRemaining(endTime) : "--:--:--";
+      const endTime = state.expeditionEndTimes[el.dataset.expId];
+      setClockText(el, endTime ? remaining(endTime) : "--:--:--");
     });
   }
   async function sendAutoRefreshToContent() {
@@ -1242,41 +884,83 @@
     });
   }
   observeCenterRead(loadExpeditions());
-  function renderExpeditionError(error) {
+  const expeditionWarningContainer = _h("div");
+  expeditionInfoContainer.after(expeditionWarningContainer);
+  let expeditionWarning;
+  let expeditionWarningRevision = 0;
+  let expeditionRetryClock = null;
+  function renderExpeditionWarning(error) {
+    expeditionWarning = error;
+    expeditionRetryClock = null;
+    const noRetry = error?.noRetry === true;
     const now = Date.now();
-    if (error.noRetry) {
-      return _h(
-        "div",
-        { className: "warning-banner", style: "background:rgba(255,80,80,0.15);border-color:var(--accent-red);color:var(--accent-red);" },
-        _h("div", { style: { fontWeight: "bold", marginBottom: "4px" } }, t("\u274C Expedition Error", "\u274C \u8FDC\u5F81\u9519\u8BEF")),
-        _h("div", { style: { fontSize: "10px" } }, translateErrorText(error.error)),
-        _h("div", { style: { fontSize: "10px", marginTop: "4px" } }, t("Re-enable Auto expedition to retry.", "\u8BF7\u91CD\u65B0\u542F\u7528\u201C\u81EA\u52A8\u8FDC\u5F81\u201D\u540E\u91CD\u8BD5\u3002"))
-      );
+    // The page publishes an absolute deadline. Older records can carry only a millisecond delay.
+    const delay = Number.isFinite(error?.retryAfter) && error.retryAfter > 0 ? error.retryAfter : 12e4;
+    const retryAt = Number.isFinite(error?.retryAt)
+      ? error.retryAt
+      : (Number.isFinite(error?.timestamp) ? error.timestamp + delay : 0);
+    if (typeof error?.error !== "string" || (!noRetry && !(retryAt > now))) {
+      if (expeditionWarningContainer.firstChild) expeditionWarningContainer.replaceChildren();
+      return;
     }
-    const retryAfter = error.retryAfter || 12e4;
-    const timeUntilRetry = Math.max(0, retryAfter - (now - error.timestamp));
-    if (timeUntilRetry > 0) {
-      const retryMinutes = Math.ceil(timeUntilRetry / 6e4);
-      return _h(
-        "div",
-        { className: "warning-banner", style: "background:rgba(255,165,0,0.15);border-color:var(--accent-orange);color:var(--accent-orange);" },
-        _h("div", { style: { fontWeight: "bold", marginBottom: "4px" } }, t("\u26A0\uFE0F Expedition Launch Failed", "\u26A0\uFE0F \u8FDC\u5F81\u6D3E\u9063\u5931\u8D25")),
-        _h("div", { style: { fontSize: "10px" } }, translateErrorText(error.error)),
-        _h("div", { style: { fontSize: "10px", marginTop: "4px" } }, t(`Retrying in ${retryMinutes} minute${retryMinutes !== 1 ? "s" : ""}...`, `\u5C06\u5728 ${retryMinutes} \u5206\u949F\u540E\u91CD\u8BD5...`))
-      );
+    const guidance = _h(
+      "div",
+      { style: "font-size:10px;margin-top:4px;" },
+      noRetry ? popupMessage("popup.reEnableAutoExpeditionToRetry", undefined, "Re-enable Auto expedition to retry.") : ""
+    );
+    const banner = _h(
+      "div",
+      {
+        className: "warning-banner",
+        style: noRetry
+          ? "background:rgba(255,80,80,0.15);border-color:var(--accent-red);color:var(--accent-red);"
+          : "background:rgba(255,165,0,0.15);border-color:var(--accent-orange);color:var(--accent-orange);"
+      },
+      _h("div", { style: "font-weight:bold;margin-bottom:4px;" }, noRetry
+        ? popupMessage("popup.expeditionError", undefined, "❌ Expedition Error")
+        : popupMessage("popup.expeditionLaunchFailed", undefined, "⚠️ Expedition Launch Failed")),
+      _h("div", { style: "font-size:10px;" }, translateErrorText(error.error)),
+      guidance
+    );
+    expeditionWarningContainer.replaceChildren(banner);
+    if (!noRetry) {
+      let lastMinute;
+      expeditionRetryClock = current => {
+        const retryMinutes = Math.ceil((retryAt - current) / 6e4);
+        if (retryMinutes <= 0) {
+          expeditionWarningContainer.replaceChildren();
+          expeditionRetryClock = null;
+        } else if (retryMinutes !== lastMinute) {
+          setPopupMessage(guidance, "popup.retryInMinutes", { minutes: retryMinutes },
+            `Retrying in ${retryMinutes} minute${retryMinutes === 1 ? "" : "s"}...`);
+          lastMinute = retryMinutes;
+        }
+      };
+      expeditionRetryClock(now);
     }
-    Cor3CenterStore.remove("expeditionLaunchError");
-    return null;
   }
+  async function loadExpeditionWarning() {
+    if (document.hidden) return;
+    const revision = ++expeditionWarningRevision;
+    const { expeditionLaunchError } = await Cor3CenterStore.get("expeditionLaunchError").catch(() => ({}));
+    if (revision === expeditionWarningRevision && !document.hidden) renderExpeditionWarning(expeditionLaunchError);
+  }
+  function expeditionWarningChanged(change) {
+    if (document.hidden || !change) return;
+    expeditionWarningRevision++;
+    renderExpeditionWarning(change.newValue);
+  }
+  onLangChange(() => renderExpeditionWarning(expeditionWarning));
+  observeCenterRead(loadExpeditionWarning());
   function buildContainerItems(containerData) {
     const frag = document.createDocumentFragment();
-    frag.appendChild(_h("div", { className: "detail-row", style: "color:var(--accent-green);font-weight:bold;" }, "Items Found:"));
+    frag.appendChild(_h("div", { className: "detail-row", style: "color:var(--accent-green);font-weight:bold;" , "data-i18n-key": "popup.itemsFound"}, popupMessage("popup.itemsFound", undefined, "Items Found:")));
     for (const item of containerData) {
       const tierColor = item.tier === "RARE" ? "var(--accent-blue)" : item.tier === "EPIC" ? "var(--accent-purple,#a855f7)" : item.tier === "LEGENDARY" ? "var(--accent-orange)" : "var(--text-dim)";
-      const img = _h("img", { src: item.imageUrl, style: "width:32px;height:32px;border-radius:4px;background:rgba(255,255,255,0.05);" });
-      img.onerror = function() {
-        this.style.display = "none";
-      };
+      const imageUrl = _gameImageUrl(item.imageUrl);
+      const img = imageUrl ? _h("img", { src: imageUrl, referrerpolicy: "no-referrer", onerror: event => {
+        event.currentTarget.style.display = "none";
+      }, style: "width:32px;height:32px;border-radius:4px;background:rgba(255,255,255,0.05);" }) : null;
       frag.appendChild(
         _h(
           "div",
@@ -1295,15 +979,9 @@
   }
   function renderExpeditionInfo(expeditions) {
     _clearEl(expeditionInfoContainer);
-    Cor3CenterStore.get("expeditionLaunchError", (result) => {
-      if (result.expeditionLaunchError) {
-        const errorEl = renderExpeditionError(result.expeditionLaunchError);
-        if (errorEl) expeditionInfoContainer.appendChild(errorEl);
-      }
-    });
     if (!expeditions || expeditions.length === 0) {
       if (!expeditionInfoContainer.hasChildNodes()) {
-        expeditionInfoContainer.appendChild(_noData("No active expeditions."));
+        expeditionInfoContainer.appendChild(_noData(["popup.noActiveExpeditions", "No active expeditions."]));
       }
       return;
     }
@@ -1320,7 +998,7 @@
         "div",
         { className: "exp-header" },
         _h("span", { className: "exp-title" }, `\u{1F4CD} ${exp.locationName || "Unknown"} \u2014 ${exp.zoneName || "Unknown"}`),
-        _h("span", { className: "exp-status" + statusClass }, exp.status || "UNKNOWN")
+        _h("span", { className: "exp-status" + statusClass }, exp.status || popupMessage("popup.unknown", undefined, "UNKNOWN"))
       );
       card.appendChild(header);
       const payAndOpenMsg = exp.messages && exp.messages.find((m) => m.actionType === "pay_and_open");
@@ -1338,19 +1016,20 @@
             _h(
               "div",
               { className: "detail-row" },
-              _h("span", { className: "label" }, "Open Cost:"),
-              ` \u{1F4B0} ${(ad.cost || 0).toLocaleString()}`
+              _h("span", { className: "label" , "data-i18n-key": "popup.openCost"}, popupMessage("popup.openCost", undefined, "Open Cost:")),
+              ` \u{1F4B0} ${(ad.cost || 0).toLocaleString(popupLocaleTag())}`
             ),
             _h(
               "div",
               { className: "detail-row" },
-              _h("span", { className: "label" }, "Items Inside:"),
+              _h("span", { className: "label" , "data-i18n-key": "popup.itemsInside"}, popupMessage("popup.itemsInside", undefined, "Items Inside:")),
               ` \u{1F4E6} ${ad.itemCount || "?"}`
             )
           )
         );
-        if (ad.containerImageUrl) {
-          const cImg = _h("img", { src: ad.containerImageUrl, style: "width:48px;height:48px;border-radius:6px;background:rgba(255,255,255,0.05);" });
+        const imageUrl = _gameImageUrl(ad.containerImageUrl);
+        if (imageUrl) {
+          const cImg = _h("img", { src: imageUrl, referrerpolicy: "no-referrer", style: "width:48px;height:48px;border-radius:6px;background:rgba(255,255,255,0.05);" });
           cImg.onerror = function() {
             this.style.display = "none";
           };
@@ -1361,34 +1040,34 @@
         const mercRow = _h(
           "div",
           { className: "detail-row" },
-          _h("span", { className: "label" }, "Mercenary:"),
+          _h("span", { className: "label" , "data-i18n-key": "popup.mercenary"}, popupMessage("popup.mercenary", undefined, "Mercenary:")),
           ` \u{1F9D1} ${mercName}`
         );
         if (exp.specialization === "PROSPECTOR") {
-          mercRow.appendChild(_h("span", { className: "merc-elite-badge" }, "ELITE"));
+          mercRow.appendChild(_h("span", { className: "merc-elite-badge" , "data-i18n-key": "popup.elite"}, popupMessage("popup.elite", undefined, "ELITE")));
         }
         card.appendChild(mercRow);
         card.appendChild(_h(
           "div",
           { className: "detail-row" },
-          _h("span", { className: "label" }, "Total Cost:"),
-          ` \u{1F4B0} ${exp.totalCost ? exp.totalCost.toLocaleString() : "--"}`
+          _h("span", { className: "label" , "data-i18n-key": "popup.totalCost"}, popupMessage("popup.totalCost", undefined, "Total Cost:")),
+          ` \u{1F4B0} ${exp.totalCost ? exp.totalCost.toLocaleString(popupLocaleTag()) : "--"}`
         ));
         card.appendChild(_h(
           "div",
           { className: "detail-row" },
-          _h("span", { className: "label" }, "Insurance:"),
+          _h("span", { className: "label" , "data-i18n-key": "popup.insurance"}, popupMessage("popup.insurance", undefined, "Insurance:")),
           ` ${insurance}`
         ));
         card.appendChild(_h(
           "div",
           { className: "detail-row" },
-          _h("span", { className: "label" }, "Risk Score:"),
+          _h("span", { className: "label" , "data-i18n-key": "popup.riskScore"}, popupMessage("popup.riskScore", undefined, "Risk Score:")),
           ` ${exp.riskScore ?? "--"}`
         ));
         if (exp.endTime) {
           const timerSpan = _h("span", { className: "exp-timer", dataset: { expId: exp.id } }, formatTimeRemaining(exp.endTime));
-          const pinBtn = _h("button", { className: "refresh-btn-small pin-btn pin-exp-btn", dataset: { expId: exp.id }, title: "Pin Expedition Timer" }, "\u{1F4CC}");
+          const pinBtn = _h("button", { className: "refresh-btn-small pin-btn pin-exp-btn", dataset: { expId: exp.id }, title: popupMessage("popup.pinExpeditionTimer", undefined, "Pin Expedition Timer") , "data-i18n-title-key": "popup.pinExpeditionTimer"}, "\u{1F4CC}");
           card.appendChild(_h(
             "div",
             { className: "exp-timer-row" },
@@ -1415,46 +1094,50 @@
     const { expeditionsData } = await Cor3CenterStore.get("expeditionsData");
     renderExpeditionInfo(expeditionsData || []);
     refreshAllTimestamps();
-    setInterval(() => {
-      Cor3CenterStore.get("expeditionLaunchError", (result) => {
-        if (result.expeditionLaunchError) {
-          const error = result.expeditionLaunchError;
-          const now = Date.now();
-          const retryAfter = error.retryAfter || 12e4;
-          const timeUntilRetry = Math.max(0, retryAfter - (now - error.timestamp));
-          if (timeUntilRetry <= 0) {
-            Cor3CenterStore.remove("expeditionLaunchError");
-            observeCenterRead(loadExpeditions());
-          }
-        }
-      });
-    }, 3e4);
   }
-  async function requestExpeditions() {
-    expeditionInfoContainer.replaceChildren(_noData("Loading expedition data..."));
-    await Cor3CenterStore.remove(["expeditionsData", "expeditionDecisions"]);
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestExpeditions" });
-    } catch (e) {
+  let expeditionRefreshFlight = null, expeditionRefreshNotice = null;
+  function showExpeditionRefreshNotice(text) {
+    if (!expeditionRefreshNotice) {
+      expeditionRefreshNotice = _h("p", { role: "status", className: "no-data" });
+      expeditionInfoContainer.before(expeditionRefreshNotice);
     }
-    let loaded = false;
-    const poll = setInterval(async () => {
-      const { expeditionsData } = await Cor3CenterStore.get("expeditionsData");
-      if (expeditionsData) {
-        clearInterval(poll);
-        if (loaded) return;
-        loaded = true;
-        await loadExpeditions();
-      }
-    }, 300);
-    setTimeout(() => {
-      clearInterval(poll);
-      if (!loaded) {
-        loaded = true;
-        expeditionInfoContainer.replaceChildren(_noData("No active expeditions."));
-      }
-    }, 5e3);
+    expeditionRefreshNotice.hidden = !text;
+    expeditionRefreshNotice.textContent = text;
+  }
+  function requestExpeditions() {
+    if (expeditionRefreshFlight) return expeditionRefreshFlight;
+    expeditionRefreshFlight = watchExpeditionRefresh().finally(() => { expeditionRefreshFlight = null; });
+    return expeditionRefreshFlight;
+  }
+  async function watchExpeditionRefresh() {
+    const requestFailed = () => showExpeditionRefreshNotice(popupMessage("popup.noNewExpeditionDataReceivedShowingTheLast", undefined, "No new expedition data received. Showing the last saved list."));
+    let timer, listener;
+    try {
+      showExpeditionRefreshNotice(popupMessage("popup.readingExpeditions", undefined, "Reading expeditions…"));
+      const tab = await getCor3Tab();
+      if (!tab) { requestFailed(); return false; }
+      const { expeditionsDataUpdatedAt: before } = await Cor3CenterStore.get("expeditionsDataUpdatedAt");
+      const changed = new Promise(resolve => {
+        listener = (changes, area) => {
+          const update = changes.expeditionsDataUpdatedAt;
+          const timestamp = update?.newValue;
+          if (area === "local" && Number.isFinite(timestamp) && timestamp > 0 && timestamp !== before &&
+              (!Number.isFinite(before) || timestamp > before || update.oldValue === before)) resolve(true);
+        };
+        Cor3CenterStore.onChanged.addListener(listener);
+        timer = setTimeout(() => resolve(false), 8e3);
+      });
+      const sent = await Cor3CenterUi.send(tab.id, { action: "requestExpeditions" });
+      if (sent?.success === false || sent?.ok === false || !await changed) { requestFailed(); return false; }
+      showExpeditionRefreshNotice("");
+      return true;
+    } catch {
+      requestFailed();
+      return false;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (listener) Cor3CenterStore.onChanged.removeListener(listener);
+    }
   }
 
   // src/popup/expedition-tabs.js
@@ -1511,15 +1194,6 @@
       repairEnabled: !!cfg.repairEnabled
     };
   }
-  function droneSettingsToStorage() {
-    return {
-      enabled: autoDroneToggle ? autoDroneToggle.checked : false,
-      repairEnabled: autoDroneRepairToggle ? autoDroneRepairToggle.checked : false
-    };
-  }
-  function saveDroneSettings() {
-    Cor3CenterStore.update("autoDrone",droneSettingsToStorage());
-  }
   function setDroneWarningText(text) {
     if (!droneWarning) return;
     if (!text) {
@@ -1553,7 +1227,7 @@
   function renderDrone() {
     if (!personalDroneContainer) return;
     if (!_droneData || !_droneData.drone) {
-      personalDroneContainer.replaceChildren(_noData(t("No drone data yet. Click \u{1F504} to refresh.", "\u6682\u65E0\u65E0\u4EBA\u673A\u6570\u636E\uFF0C\u70B9\u51FB \u{1F504} \u5237\u65B0\u3002")));
+      personalDroneContainer.replaceChildren(_noData(["popup.noDroneDataYetClickToRefresh", "No drone data yet. Click 🔄 to refresh."]));
       return;
     }
     const drone = _droneData.drone;
@@ -1562,15 +1236,15 @@
     const battPct = battery.max ? Math.max(0, Math.min(100, Math.round(battery.current / battery.max * 100))) : 0;
     const durColor = durPct > 60 ? "var(--accent-green)" : durPct > 30 ? "var(--accent-orange)" : "var(--accent-red,#ff4444)";
     const battColor = battPct > 40 ? "var(--accent-green)" : battPct > 15 ? "var(--accent-orange)" : "var(--accent-red,#ff4444)";
-    let statusText = t("Idle", "\u7A7A\u95F2"), statusColor = "var(--accent-green)";
+    let statusText = popupMessage("popup.idle", undefined, "Idle"), statusColor = "var(--accent-green)";
     if (drone.isDestroyed) {
-      statusText = t("DESTROYED", "\u5DF2\u6467\u6BC1");
+      statusText = popupMessage("popup.destroyed", undefined, "DESTROYED");
       statusColor = "var(--accent-red,#ff4444)";
     } else if (drone.isRepairing) {
-      statusText = t("Repairing\u2026", "\u7EF4\u4FEE\u4E2D\u2026");
+      statusText = popupMessage("popup.repairing", undefined, "Repairing…");
       statusColor = "var(--accent-orange)";
     } else if (_droneData.activeMissionId) {
-      statusText = t("On mission", "\u6267\u884C\u4EFB\u52A1\u4E2D");
+      statusText = popupMessage("popup.onMission", undefined, "On mission");
       statusColor = "var(--accent-blue)";
     }
     const card = _h("div", { className: "expedition-card" });
@@ -1592,13 +1266,16 @@
       _h("span", { className: "exp-status", style: `color:${statusColor};` }, statusText)
     ));
     const body = _h("div", { style: "padding:4px 0;" });
-    body.appendChild(bar(t("Durability", "\u8010\u4E45"), durPct, durColor, `${drone.durability}/${drone.maxDurability}`));
-    body.appendChild(bar(t("Battery", "\u7535\u91CF"), battPct, battColor, `${battPct}%`));
+    body.appendChild(bar(popupMessage("popup.durability", undefined, "Durability"), durPct, durColor, `${drone.durability}/${drone.maxDurability}`));
+    body.appendChild(bar(popupMessage("popup.battery", undefined, "Battery"), battPct, battColor, `${battPct}%`));
     if (drone.isRepairing && drone.repairSecondsRemaining != null) {
-      body.appendChild(_h("div", { className: "detail-row" }, _h("span", { className: "label" }, t("Repair:", "\u7EF4\u4FEE\uFF1A")), ` ${Math.ceil(drone.repairSecondsRemaining / 60)}${t("m remaining", " \u5206\u949F\u540E\u5B8C\u6210")}`));
+      const minutes = Math.ceil(drone.repairSecondsRemaining / 60);
+      const remaining = _h("span");
+      setPopupMessage(remaining, "popup.repairMinutesRemaining", { minutes }, `${minutes}m remaining`);
+      body.appendChild(_h("div", { className: "detail-row" }, _h("span", { className: "label" , "data-i18n-key": "popup.repair"}, popupMessage("popup.repair", undefined, "Repair:")), " ", remaining));
     }
     if (typeof battery.restoreSeconds === "number" && battery.restoreSeconds > 0 && battery.current < battery.max) {
-      body.appendChild(_h("div", { className: "detail-row" }, _h("span", { className: "label" }, t("Full in:", "\u5145\u6EE1\u8FD8\u9700\uFF1A")), ` ${Math.floor(battery.restoreSeconds / 3600)}h ${Math.floor(battery.restoreSeconds % 3600 / 60)}m`));
+      body.appendChild(_h("div", { className: "detail-row" }, _h("span", { className: "label" , "data-i18n-key": "popup.fullIn"}, popupMessage("popup.fullIn", undefined, "Full in:")), ` ${Math.floor(battery.restoreSeconds / 3600)}h ${Math.floor(battery.restoreSeconds % 3600 / 60)}m`));
     }
     card.appendChild(body);
     personalDroneContainer.replaceChildren(card);
@@ -1608,14 +1285,14 @@
     const mission = _droneMissionData;
     const isRunning = mission && _droneData && _droneData.activeMissionId && mission.status === "RUNNING";
     if (!isRunning) {
-      droneActiveContainer.replaceChildren(_noData(t("No active drone mission.", "\u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u65E0\u4EBA\u673A\u4EFB\u52A1\u3002")));
+      droneActiveContainer.replaceChildren(_noData(["popup.noActiveDroneMission", "No active drone mission."]));
       return;
     }
     const loc = mission.location && mission.location.name || "";
     const mis = mission.mission && mission.mission.name || "";
     if (mission.endTime) state.expeditionEndTimes[mission.id] = mission.endTime;
     const timerSpan = _h("span", { className: "exp-timer", dataset: { expId: mission.id } }, mission.endTime ? formatTimeRemaining(mission.endTime) : "--");
-    const pinBtn = _h("button", { className: "refresh-btn-small pin-btn pin-exp-btn", dataset: { expId: mission.id }, title: t("Pin Expedition Timer", "\u56FA\u5B9A\u8FDC\u5F81\u8BA1\u65F6\u5668") }, "\u{1F4CC}");
+    const pinBtn = _h("button", { className: "refresh-btn-small pin-btn pin-exp-btn", dataset: { expId: mission.id }, title: popupMessage("popup.pinExpeditionTimer", undefined, "Pin Expedition Timer") , "data-i18n-title-key": "popup.pinExpeditionTimer"}, "\u{1F4CC}");
     const card = _h(
       "div",
       { className: "expedition-card" },
@@ -1623,10 +1300,10 @@
         "div",
         { className: "exp-header" },
         _h("span", { className: "exp-title" }, `\u{1F4CD} ${loc} \u2014 ${mis}`),
-        _h("span", { className: "exp-status running" }, mission.status || "RUNNING")
+        _h("span", { className: "exp-status running" }, mission.status || popupMessage("popup.running", undefined, "RUNNING"))
       ),
-      _h("div", { className: "detail-row" }, _h("span", { className: "label" }, t("Risk:", "\u98CE\u9669\uFF1A")), ` ${mission.finalRisk ?? "--"}`),
-      _h("div", { className: "detail-row" }, _h("span", { className: "label" }, t("Battery Cost:", "\u7535\u91CF\u6D88\u8017\uFF1A")), ` ${mission.batteryCost ?? "--"}`),
+      _h("div", { className: "detail-row" }, _h("span", { className: "label" , "data-i18n-key": "popup.risk"}, popupMessage("popup.risk", undefined, "Risk:")), ` ${mission.finalRisk ?? "--"}`),
+      _h("div", { className: "detail-row" }, _h("span", { className: "label" , "data-i18n-key": "popup.batteryCost"}, popupMessage("popup.batteryCost", undefined, "Battery Cost:")), ` ${mission.batteryCost ?? "--"}`),
       mission.endTime ? _h(
         "div",
         { className: "exp-timer-row" },
@@ -1652,10 +1329,10 @@
     let items = data;
     if (data && !Array.isArray(data) && data.items) items = data.items;
     if (!items || !Array.isArray(items) || items.length === 0) {
-      droneArchivedContainer.replaceChildren(_noData(t("No archived drone missions found.", "\u6CA1\u6709\u5DF2\u5F52\u6863\u7684\u65E0\u4EBA\u673A\u4EFB\u52A1\u3002")));
+      droneArchivedContainer.replaceChildren(_noData(["popup.noArchivedDroneMissionsFound", "No archived drone missions found."]));
       return;
     }
-    const locale = getUiLang() === "zh" ? "zh-CN" : void 0;
+    const locale = popupLocaleTag();
     const frag = document.createDocumentFragment();
     for (const m of items) {
       const outcome = (m.outcome || m.status || "ARCHIVED").toUpperCase();
@@ -1667,8 +1344,8 @@
       const loc = m.location && m.location.name || "";
       const mis = m.mission && m.mission.name || "";
       const infoParts = [`\u{1F4CD} ${loc || "--"}`];
-      if (m.finalRisk !== void 0) infoParts.push(`\u26A0\uFE0F ${t("Risk:", "\u98CE\u9669\uFF1A")} ${m.finalRisk}`);
-      if (m.damageDealt !== void 0) infoParts.push(`\u{1F4A5} ${t("Damage:", "\u635F\u4F24\uFF1A")} ${m.damageDealt}`);
+      if (m.finalRisk !== void 0) infoParts.push(`\u26A0\uFE0F ${popupMessage("popup.risk", undefined, "Risk:")} ${m.finalRisk}`);
+      if (m.damageDealt !== void 0) infoParts.push(`\u{1F4A5} ${popupMessage("popup.damage", undefined, "Damage:")} ${m.damageDealt}`);
       const card = _h(
         "div",
         { className: "archived-exp-card" },
@@ -1676,27 +1353,30 @@
           "div",
           { className: "archived-exp-header" },
           _h("span", { className: "archived-exp-merc" }, `\u{1F6E9}\uFE0F ${mis || "?"}`),
-          _h("span", { className: `outcome-tag ${cls}` }, translateStatus(outcome))
+          _h("span", { className: `outcome-tag ${cls}` }, outcome)
         ),
         _h("div", { className: "archived-exp-info" }, infoParts.join(" \xB7 "))
       );
       const lootItems = Array.isArray(m.loot) ? m.loot : [];
       if (lootItems.length > 0) {
         const uid = "drone_archived_" + m.id;
+        const lootCount = _h("span");
+        setPopupMessage(lootCount, "popup.lootItemCount", { count: lootItems.length }, `Loot (${lootItems.length} items)`);
         const lootHeader = _h(
           "div",
           { className: "expandable-header", dataset: { expand: uid } },
           _h("span", { className: "expand-arrow" }, "\u25B6"),
-          _h("span", { className: "expand-label" }, `\u{1F4E6} ${t(`Loot (${lootItems.length} items)`, `\u6218\u5229\u54C1\uFF08${lootItems.length} \u4EF6\uFF09`)}`)
+          _h("span", { className: "expand-label" }, "\u{1F4E6} ", lootCount)
         );
         const lootBody = _h("div", { className: "expandable-body", id: uid });
         for (const li of lootItems) {
           const det = li && typeof li === "object" && li.item ? li.item : li && typeof li === "object" ? li : { name: String(li) };
-          const imgSrc = det.imageUrl || det.image || "";
+          const imgSrc = _gameImageUrl(det.imageUrl) || _gameImageUrl(det.image);
           const row = _h("div", { style: "font-size:10px;margin:2px 0;" });
           if (imgSrc) {
             row.appendChild(_h("img", {
               src: imgSrc,
+              referrerpolicy: "no-referrer",
               style: "width:24px;height:24px;border-radius:4px;vertical-align:middle;margin-right:4px;"
             }));
           }
@@ -1705,9 +1385,9 @@
             row.appendChild(_h("span", { className: "tier-tag tier-tag-" + String(det.tier).toLowerCase() }, det.tier));
           }
           if (det.isCollected) {
-            row.appendChild(_h("span", { style: "color:var(--accent-green);font-size:9px;" }, ` \u2713 ${t("Collected", "\u5DF2\u6536\u96C6")}`));
+            row.appendChild(_h("span", { style: "color:var(--accent-green);font-size:9px;" }, ` \u2713 ${popupMessage("popup.collected", undefined, "Collected")}`));
           } else if (det.isDeleted) {
-            row.appendChild(_h("span", { style: "color:var(--accent-red);font-size:9px;" }, ` \u2717 ${t("Deleted", "\u5DF2\u5220\u9664")}`));
+            row.appendChild(_h("span", { style: "color:var(--accent-red);font-size:9px;" }, ` \u2717 ${popupMessage("popup.deleted", undefined, "Deleted")}`));
           }
           lootBody.appendChild(row);
         }
@@ -1718,7 +1398,7 @@
         card.appendChild(_h(
           "span",
           { style: "font-size:9px;color:var(--text-dim);display:flex;flex-direction:row-reverse;" },
-          `\u{1F550} ${t("Completed", "\u5B8C\u6210\u4E8E")} ${new Date(completedTs).toLocaleString(locale)}`
+          `\u{1F550} ${popupMessage("popup.completed", undefined, "Completed")} ${new Date(completedTs).toLocaleString(locale)}`
         ));
       }
       frag.appendChild(card);
@@ -1734,16 +1414,18 @@
     });
   }
   async function loadDrone() {
-    const { droneData, droneMissionData } = await Cor3CenterStore.get(["droneData", "droneMissionData"]);
+    const { droneData, droneMissionData, droneDataUpdatedAt, droneMissionUpdatedAt } = await Cor3CenterStore.get([
+      "droneData", "droneMissionData", "droneDataUpdatedAt", "droneMissionUpdatedAt"
+    ]);
     _droneData = droneData || null;
     _droneMissionData = droneMissionData || null;
     renderDrone();
     renderDroneActive();
-    if (personalDroneLastUpdated2) showLastUpdated(personalDroneLastUpdated2, "droneDataUpdatedAt");
-    if (droneActiveLastUpdated) showLastUpdated(droneActiveLastUpdated, "droneMissionUpdatedAt");
+    renderLastUpdated(personalDroneLastUpdated2, droneDataUpdatedAt);
+    renderLastUpdated(droneActiveLastUpdated, droneMissionUpdatedAt);
   }
   async function requestDrone() {
-    if (personalDroneContainer) personalDroneContainer.replaceChildren(_noData(t("Requesting drone data...", "\u6B63\u5728\u8BF7\u6C42\u65E0\u4EBA\u673A\u6570\u636E...")));
+    if (personalDroneContainer) personalDroneContainer.replaceChildren(_noData(["popup.requestingDroneData", "Requesting drone data..."]));
     try {
       const tab = await getCor3Tab();
       if (tab) await Cor3CenterUi.send(tab.id, { action: "requestDroneOptions" });
@@ -1753,12 +1435,12 @@
     await loadDrone();
   }
   async function loadDroneArchived() {
-    const { droneArchivedData } = await Cor3CenterStore.get("droneArchivedData");
+    const { droneArchivedData, droneArchivedUpdatedAt } = await Cor3CenterStore.get(["droneArchivedData", "droneArchivedUpdatedAt"]);
     renderDroneArchived(droneArchivedData || null);
-    if (droneArchivedLastUpdated) showLastUpdated(droneArchivedLastUpdated, "droneArchivedUpdatedAt");
+    renderLastUpdated(droneArchivedLastUpdated, droneArchivedUpdatedAt);
   }
   async function requestDroneArchived() {
-    if (droneArchivedContainer) droneArchivedContainer.replaceChildren(_noData(t("Loading archived drone missions...", "\u6B63\u5728\u52A0\u8F7D\u5DF2\u5F52\u6863\u7684\u65E0\u4EBA\u673A\u4EFB\u52A1\u3002")));
+    if (droneArchivedContainer) droneArchivedContainer.replaceChildren(_noData(["popup.loadingArchivedDroneMissions", "Loading archived drone missions..."]));
     try {
       const tab = await getCor3Tab();
       if (tab) await Cor3CenterUi.send(tab.id, { action: "requestDroneArchived", cursor: null, limit: 20 });
@@ -1791,24 +1473,25 @@
       if (droneArchivedSectionBody.classList.contains("open") && !_droneArchivedLoaded) requestDroneArchived();
     });
   }
-  [autoDroneToggle, autoDroneRepairToggle].filter(Boolean).forEach((el) => {
-    el.addEventListener("change", () => {
-      if (el === autoDroneToggle) {
-        const enabled = autoDroneToggle.checked;
-        Cor3CenterStore.get("autoDrone", (data) => {
-          const existing = data.autoDrone || {};
-          Cor3CenterStore.set({
-            autoDrone: Object.assign({}, existing, droneSettingsToStorage(), { paused: false })
-          });
-        });
-        _localWarning = "";
-        Cor3CenterStore.remove("droneWarning");
-        updateDroneWarning({ enabled, paused: false, repairEnabled: autoDroneRepairToggle ? autoDroneRepairToggle.checked : false });
-        if (enabled) requestDrone();
-      } else {
-        saveDroneSettings();
-      }
-    });
+  autoDroneToggle?.addEventListener("change", async () => {
+    const enabled = autoDroneToggle.checked;
+    try {
+      const saved = await Cor3CenterStore.update("autoDrone", { enabled, paused: false });
+      if (autoDroneToggle.checked !== enabled) return;
+      _localWarning = "";
+      Cor3CenterStore.remove("droneWarning");
+      updateDroneWarning(saved);
+      if (enabled) requestDrone();
+    } catch {
+      applySettingsToUi(_droneSettings);
+    }
+  });
+  autoDroneRepairToggle?.addEventListener("change", async () => {
+    try {
+      await Cor3CenterStore.update("autoDrone", { repairEnabled: autoDroneRepairToggle.checked });
+    } catch {
+      applySettingsToUi(_droneSettings);
+    }
   });
   Cor3CenterStore.get("autoDrone", (data) => {
     const cfg = data.autoDrone || {};
@@ -2373,72 +2056,112 @@
   var darkMarketLabel = document.getElementById("darkMarketLabel");
   var soyuzMarketLabel = document.getElementById("soyuzMarketLabel");
   var usolMarketLabel = document.getElementById("usolMarketLabel");
-  function updateMarketLabel(labelEl, wsName, placeholder, icon) {
+  function updateMarketLabel(labelEl, wsName, placeholder) {
     const img = labelEl.querySelector("img.faction-icon");
     const text = wsName || placeholder;
-    if (img) {
-      labelEl.childNodes.forEach((n) => {
-        if (n.nodeType === 3) n.remove();
-      });
-      labelEl.appendChild(document.createTextNode(" " + text));
-    } else {
-      if (icon == "\u262D") {
-        labelEl.replaceChildren(_h("span", { style: "color:#c33b3b;margin-left:3px;margin-right:1px" }, "\u262D"), " " + text);
-      } else if (icon == "\u262E") {
-        labelEl.replaceChildren(_h("span", { style: "color:#2592A7;margin-right:1px" }, "\u262E"), " " + text);
-      } else {
-        labelEl.textContent = `${icon} ${text}`;
-      }
-    }
+    if (img) labelEl.replaceChildren(img, document.createTextNode(text));
+    else labelEl.textContent = text;
   }
-  function showMarketInfoPopup(lot) {
+  async function showMarketFitPreview(popup, lot, projection) {
+    const content = _h("div", { "aria-live": "polite" , "data-i18n-key": "popup.checkingCachedLoadout"}, popupMessage("popup.checkingCachedLoadout", undefined, "Checking cached loadout…"));
+    const preview = _h("section", { className: "market-fit-preview" },
+      _h("h2", { "data-i18n-key": "popup.loadoutPreview" }, popupMessage("popup.loadoutPreview", undefined, "Loadout preview")), content);
+    popup.insertBefore(preview, popup.querySelector(".info-specs"));
+    const cache = await Cor3CenterStore.get(["loadoutData", "loadoutUpdatedAt", "loadoutError"]).catch(() => null);
+    if (!preview.isConnected || !popup.classList.contains("open")) return;
+    if (cache === null) {
+      setPopupMessage(content, "popup.couldNotVerifyTheLoadoutCacheReopenThis", undefined, "Could not verify the loadout cache. Reopen this item to retry.");
+      return;
+    }
+    const fit = projection.marketFit(lot, cache, Date.now());
+    if (!fit) return;
+    const software = fit.kind === "software";
+    const messages = {
+      "needs-loadout": popupMessage("popup.refreshLoadoutToCompareWithYourCurrentSetup", undefined, "Refresh Loadout to compare with your current setup."),
+      installed: popupMessage("popup.alreadyInstalled", undefined, "Already installed"),
+      short: software ? popupMessage("popup.minimumRequirementsExceedCurrentSpareCapacity", undefined, "Minimum requirements exceed current spare capacity.") : popupMessage("popup.currentUsageExceedsTheReplacementCapacity", undefined, "Current usage exceeds the replacement capacity."),
+      limited: popupMessage("popup.spareCapacityCoversTheMinimumPeakDemandIs", undefined, "Spare capacity covers the minimum. Peak demand is higher."),
+      within: software ? popupMessage("popup.currentSpareCapacityCoversListedRequirements", undefined, "Current spare capacity covers listed requirements.") : popupMessage("popup.theReplacementCoversRecordedUsage", undefined, "The replacement covers recorded usage."),
+      unknown: popupMessage("popup.someResourceFiguresAreUnavailable", undefined, "Some resource figures are unavailable."),
+    };
+    content.dataset.fit = fit.state;
+    content.replaceChildren(_h("p", { className: "market-fit-summary" }, messages[fit.state]));
+    if (fit.observedAt) {
+      const time = new Date(fit.observedAt).toLocaleTimeString(popupLocaleTag());
+      content.append(_h("p", { className: "market-fit-observation" }, popupMessage("popup.loadoutCachedAt", undefined, "Loadout cached at"), " · ", time));
+    }
+    if (fit.currentName) content.append(_h("p", null, popupMessage("popup.equipped", undefined, "Equipped"), " · ", fit.currentName));
+    if (!fit.rows?.length) return;
+
+    const headings = [popupMessage("popup.resource", undefined, "Resource"), software ? popupMessage("popup.demandRange", undefined, "Demand range") : popupMessage("popup.estimatedUse", undefined, "Estimated use"),
+      software ? popupMessage("popup.spareCapacity", undefined, "Spare capacity") : popupMessage("popup.newCapacity", undefined, "New capacity")];
+    const resourceLabels = {
+      cpuFrequency: popupMessage("popup.cpuFrequency", undefined, "CPU frequency"), cpuCores: popupMessage("popup.cpuCores", undefined, "CPU cores"),
+      gpuPower: popupMessage("popup.gpuCompute", undefined, "GPU compute"), gpuMemory: popupMessage("popup.gpuMemory", undefined, "GPU memory"),
+      ramFrequency: popupMessage("popup.ramFrequency", undefined, "RAM frequency"),
+      ramMemory: _h("span", { "data-i18n-key": "popup.ramCapacity" }, popupMessage("popup.ramCapacity2", undefined, "RAM capacity")),
+      psuPower: popupMessage("popup.psuPower", undefined, "PSU power"),
+    };
+    const formatAmount = new Intl.NumberFormat(popupLocaleTag(), { maximumSignificantDigits: 8 });
+    const number = value => value == null ? "—" : formatAmount.format(value);
+    const rows = fit.rows.map(({ key, unit, min, max, available }) => _h("tr", null,
+      _h("th", { scope: "row" }, resourceLabels[key], unit ? ` (${unit})` : ""),
+      _h("td", null, min === max ? number(min) : `${number(min)}–${number(max)}`), _h("td", null, number(available))));
+    content.append(_h("table", null,
+      _h("thead", null, _h("tr", null, headings.map(label => _h("th", { scope: "col" }, label)))),
+      _h("tbody", null, rows)));
+  }
+  function showMarketInfoPopup(lot, trigger, marketRegion) {
     const popup = document.getElementById("marketInfoPopup");
     const overlay = document.getElementById("marketInfoOverlay");
     if (!popup || !overlay) return;
     const det = lot.details || {};
-    const isAccess = (lot.category || "").toUpperCase() === "ACCESS";
+    const isAccess = typeof lot.category === "string" && lot.category.toUpperCase() === "ACCESS";
     const INFO_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="color:currentColor"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.5"/><path d="M12 17V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="8" r="0.75" fill="currentColor"/></svg>';
     let itemName;
     if (isAccess) {
-      itemName = (det.serverName || "") + " " + (det.accessType || "") + " access";
+      itemName = [det.serverName, det.accessType, "access"].filter(value => typeof value === "string" && value).join(" ");
     } else {
-      itemName = det.name || "Unknown";
+      itemName = typeof det.name === "string" && det.name ? det.name : "Unknown";
     }
-    let h = '<div class="info-title">' + INFO_SVG + " " + itemName.toUpperCase() + "</div>";
+    const closeLabel = _escapeMarkupValue(popupMessage("popup.closeItemDetails", undefined, "Close item details"));
+    let h = '<div class="info-title">' + INFO_SVG + ' <span id="marketInfoTitle">' + _escapeMarkupValue(itemName.toUpperCase()) +
+      '</span><button class="header-icon-btn market-info-close" type="button" data-i18n-aria-label-key="popup.closeItemDetails" aria-label="' + closeLabel + '">×</button></div>';
     h += '<div class="info-desc">';
     const matchedSbstr = itemName ? Object.keys(zoomList).find((substring) => itemName.includes(substring)) : "";
     let zoomMarketImg = "";
     if (matchedSbstr) {
       zoomMarketImg = `style="transform:scale(${zoomList[matchedSbstr]});object-fit:contain;"`;
     }
-    if (det.image) h += `<div style="overflow:clip;"><img ${zoomMarketImg} src="${det.image}" alt=""></div>`;
-    h += "<span>" + (det.description || "No description available.") + "</span>";
+    const imageUrl = _gameImageUrl(det.image);
+    if (imageUrl) h += `<div style="overflow:clip;"><img ${zoomMarketImg} src="${_escapeMarkupValue(imageUrl)}" alt="" referrerpolicy="no-referrer"></div>`;
+    h += _itemDescription(det.description);
     h += "</div>";
     h += '<div class="info-specs">';
-    h += '<div class="info-spec-item"><div class="info-spec-label">Price</div><div class="info-spec-val">' + (lot.price ? lot.price.toLocaleString() : "--") + "</div></div>";
-    if (lot.priceModifier) h += '<div class="info-spec-item"><div class="info-spec-label">Price Modifier</div><div class="info-spec-val">' + (lot.priceModifier > 0 ? "+" : "") + lot.priceModifier + "</div></div>";
+    h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.price\">Price</div><div class=\"info-spec-val\">" + _escapeMarkupValue((lot.price ? lot.price.toLocaleString(popupLocaleTag()) : "--")) + "</div></div>";
+    if (lot.priceModifier) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.priceModifier\">Price Modifier</div><div class=\"info-spec-val\">" + (lot.priceModifier > 0 ? "+" : "") + _escapeMarkupValue(lot.priceModifier) + "</div></div>";
     if (isAccess) {
-      if (lot.accessLevel) h += '<div class="info-spec-item"><div class="info-spec-label">Access Level</div><div class="info-spec-val">' + lot.accessLevel + "</div></div>";
-      if (det.durationHours !== void 0) h += '<div class="info-spec-item"><div class="info-spec-label">Duration</div><div class="info-spec-val">' + det.durationHours + "h</div></div>";
-      if (det.accessType) h += '<div class="info-spec-item"><div class="info-spec-label">Access Type</div><div class="info-spec-val">' + det.accessType + "</div></div>";
-      if (det.serverName) h += '<div class="info-spec-item"><div class="info-spec-label">Server</div><div class="info-spec-val">' + det.serverName + "</div></div>";
-      h += '<div class="info-spec-item"><div class="info-spec-label">Available</div><div class="info-spec-val">' + (lot.availableCount !== void 0 ? lot.availableCount : "--") + "</div></div>";
-      if (lot.lockedByQuest) h += '<div class="info-spec-item"><div class="info-spec-label">Locked By Quest</div><div class="info-spec-val">' + lot.lockedByQuest + "</div></div>";
-      if (lot.unavailableReason) h += '<div class="info-spec-item"><div class="info-spec-label">Status</div><div class="info-spec-val">' + lot.unavailableReason + "</div></div>";
+      if (lot.accessLevel) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.accessLevel\">Access Level</div><div class=\"info-spec-val\">" + _escapeMarkupValue(lot.accessLevel) + "</div></div>";
+      if (det.durationHours !== void 0) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.duration\">Duration</div><div class=\"info-spec-val\">" + _escapeMarkupValue(det.durationHours) + "h</div></div>";
+      if (det.accessType) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.accessType\">Access Type</div><div class=\"info-spec-val\">" + _escapeMarkupValue(det.accessType) + "</div></div>";
+      if (det.serverName) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.server2\">Server</div><div class=\"info-spec-val\">" + _escapeMarkupValue(det.serverName) + "</div></div>";
+      h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.available\">Available</div><div class=\"info-spec-val\">" + _escapeMarkupValue((lot.availableCount !== void 0 ? lot.availableCount : "--")) + "</div></div>";
+      if (lot.lockedByQuest) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.lockedByQuest\">Locked By Quest</div><div class=\"info-spec-val\">" + _escapeMarkupValue(lot.lockedByQuest) + "</div></div>";
+      if (lot.unavailableReason) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"c3.tabs.status\">Status</div><div class=\"info-spec-val\">" + _escapeMarkupValue(lot.unavailableReason) + "</div></div>";
     } else {
-      if (det.manufacturer) h += '<div class="info-spec-item"><div class="info-spec-label">Manufacturer</div><div class="info-spec-val">' + det.manufacturer + "</div></div>";
-      if (det.tier) h += '<div class="info-spec-item"><div class="info-spec-label">Tier</div><div class="info-spec-val">' + det.tier + "</div></div>";
-      if (det.itemVulnerability !== void 0) h += '<div class="info-spec-item"><div class="info-spec-label">Vulnerability</div><div class="info-spec-val">' + det.itemVulnerability + " %</div></div>";
-      if (lot.accessLevel) h += '<div class="info-spec-item"><div class="info-spec-label">Access Level</div><div class="info-spec-val">' + lot.accessLevel + "</div></div>";
+      if (det.manufacturer) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.manufacturer\">Manufacturer</div><div class=\"info-spec-val\">" + _escapeMarkupValue(det.manufacturer) + "</div></div>";
+      if (det.tier) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.tier\">Tier</div><div class=\"info-spec-val\">" + _escapeMarkupValue(det.tier) + "</div></div>";
+      if (det.itemVulnerability !== void 0) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.vulnerability\">Vulnerability</div><div class=\"info-spec-val\">" + _escapeMarkupValue(det.itemVulnerability) + " %</div></div>";
+      if (lot.accessLevel) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.accessLevel\">Access Level</div><div class=\"info-spec-val\">" + _escapeMarkupValue(lot.accessLevel) + "</div></div>";
       if (det.specs && typeof det.specs === "object") {
         if (Array.isArray(det.specs)) {
           for (const spec of det.specs) {
             if (spec && typeof spec === "object") {
-              if (spec.type) h += '<div class="info-spec-item"><div class="info-spec-label">Type</div><div class="info-spec-val">' + spec.type + "</div></div>";
-              if (spec.power && Array.isArray(spec.power)) h += '<div class="info-spec-item"><div class="info-spec-label">Power</div><div class="info-spec-val">' + spec.power[0] + " \u2013 " + spec.power[1] + "</div></div>";
-              if (spec.fileTypes && Array.isArray(spec.fileTypes)) h += '<div class="info-spec-item"><div class="info-spec-label">File Types</div><div class="info-spec-val">' + spec.fileTypes.join(", ") + "</div></div>";
-              if (spec.serverTypes && Array.isArray(spec.serverTypes)) h += '<div class="info-spec-item"><div class="info-spec-label">Server Types</div><div class="info-spec-val">' + spec.serverTypes.join(", ") + "</div></div>";
-              if (spec.remote !== void 0) h += '<div class="info-spec-item"><div class="info-spec-label">Remote</div><div class="info-spec-val">' + (spec.remote ? "Yes" : "No") + "</div></div>";
+              if (spec.type) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.type\">Type</div><div class=\"info-spec-val\">" + _escapeMarkupValue(spec.type) + "</div></div>";
+              if (spec.power && Array.isArray(spec.power)) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.power\">Power</div><div class=\"info-spec-val\">" + _escapeMarkupValue(spec.power[0]) + " \u2013 " + _escapeMarkupValue(spec.power[1]) + "</div></div>";
+              if (spec.fileTypes && Array.isArray(spec.fileTypes)) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.fileTypes\">File Types</div><div class=\"info-spec-val\">" + _escapeMarkupValue(spec.fileTypes.join(", ")) + "</div></div>";
+              if (spec.serverTypes && Array.isArray(spec.serverTypes)) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.serverTypes\">Server Types</div><div class=\"info-spec-val\">" + _escapeMarkupValue(spec.serverTypes.join(", ")) + "</div></div>";
+              if (spec.remote !== void 0) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.remote\">Remote</div><div class=\"info-spec-val\">" + (spec.remote ? "Yes" : "No") + "</div></div>";
             }
           }
         } else {
@@ -2452,134 +2175,155 @@
             } else {
               displayVal = specVal;
             }
-            h += '<div class="info-spec-item"><div class="info-spec-label">' + label + '</div><div class="info-spec-val">' + displayVal + "</div></div>";
+            h += '<div class="info-spec-item"><div class="info-spec-label">' + _escapeMarkupValue(label) + '</div><div class="info-spec-val">' + _escapeMarkupValue(displayVal) + "</div></div>";
           }
         }
       }
     }
     h += "</div>";
-    _safeSetHtml(popup, h);
+    _setTrustedMarkup(popup, h);
     popup.classList.add("open");
     overlay.classList.add("open");
+    const closeButton = popup.querySelector(".market-info-close");
     const close = () => {
       popup.classList.remove("open");
       overlay.classList.remove("open");
-      overlay.removeEventListener("click", close);
+      popup.onkeydown = null;
+      overlay.onclick = null;
+      if (trigger?.isConnected) trigger.focus();
+      else if (marketRegion?.isConnected) {
+        marketRegion.tabIndex = -1;
+        marketRegion.focus();
+      }
     };
-    overlay.addEventListener("click", close);
+    popup.onkeydown = event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        (closeButton || popup).focus();
+      }
+    };
+    overlay.onclick = close;
+    if (closeButton) closeButton.onclick = close;
+    (closeButton || popup).focus();
+    const projection = globalThis.Cor3LoadoutDetails;
+    if (projection?.marketFitKind?.(lot)) observeCenterRead(showMarketFitPreview(popup, lot, projection));
   }
   function renderMarketInto(container, data, labelPrefix, idPrefix) {
-    var openSections = {};
+    var openSections = Object.create(null);
     container.querySelectorAll(".expandable-header.open").forEach((hdr) => {
       var key = hdr.getAttribute("data-expand") || hdr.id;
       if (key) openSections[key] = true;
     });
     _clearEl(container);
     if (!data || !data.market) {
-      container.replaceChildren(_noData("No market data available.", "Make sure you have the cor3.gg tab open."));
+      container.replaceChildren(_noData(["popup.noMarketDataAvailable", "No market data available."], ["popup.makeSureYouHaveTheCor3GgTab", "Make sure you have the cor3.gg tab open."]));
       return;
     }
     const md = data;
     const market = md.market;
     const rep = md.reputation;
     let html = "";
-    if (idPrefix == "home") {
-      html += '<img src="factions/core_faction-96x96.png" class="faction-icon" alt="">';
-    } else if (idPrefix == "dark") {
-      html += '<img src="factions/bmi_faction-96x96.png" class="faction-icon" alt="">';
-    } else if (idPrefix == "soyuz") {
-      html += '<img src="factions/soyuz_faction-96x96.png" class="faction-icon" alt="">';
-    } else if (idPrefix == "usol") {
-      html += '<img src="factions/usol_faction-96x96.png" class="faction-icon" alt="">';
-    }
-    if (md.userCredits !== void 0) {
-      html += `<div style="font-size:11px;color:var(--accent-green);margin-bottom:4px;">\u{1F4B0} Credits: ${md.userCredits.toLocaleString()}</div>`;
+    if (md.userCredits !== void 0 && md.userCredits !== null) {
+      html += `<div style="font-size:11px;color:var(--accent-green);margin-bottom:4px;"><span data-i18n-key="popup.credits">💰 Credits:</span> ${_escapeMarkupValue(md.userCredits.toLocaleString(popupLocaleTag()))}</div>`;
     }
     if (rep) {
       const pct = rep.requiredReputation > 0 ? Math.min(100, Math.floor(rep.progress / rep.requiredReputation * 100)) : 0;
-      html += `<div style="font-size:11px;color:var(--text-muted);margin-bottom:2px;">Reputation \u2014 Level ${rep.level}</div>`;
-      html += `<div class="market-rep-bar"><div class="market-rep-fill" style="width:${pct}%"></div></div>`;
+      const formatMetric = value => _escapeMarkupValue(Number.isFinite(value) ? value.toLocaleString(popupLocaleTag()) : value);
+      const flag = value => value ? '<span data-i18n-key="popup.yes">Yes</span>' : '<span data-i18n-key="popup.no">No</span>';
+      html += `<div style="font-size:11px;color:var(--text-muted);margin-bottom:2px;"><span data-i18n-key="popup.reputationLevel">Reputation — Level</span> ${_escapeMarkupValue(rep.level)}</div>`;
+      html += `<div class="market-rep-bar"><div class="market-rep-fill" style="width:${_escapeMarkupValue(pct)}%"></div></div>`;
       html += `<div style="font-size:10px;color:var(--text-dim);margin-bottom:4px;">`;
-      html += `Progress: ${rep.progress}/${rep.requiredReputation} \xB7 `;
-      html += `Level Locked: ${rep.isLevelLocked ? "Yes" : "No"} \xB7 `;
-      html += `Max Level: ${rep.isMaxLevel ? "Yes" : "No"}`;
+      html += `<span data-i18n-key="popup.marketReputationProgress">Progress</span>: ${formatMetric(rep.progress)}/${formatMetric(rep.requiredReputation)} · `;
+      html += `<span data-i18n-key="popup.marketReputationLocked">Level locked</span>: ${flag(rep.isLevelLocked)} · `;
+      html += `<span data-i18n-key="popup.marketReputationMax">Max level</span>: ${flag(rep.isMaxLevel)}`;
       html += `</div>`;
     }
-    const jobCount = md.jobs ? md.jobs.length : 0;
-    const availableJobs = md.jobs ? md.jobs.filter((j) => !j.isCompleted && !j.isExpired).length : 0;
+    const jobs = Array.isArray(md.jobs) ? md.jobs.filter(job => job && typeof job === "object") : [];
+    const recentJobs = Array.isArray(md.recentJobs) ? md.recentJobs.filter(job => job && typeof job === "object") : [];
+    const lots = Array.isArray(md.lots) ? md.lots.filter(lot => lot && typeof lot === "object") : [];
+    const jobCount = jobs.length;
+    const availableJobs = jobs.filter((j) => !j.isCompleted && !j.isExpired).length;
     if (md.nextJobsResetAt) {
-      html += `<div class="${idPrefix}-reset-timer" style="font-size:11px;color:var(--accent-orange);margin-bottom:8px;">\u23F3 Jobs Reset: ${formatTimeRemaining(md.nextJobsResetAt)}</div>`;
+      const remaining = formatTimeRemaining(md.nextJobsResetAt);
+      const timer = popupMessage("popup.jobsResetRemaining", { remaining }, `⏳ Jobs Reset: ${remaining}`);
+      html += `<div class="${_escapeMarkupValue(idPrefix)}-reset-timer" style="font-size:11px;color:var(--accent-orange);margin-bottom:8px;">${_escapeMarkupValue(timer)}</div>`;
     } else if (jobCount > 0) {
-      html += `<div style="font-size:11px;color:var(--accent-orange);margin-bottom:8px;">Jobs: ${availableJobs}/${jobCount}</div>`;
+      html += `<div style="font-size:11px;color:var(--accent-orange);margin-bottom:8px;"><span data-i18n-key="popup.jobs2">Jobs:</span> ${_escapeMarkupValue(availableJobs)}/${_escapeMarkupValue(jobCount)}</div>`;
     }
-    html += `<div class="expandable-header" id="${idPrefix}ItemsToggle"><span class="expand-arrow">\u25B6</span><span class="expand-label">Items List (${(md.lots || []).length})</span></div>`;
-    html += `<div class="expandable-body" id="${idPrefix}ItemsBody">`;
-    if (md.lots && md.lots.length > 0) {
-      const groups = {};
-      for (const lot of md.lots) {
-        const cat = lot.category || "OTHER";
+    html += `<div class="expandable-header" id="${_escapeMarkupValue(idPrefix)}ItemsToggle"><span class="expand-arrow">▶</span><span class="expand-label"><span data-i18n-key="popup.itemsList">Items List (</span>${lots.length})</span></div>`;
+    html += `<div class="expandable-body" id="${_escapeMarkupValue(idPrefix)}ItemsBody">`;
+    if (lots.length > 0) {
+      const groups = Object.create(null);
+      for (const lot of lots) {
+        const cat = typeof lot.category === "string" && lot.category ? lot.category : "OTHER";
         if (!groups[cat]) groups[cat] = [];
         groups[cat].push(lot);
       }
       const INFO_BTN_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><g clip-path="url(#mi2)"><path d="M3.759 1.2H12.243c.703 0 1.3.246 1.81.75.502.503.748 1.095.748 1.797v8.495c0 .71-.246 1.305-.748 1.807-.51.505-1.107.751-1.81.751H3.76c-.71 0-1.306-.246-1.809-.749-.502-.502-.749-1.097-.749-1.808V3.747c0-.703.246-1.295.75-1.798.502-.503 1.098-.75 1.808-.75z" stroke="currentColor" stroke-width="0.8"/><path d="M6.994 3.837h2.002v1.992H6.994V3.837zM6.994 7.124h2.002v5.049H6.994V7.124z" fill="currentColor"/></g><defs><clipPath id="mi2"><rect width="16" height="16" fill="currentColor"/></clipPath></defs></svg>';
       var lotMap = [];
       for (const [cat, items] of Object.entries(groups)) {
-        html += `<div class="market-category-title">${cat.charAt(0) + cat.slice(1).toLowerCase()}</div>`;
+        html += `<div class="market-category-title">${_escapeMarkupValue(cat.charAt(0) + cat.slice(1).toLowerCase())}</div>`;
         for (const lot of items) {
           const det = lot.details || {};
           const isAccess = cat === "ACCESS";
           const isBought = lot.availableCount === 0;
-          const boughtTag = isBought && !isAccess ? '<span class="market-item-bought">BOUGHT</span>' : "";
-          const matchedSubstring = det.name ? Object.keys(zoomList).find((substring) => det.name.includes(substring)) : "";
+          const boughtTag = isBought && !isAccess ? "<span class=\"market-item-bought\" data-i18n-key=\"popup.bought\">BOUGHT</span>" : "";
+          const name = typeof det.name === "string" ? det.name : "";
+          const matchedSubstring = name ? Object.keys(zoomList).find((substring) => name.includes(substring)) : "";
           let zoomLotImg = "";
           if (matchedSubstring) {
-            zoomLotImg = `style="transform:scale(${zoomList[matchedSubstring]});object-fit:contain;"`;
+            zoomLotImg = `style="transform:scale(${_escapeMarkupValue(zoomList[matchedSubstring])});object-fit:contain;"`;
           }
-          const imgHtml = det.image ? `<div style="overflow:hidden;border-radius:6px;width:40px;height:40px;margin-top:6px;"><img src="${det.image}" alt="${det.name || ""}" loading="lazy" ${zoomLotImg}></div>` : "";
+          const imageUrl = _gameImageUrl(det.image);
+          const imgHtml = imageUrl ? `<div style="overflow:hidden;border-radius:6px;width:40px;height:40px;margin-top:6px;"><img src="${_escapeMarkupValue(imageUrl)}" alt="${_escapeMarkupValue(det.name || "")}" loading="lazy" referrerpolicy="no-referrer" ${zoomLotImg}></div>` : "";
           let itemName;
           if (isAccess) {
-            itemName = (det.serverName || "") + " " + (det.accessType || "") + " access";
+            itemName = [det.serverName, det.accessType, "access"].filter(value => typeof value === "string" && value).join(" ");
           } else {
-            itemName = det.name || "Unknown";
+            itemName = name || "Unknown";
           }
-          const unavailTag = lot.unavailableReason ? `<span class="market-item-bought" style="background:rgba(255,160,0,0.2);color:var(--accent-orange);">${lot.unavailableReason.toUpperCase()}</span>` : "";
+          const unavailTag = typeof lot.unavailableReason === "string" && lot.unavailableReason ? `<span class="market-item-bought" style="background:rgba(255,160,0,0.2);color:var(--accent-orange);">${_escapeMarkupValue(lot.unavailableReason.toUpperCase())}</span>` : "";
           const lotIdx = lotMap.length;
           lotMap.push(lot);
           html += `<div class="market-item-card">`;
           html += imgHtml;
           html += `<div class="market-item-info">`;
           html += `<div class="market-item-header">`;
-          html += `<div class="market-item-name">${itemName}${boughtTag}${unavailTag}</div>`;
-          html += `<button class="market-item-info-btn" data-lot-idx="${lotIdx}">${INFO_BTN_SVG} INFO</button>`;
+          html += `<div class="market-item-name">${_escapeMarkupValue(itemName)}${boughtTag}${unavailTag}</div>`;
+          html += `<button class="market-item-info-btn" data-lot-idx="${_escapeMarkupValue(lotIdx)}">${INFO_BTN_SVG} INFO</button>`;
           html += `</div>`;
-          html += `<div class="market-item-price">\u{1F4B0} ${lot.price ? lot.price.toLocaleString() : "--"}</div>`;
+          html += `<div class="market-item-price">\u{1F4B0} ${_escapeMarkupValue(lot.price ? lot.price.toLocaleString(popupLocaleTag()) : "--")}</div>`;
           const uid = idPrefix + "_mitem_" + lot.id;
-          html += `<div class="expandable-header" data-expand="${uid}"><span class="expand-arrow">\u25B6</span><span class="expand-label">Details</span></div>`;
-          html += `<div class="expandable-body" id="${uid}">`;
+          html += `<div class="expandable-header" data-expand="${_escapeMarkupValue(uid)}"><span class="expand-arrow">▶</span><span class="expand-label" data-i18n-key="popup.details">Details</span></div>`;
+          html += `<div class="expandable-body" id="${_escapeMarkupValue(uid)}">`;
           if (isAccess) {
-            if (lot.accessLevel) html += `<div class="detail-row"><span class="label">Access Level:</span> ${lot.accessLevel}</div>`;
-            if (det.durationHours !== void 0) html += `<div class="detail-row"><span class="label">Duration:</span> ${det.durationHours}h</div>`;
-            if (det.accessType) html += `<div class="detail-row"><span class="label">Access Type:</span> ${det.accessType}</div>`;
-            if (det.serverName) html += `<div class="detail-row"><span class="label">Server:</span> ${det.serverName}</div>`;
-            html += `<div class="detail-row"><span class="label">Available:</span> ${lot.availableCount !== void 0 ? lot.availableCount : "--"}</div>`;
-            if (lot.lockedByQuest) html += `<div class="detail-row"><span class="label">Locked By Quest:</span> ${lot.lockedByQuest}</div>`;
-            if (lot.unavailableReason) html += `<div class="detail-row"><span class="label">Status:</span> ${lot.unavailableReason}</div>`;
+            if (lot.accessLevel) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.accessLevel2">Access Level:</span> ${_escapeMarkupValue(lot.accessLevel)}</div>`;
+            if (det.durationHours !== void 0) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.duration2">Duration:</span> ${_escapeMarkupValue(det.durationHours)}h</div>`;
+            if (det.accessType) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.accessType2">Access Type:</span> ${_escapeMarkupValue(det.accessType)}</div>`;
+            if (det.serverName) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.server">Server:</span> ${_escapeMarkupValue(det.serverName)}</div>`;
+            html += `<div class="detail-row"><span class="label" data-i18n-key="popup.available2">Available:</span> ${_escapeMarkupValue(lot.availableCount !== void 0 ? lot.availableCount : "--")}</div>`;
+            if (lot.lockedByQuest) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.lockedByQuest2">Locked By Quest:</span> ${_escapeMarkupValue(lot.lockedByQuest)}</div>`;
+            if (lot.unavailableReason) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.status">Status:</span> ${_escapeMarkupValue(lot.unavailableReason)}</div>`;
           } else {
-            if (det.manufacturer) html += `<div class="detail-row"><span class="label">Manufacturer:</span> ${det.manufacturer}</div>`;
-            if (det.tier) html += `<div class="detail-row"><span class="label">Tier:</span> ${det.tier}</div>`;
-            if (det.itemVulnerability !== void 0) html += `<div class="detail-row"><span class="label">Vulnerability:</span> ${det.itemVulnerability}%</div>`;
-            if (det.price) html += `<div class="detail-row"><span class="label">Base Price:</span> \u{1F4B0} ${det.price.toLocaleString()}</div>`;
-            if (lot.priceModifier) html += `<div class="detail-row"><span class="label">Price Modifier:</span> ${lot.priceModifier > 0 ? "+" : ""}${lot.priceModifier}</div>`;
-            if (lot.accessLevel) html += `<div class="detail-row"><span class="label">Access Level:</span> ${lot.accessLevel}</div>`;
+            if (det.manufacturer) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.manufacturer2">Manufacturer:</span> ${_escapeMarkupValue(det.manufacturer)}</div>`;
+            if (det.tier) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.tier2">Tier:</span> ${_escapeMarkupValue(det.tier)}</div>`;
+            if (det.itemVulnerability !== void 0) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.vulnerability2">Vulnerability:</span> ${_escapeMarkupValue(det.itemVulnerability)}%</div>`;
+            if (det.price) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.basePrice">Base Price:</span> 💰 ${_escapeMarkupValue(det.price.toLocaleString(popupLocaleTag()))}</div>`;
+            if (lot.priceModifier) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.priceModifier2">Price Modifier:</span> ${_escapeMarkupValue(lot.priceModifier > 0 ? "+" : "")}${_escapeMarkupValue(lot.priceModifier)}</div>`;
+            if (lot.accessLevel) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.accessLevel2">Access Level:</span> ${_escapeMarkupValue(lot.accessLevel)}</div>`;
             if (det.specs && typeof det.specs === "object") {
               if (Array.isArray(det.specs)) {
                 for (const spec of det.specs) {
                   if (spec && typeof spec === "object") {
-                    if (spec.type) html += `<div class="detail-row"><span class="label">Type:</span> ${spec.type}</div>`;
-                    if (spec.power && Array.isArray(spec.power)) html += `<div class="detail-row"><span class="label">Power:</span> ${spec.power[0]} \u2013 ${spec.power[1]}</div>`;
-                    if (spec.fileTypes && Array.isArray(spec.fileTypes)) html += `<div class="detail-row"><span class="label">File Types:</span> ${spec.fileTypes.join(", ")}</div>`;
-                    if (spec.serverTypes && Array.isArray(spec.serverTypes)) html += `<div class="detail-row"><span class="label">Server Types:</span> ${spec.serverTypes.join(", ")}</div>`;
-                    if (spec.remote !== void 0) html += `<div class="detail-row"><span class="label">Remote:</span> ${spec.remote ? "Yes" : "No"}</div>`;
+                    if (spec.type) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.type2">Type:</span> ${_escapeMarkupValue(spec.type)}</div>`;
+                    if (spec.power && Array.isArray(spec.power)) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.power2">Power:</span> ${_escapeMarkupValue(spec.power[0])} \u2013 ${_escapeMarkupValue(spec.power[1])}</div>`;
+                    if (spec.fileTypes && Array.isArray(spec.fileTypes)) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.fileTypes2">File Types:</span> ${_escapeMarkupValue(spec.fileTypes.join(", "))}</div>`;
+                    if (spec.serverTypes && Array.isArray(spec.serverTypes)) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.serverTypes2">Server Types:</span> ${_escapeMarkupValue(spec.serverTypes.join(", "))}</div>`;
+                    if (spec.remote !== void 0) html += `<div class="detail-row"><span class="label" data-i18n-key="popup.remote2">Remote:</span> ${_escapeMarkupValue(spec.remote ? "Yes" : "No")}</div>`;
                   }
                 }
               } else {
@@ -2593,27 +2337,27 @@
                   } else {
                     displayVal = specVal;
                   }
-                  html += `<div class="detail-row"><span class="label">${label}:</span> ${displayVal}</div>`;
+                  html += `<div class="detail-row"><span class="label">${_escapeMarkupValue(label)}:</span> ${_escapeMarkupValue(displayVal)}</div>`;
                 }
               }
             }
-            if (det.description) html += `<div class="detail-row" style="color:var(--text-dim);font-style:italic;margin-top:2px;">${det.description}</div>`;
+            if (det.description) html += `<div class="detail-row" style="color:var(--text-dim);font-style:italic;margin-top:2px;">${_escapeMarkupValue(det.description)}</div>`;
           }
           html += `</div>`;
           html += `</div></div>`;
         }
       }
     } else {
-      html += '<div class="no-decisions">No items in market.</div>';
+      html += "<div class=\"no-decisions\" data-i18n-key=\"popup.noItemsInMarket\">No items in market.</div>";
     }
     html += `</div>`;
-    const openJobs = (md.jobs || []).filter((j) => !j.isCompleted && !j.isExpired).map((j) => ({ ...j, _status: "OPEN" }));
-    const recentActive = (md.recentJobs || []).filter((j) => j.status === "TAKEN" || j.status === "FAILED").map((j) => ({ ...j, _status: j.status === "FAILED" ? "FAILED" : "IN PROGRESS" }));
-    const completedJobs = (md.jobs || []).filter((j) => j.isCompleted || j.isExpired).map((j) => ({ ...j, _status: j.isCompleted ? "COMPLETED" : "EXPIRED" }));
+    const openJobs = jobs.filter((j) => !j.isCompleted && !j.isExpired).map((j) => ({ ...j, _status: "OPEN" }));
+    const recentActive = recentJobs.filter((j) => j.status === "TAKEN" || j.status === "FAILED").map((j) => ({ ...j, _status: j.status === "FAILED" ? "FAILED" : "IN PROGRESS" }));
+    const completedJobs = jobs.filter((j) => j.isCompleted || j.isExpired).map((j) => ({ ...j, _status: j.isCompleted ? "COMPLETED" : "EXPIRED" }));
     const allJobsList = [...openJobs, ...recentActive, ...completedJobs];
     const activeJobCount = openJobs.length + recentActive.length;
-    html += `<div class="expandable-header" id="${idPrefix}JobsToggle"><span class="expand-arrow">\u25B6</span><span class="expand-label">Jobs List (${activeJobCount}/${allJobsList.length})</span></div>`;
-    html += `<div class="expandable-body" id="${idPrefix}JobsBody">`;
+    html += `<div class="expandable-header" id="${_escapeMarkupValue(idPrefix)}JobsToggle"><span class="expand-arrow">▶</span><span class="expand-label"><span data-i18n-key="popup.jobsList">Jobs List (</span>${_escapeMarkupValue(activeJobCount)}/${_escapeMarkupValue(allJobsList.length)})</span></div>`;
+    html += `<div class="expandable-body" id="${_escapeMarkupValue(idPrefix)}JobsBody">`;
     if (allJobsList.length > 0) {
       allJobsList.sort((a, b) => {
         const sA = (a.relatedServers && a.relatedServers[0] ? a.relatedServers[0].serverName : "") || "";
@@ -2621,7 +2365,7 @@
         return sA.localeCompare(sB);
       });
       html += `<table style="width:100%;font-size:10px;border-collapse:collapse;margin-bottom:4px;">`;
-      html += `<tr style="color:var(--text-dim);border-bottom:1px solid var(--border);"><th style="text-align:left;padding:3px 4px;">Job</th><th style="text-align:left;padding:3px 4px;">Server</th><th style="text-align:center;padding:3px 4px;">Status</th><th style="text-align:right;padding:3px 4px;">Reward/Penalty</th></tr>`;
+      html += `<tr style="color:var(--text-dim);border-bottom:1px solid var(--border);"><th style="text-align:left;padding:3px 4px;" data-i18n-key="popup.job">Job</th><th style="text-align:left;padding:3px 4px;" data-i18n-key="popup.server2">Server</th><th style="text-align:center;padding:3px 4px;" data-i18n-key="c3.tabs.status">Status</th><th style="text-align:right;padding:3px 4px;" data-i18n-key="popup.rewardPenalty">Reward/Penalty</th></tr>`;
       for (const job of allJobsList) {
         const dimStyle = job._status === "COMPLETED" || job._status === "EXPIRED" ? "opacity:0.5;" : "";
         const jobName = job.name || job.id || "Unknown";
@@ -2631,19 +2375,19 @@
         const isFailed = job._status === "FAILED" || job._status === "EXPIRED";
         if (isFailed) {
           if (job.reputationPenalty > 0) {
-            rewardStr = `<span style="color:var(--accent-red,#f38ba8);">\u2B50 -${job.reputationPenalty.toLocaleString()}</span>`;
+            rewardStr = `<span style="color:var(--accent-red,#f38ba8);">\u2B50 -${_escapeMarkupValue(job.reputationPenalty.toLocaleString(popupLocaleTag()))}</span>`;
             rewardColor = "var(--accent-red, #f38ba8)";
           } else if (job.deposit > 0) {
-            rewardStr = `<span style="color:var(--accent-red,#f38ba8);">\u{1F4B0} -${job.deposit.toLocaleString()}</span>`;
+            rewardStr = `<span style="color:var(--accent-red,#f38ba8);">\u{1F4B0} -${_escapeMarkupValue(job.deposit.toLocaleString(popupLocaleTag()))}</span>`;
             rewardColor = "var(--accent-red, #f38ba8)";
           }
         } else {
           if (job.rewardCredits) {
-            rewardStr = `\u{1F4B0} ${job.rewardCredits.toLocaleString()}`;
-            if (job.deposit) rewardStr += ` <span style="color:var(--accent-red,#f38ba8);">(-${job.deposit.toLocaleString()})</span>`;
+            rewardStr = `\u{1F4B0} ${_escapeMarkupValue(job.rewardCredits.toLocaleString(popupLocaleTag()))}`;
+            if (job.deposit) rewardStr += ` <span style="color:var(--accent-red,#f38ba8);">(-${_escapeMarkupValue(job.deposit.toLocaleString(popupLocaleTag()))})</span>`;
           }
           if (job.rewardReputation) {
-            rewardStr += ` \xB7 \u2B50 ${job.rewardReputation}`;
+            rewardStr += ` \xB7 \u2B50 ${_escapeMarkupValue(job.rewardReputation)}`;
           }
         }
         let statusColor, statusIcon;
@@ -2674,30 +2418,30 @@
             break;
         }
         html += `<tr style="${dimStyle}border-bottom:1px solid var(--border);">`;
-        html += `<td style="padding:3px 4px;color:var(--text-secondary);">${jobName}</td>`;
-        html += `<td style="padding:3px 4px;color:var(--text-muted);">${serverName}</td>`;
-        html += `<td style="padding:3px 4px;text-align:center;color:${statusColor};font-size:9px;">${statusIcon} ${job._status}</td>`;
-        html += `<td style="padding:3px 4px;text-align:right;color:${rewardColor};">${rewardStr}</td>`;
+        html += `<td style="padding:3px 4px;color:var(--text-secondary);">${_escapeMarkupValue(jobName)}</td>`;
+        html += `<td style="padding:3px 4px;color:var(--text-muted);">${_escapeMarkupValue(serverName)}</td>`;
+        html += `<td style="padding:3px 4px;text-align:center;color:${_escapeMarkupValue(statusColor)};font-size:9px;">${_escapeMarkupValue(statusIcon)} ${_escapeMarkupValue(job._status)}</td>`;
+        html += `<td style="padding:3px 4px;text-align:right;color:${_escapeMarkupValue(rewardColor)};">${rewardStr}</td>`;
         html += `</tr>`;
       }
       html += `</table>`;
     } else {
-      html += '<div class="no-decisions">No jobs available.</div>';
+      html += "<div class=\"no-decisions\" data-i18n-key=\"popup.noJobsAvailable\">No jobs available.</div>";
     }
     html += `</div>`;
-    _safeSetHtml(container, html);
+    _setTrustedMarkup(container, html);
     container.querySelectorAll(".expandable-header").forEach((hdr) => {
       var key = hdr.getAttribute("data-expand") || hdr.id;
       if (key && openSections[key]) {
         hdr.classList.add("open");
         var bodyId = hdr.getAttribute("data-expand") || hdr.id.replace("Toggle", "Body");
-        var body = document.getElementById(bodyId);
+        var body = container.querySelector("#" + CSS.escape(bodyId));
         if (body) body.classList.add("open");
       }
       hdr.addEventListener("click", () => {
         hdr.classList.toggle("open");
         const targetId = hdr.getAttribute("data-expand") || hdr.id.replace("Toggle", "Body");
-        const body2 = document.getElementById(targetId);
+        const body2 = container.querySelector("#" + CSS.escape(targetId));
         if (body2) body2.classList.toggle("open");
       });
     });
@@ -2706,14 +2450,14 @@
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
           const idx = parseInt(btn.dataset.lotIdx, 10);
-          if (!isNaN(idx) && lotMap[idx]) showMarketInfoPopup(lotMap[idx]);
+          if (!isNaN(idx) && lotMap[idx]) showMarketInfoPopup(lotMap[idx], btn, container);
         });
       });
     }
     const cleanupBtnMap = { home: "cleanupCoreMarketBtn", dark: "cleanupDarkMarketBtn", soyuz: "cleanupSoyuzMarketBtn", usol: "cleanupUsolMarketBtn" };
     const cleanupBtn = document.getElementById(cleanupBtnMap[idPrefix]);
     if (cleanupBtn) {
-      const failedJobs = (md.recentJobs || []).filter((j) => j.status === "FAILED");
+      const failedJobs = recentJobs.filter((j) => j.status === "FAILED");
       cleanupBtn.style.display = failedJobs.length > 0 ? "" : "none";
     }
   }
@@ -2721,109 +2465,97 @@
     if (data && data.nextJobsResetAt) state.coreNextJobsResetAt = data.nextJobsResetAt;
     if (data && data.market && data.market.marketName) {
       state.coreMarketName = data.market.marketName;
-      updateMarketLabel(coreMarketLabel, state.coreMarketName, "Market-1", "\u{1F3E0}");
+      updateMarketLabel(coreMarketLabel, state.coreMarketName, "CORE");
       renderPinnedTimers();
     }
     renderMarketInto(marketContainer, data, "Market-1", "home");
   }
+  function marketUnavailableWarning(market, maintenanceEndsAt, blockerServer) {
+    const warning = _h("div", { className: "warning-banner" });
+    const message = _h("span");
+    setPopupMessage(message, "popup.marketServerUnreachable", { market }, `⚠️ ${market} market server is currently unreachable.`);
+    warning.appendChild(message);
+    const diff = new Date(maintenanceEndsAt).getTime() - Date.now();
+    if (blockerServer || diff > 0) {
+      const status = _h("span");
+      if (diff > 0) {
+        const minutes = Math.ceil(diff / 60000);
+        setPopupMessage(status, "popup.maintenanceRemaining", { minutes }, `Maintenance (~${minutes}m remaining)`);
+      } else {
+        setPopupMessage(status, "popup.maintenance", {}, "Maintenance");
+      }
+      warning.append(" ", blockerServer ? `${blockerServer} · ` : "", status);
+    }
+    return warning;
+  }
   function renderDarkMarket(data, available, maintenanceEndsAt, blockerServer) {
     if (available === false) {
-      let timerHtml = "";
-      if (blockerServer) timerHtml += " (" + blockerServer + " in maintenance";
-      if (maintenanceEndsAt) {
-        const diff = new Date(maintenanceEndsAt).getTime() - Date.now();
-        if (diff > 0) {
-          const mins = Math.ceil(diff / 6e4);
-          timerHtml += (blockerServer ? ", " : " (") + "~" + mins + "m remaining";
-        }
-      }
-      if (timerHtml) timerHtml += ")";
-      const warningEl = _h("div", { className: "warning-banner" }, "\u26A0\uFE0F D4RK market server is currently unreachable" + timerHtml + ".");
+      const warningEl = marketUnavailableWarning("D4RK", maintenanceEndsAt, blockerServer);
       if (data && data.market) {
         if (data.nextJobsResetAt) state.bmiNextJobsResetAt = data.nextJobsResetAt;
         if (data.market.marketName) {
           state.darkMarketName = data.market.marketName;
-          updateMarketLabel(darkMarketLabel, state.darkMarketName, "Market-2", "\u{1F311}");
+          updateMarketLabel(darkMarketLabel, state.darkMarketName, "D4RK");
         }
         renderMarketInto(darkMarketContainer, data, "Market-2 (cached)", "dark");
         darkMarketContainer.prepend(warningEl);
       } else {
-        darkMarketContainer.replaceChildren(warningEl, _noData("No cached market data available."));
+        darkMarketContainer.replaceChildren(warningEl, _noData(["popup.noCachedMarketDataAvailable", "No cached market data available."]));
       }
       return;
     }
     if (data && data.nextJobsResetAt) state.bmiNextJobsResetAt = data.nextJobsResetAt;
     if (data && data.market && data.market.marketName) {
       state.darkMarketName = data.market.marketName;
-      updateMarketLabel(darkMarketLabel, state.darkMarketName, "Market-2", "\u{1F311}");
+      updateMarketLabel(darkMarketLabel, state.darkMarketName, "D4RK");
       renderPinnedTimers();
     }
     renderMarketInto(darkMarketContainer, data, "Market-2", "dark");
   }
   function renderSoyuzMarket(data, available, maintenanceEndsAt, blockerServer) {
     if (available === false) {
-      let timerHtml = "";
-      if (blockerServer) timerHtml += " (" + blockerServer + " in maintenance";
-      if (maintenanceEndsAt) {
-        const diff = new Date(maintenanceEndsAt).getTime() - Date.now();
-        if (diff > 0) {
-          const mins = Math.ceil(diff / 6e4);
-          timerHtml += (blockerServer ? ", " : " (") + "~" + mins + "m remaining";
-        }
-      }
-      if (timerHtml) timerHtml += ")";
-      const warningEl = _h("div", { className: "warning-banner" }, "\u26A0\uFE0F SOYUZ market server is currently unreachable" + timerHtml + ".");
+      const warningEl = marketUnavailableWarning("SOYUZ", maintenanceEndsAt, blockerServer);
       if (data && data.market) {
         if (data.nextJobsResetAt) state.soyuzNextJobsResetAt = data.nextJobsResetAt;
         if (data.market.marketName) {
           state.soyuzMarketName = data.market.marketName;
-          updateMarketLabel(soyuzMarketLabel, state.soyuzMarketName, "Market-3", "\u262D");
+          updateMarketLabel(soyuzMarketLabel, state.soyuzMarketName, "SOYUZ");
         }
         renderMarketInto(soyuzMarketContainer, data, "Market-3 (cached)", "soyuz");
         soyuzMarketContainer.prepend(warningEl);
       } else {
-        soyuzMarketContainer.replaceChildren(warningEl, _noData("No cached market data available."));
+        soyuzMarketContainer.replaceChildren(warningEl, _noData(["popup.noCachedMarketDataAvailable", "No cached market data available."]));
       }
       return;
     }
     if (data && data.nextJobsResetAt) state.soyuzNextJobsResetAt = data.nextJobsResetAt;
     if (data && data.market && data.market.marketName) {
       state.soyuzMarketName = data.market.marketName;
-      updateMarketLabel(soyuzMarketLabel, state.soyuzMarketName, "Market-3", "\u262D");
+      updateMarketLabel(soyuzMarketLabel, state.soyuzMarketName, "SOYUZ");
       renderPinnedTimers();
     }
     renderMarketInto(soyuzMarketContainer, data, "Market-3", "soyuz");
   }
   function renderUsolMarket(data, available, maintenanceEndsAt, blockerServer) {
     if (available === false) {
-      let timerHtml = "";
-      if (blockerServer) timerHtml += " (" + blockerServer + " in maintenance";
-      if (maintenanceEndsAt) {
-        const diff = new Date(maintenanceEndsAt).getTime() - Date.now();
-        if (diff > 0) {
-          const mins = Math.ceil(diff / 6e4);
-          timerHtml += (blockerServer ? ", " : " (") + "~" + mins + "m remaining";
-        }
-      }
-      if (timerHtml) timerHtml += ")";
-      const warningEl = _h("div", { className: "warning-banner" }, "\u26A0\uFE0F USOL market server is currently unreachable" + timerHtml);
+      const warningEl = marketUnavailableWarning("USOL", maintenanceEndsAt, blockerServer);
       if (data && data.market) {
         if (data.nextJobsResetAt) state.usolNextJobsResetAt = data.nextJobsResetAt;
         if (data.market.marketName) {
           state.usolMarketName = data.market.marketName;
-          updateMarketLabel(usolMarketLabel, state.usolMarketName, "Market-4", "\u262E");
+          updateMarketLabel(usolMarketLabel, state.usolMarketName, "USOL");
         }
         renderMarketInto(usolMarketContainer, data, "Market-4 (cached)", "usol");
         usolMarketContainer.prepend(warningEl);
       } else {
-        usolMarketContainer.replaceChildren(warningEl, _noData("No cached market data available."));
+        usolMarketContainer.replaceChildren(warningEl, _noData(["popup.noCachedMarketDataAvailable", "No cached market data available."]));
       }
       return;
     }
     if (data && data.nextJobsResetAt) state.usolNextJobsResetAt = data.nextJobsResetAt;
     if (data && data.market && data.market.marketName) {
       state.usolMarketName = data.market.marketName;
-      updateMarketLabel(usolMarketLabel, state.usolMarketName, "Market-4", "\u262E");
+      updateMarketLabel(usolMarketLabel, state.usolMarketName, "USOL");
       renderPinnedTimers();
     }
     renderMarketInto(usolMarketContainer, data, "Market-4", "usol");
@@ -2849,7 +2581,7 @@
   }
   function initMarketRefreshButtons() {
     refreshMarketBtn.addEventListener("click", async () => {
-      marketContainer.replaceChildren(_noData("Refreshing market data..."));
+      marketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
       try {
         const tab = await getCor3Tab();
         if (!tab) throw new Error("No cor3.gg tab");
@@ -2866,7 +2598,7 @@
       }
     });
     refreshDarkMarketBtn.addEventListener("click", async () => {
-      darkMarketContainer.replaceChildren(_noData("Refreshing market data..."));
+      darkMarketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
       try {
         const tab = await getCor3Tab();
         if (!tab) throw new Error("No cor3.gg tab");
@@ -2883,7 +2615,7 @@
       }
     });
     refreshSoyuzMarketBtn.addEventListener("click", async () => {
-      soyuzMarketContainer.replaceChildren(_noData("Refreshing market data..."));
+      soyuzMarketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
       try {
         const tab = await getCor3Tab();
         if (!tab) throw new Error("No cor3.gg tab");
@@ -2900,7 +2632,7 @@
       }
     });
     refreshUsolMarketBtn.addEventListener("click", async () => {
-      usolMarketContainer.replaceChildren(_noData("Refreshing market data..."));
+      usolMarketContainer.replaceChildren(_noData(["popup.refreshingMarketData", "Refreshing market data..."]));
       try {
         const tab = await getCor3Tab();
         if (!tab) throw new Error("No cor3.gg tab");
@@ -2918,7 +2650,7 @@
     });
   }
   async function refreshMarket1Only() {
-    marketContainer.replaceChildren(_noData("Refreshing Market-1..."));
+    marketContainer.replaceChildren(_noData(["popup.refreshingMarket1", "Refreshing Market-1..."]));
     await Cor3CenterStore.remove("marketData");
     try {
       const tab = await getCor3Tab();
@@ -2930,10 +2662,10 @@
     refreshAllTimestamps();
   }
   async function setDarkMarketEndpoint() {
-    darkMarketContainer.replaceChildren(_noData("Setting Market-2 endpoint..."));
+    darkMarketContainer.replaceChildren(_noData(["popup.settingMarket2Endpoint", "Setting Market-2 endpoint..."]));
   }
   async function refreshMarket2Only() {
-    darkMarketContainer.replaceChildren(_noData("Refreshing Market-2..."));
+    darkMarketContainer.replaceChildren(_noData(["popup.refreshingMarket2", "Refreshing Market-2..."]));
     await Cor3CenterStore.remove(["darkMarketData", "darkMarketAvailable"]);
     try {
       const tab = await getCor3Tab();
@@ -2964,7 +2696,7 @@
     refreshAllTimestamps();
   }
   async function refreshMarket3Only() {
-    soyuzMarketContainer.replaceChildren(_noData("Refreshing Market-3..."));
+    soyuzMarketContainer.replaceChildren(_noData(["popup.refreshingMarket3", "Refreshing Market-3..."]));
     await Cor3CenterStore.remove(["soyuzMarketData", "soyuzMarketAvailable"]);
     try {
       const tab = await getCor3Tab();
@@ -2995,7 +2727,7 @@
     refreshAllTimestamps();
   }
   async function refreshMarket4Only() {
-    usolMarketContainer.replaceChildren(_noData("Refreshing Market-4..."));
+    usolMarketContainer.replaceChildren(_noData(["popup.refreshingMarket4", "Refreshing Market-4..."]));
     await Cor3CenterStore.remove(["usolMarketData", "usolMarketAvailable"]);
     try {
       const tab = await getCor3Tab();
@@ -3034,7 +2766,7 @@
           if (md.nextJobsResetAt) state.coreNextJobsResetAt = md.nextJobsResetAt;
           if (md.market && md.market.marketName) {
             state.coreMarketName = md.market.marketName;
-            updateMarketLabel(coreMarketLabel, state.coreMarketName, "Market-1", "\u{1F3E0}");
+            updateMarketLabel(coreMarketLabel, state.coreMarketName, "CORE");
           }
           renderMarket(md);
           refreshAllTimestamps();
@@ -3071,24 +2803,29 @@
       }
     });
   }
+  function marketCachePlaceholder() {
+    const message = _noData(["popup.noMarketDataCachedUseRefreshToRead", "No market data cached. Use Refresh to read it."]);
+    message.dataset.marketCacheMissing = "";
+    return message;
+  }
   function initMarketCacheLoad() {
     Cor3CenterStore.get(["marketData", "darkMarketData", "darkMarketAvailable", "darkMarketMaintenanceEndsAt", "darkMarketBlockerServer", "soyuzMarketData", "soyuzMarketAvailable", "soyuzMarketMaintenanceEndsAt", "soyuzMarketBlockerServer", "usolMarketData", "usolMarketAvailable", "usolMarketMaintenanceEndsAt", "usolMarketBlockerServer", "serverMaintenanceMap"], (result) => {
       if (result.marketData) {
         if (result.marketData.nextJobsResetAt) state.coreNextJobsResetAt = result.marketData.nextJobsResetAt;
         if (result.marketData.market && result.marketData.market.marketName) {
           state.coreMarketName = result.marketData.market.marketName;
-          updateMarketLabel(coreMarketLabel, state.coreMarketName, "Market-1", "\u{1F3E0}");
+          updateMarketLabel(coreMarketLabel, state.coreMarketName, "CORE");
         }
         renderMarket(result.marketData);
       } else {
-        marketContainer.replaceChildren(_noData("No market data cached. Click \u{1F504} to refresh."));
+        marketContainer.replaceChildren(marketCachePlaceholder());
       }
       if (result.darkMarketData || result.darkMarketAvailable === false) {
         if (result.darkMarketData) {
           if (result.darkMarketData.nextJobsResetAt) state.bmiNextJobsResetAt = result.darkMarketData.nextJobsResetAt;
           if (result.darkMarketData.market && result.darkMarketData.market.marketName) {
             state.darkMarketName = result.darkMarketData.market.marketName;
-            updateMarketLabel(darkMarketLabel, state.darkMarketName, "Market-2", "\u{1F311}");
+            updateMarketLabel(darkMarketLabel, state.darkMarketName, "D4RK");
           }
         }
         renderDarkMarket(result.darkMarketData || null, result.darkMarketAvailable, result.darkMarketMaintenanceEndsAt, result.darkMarketBlockerServer);
@@ -3097,7 +2834,7 @@
         if (darkBlocker) {
           renderDarkMarket(null, false, darkBlocker.maintenanceEndsAt, darkBlocker.blockerName);
         } else {
-          darkMarketContainer.replaceChildren(_noData("No market data cached. Click \u{1F504} to refresh."));
+          darkMarketContainer.replaceChildren(marketCachePlaceholder());
         }
       }
       if (result.soyuzMarketData || result.soyuzMarketAvailable === false) {
@@ -3105,7 +2842,7 @@
           if (result.soyuzMarketData.nextJobsResetAt) state.soyuzNextJobsResetAt = result.soyuzMarketData.nextJobsResetAt;
           if (result.soyuzMarketData.market && result.soyuzMarketData.market.marketName) {
             state.soyuzMarketName = result.soyuzMarketData.market.marketName;
-            updateMarketLabel(soyuzMarketLabel, state.soyuzMarketName, "Market-3", "\u262D");
+            updateMarketLabel(soyuzMarketLabel, state.soyuzMarketName, "SOYUZ");
           }
         }
         renderSoyuzMarket(result.soyuzMarketData || null, result.soyuzMarketAvailable, result.soyuzMarketMaintenanceEndsAt, result.soyuzMarketBlockerServer);
@@ -3114,7 +2851,7 @@
         if (soyuzBlocker) {
           renderSoyuzMarket(null, false, soyuzBlocker.maintenanceEndsAt, soyuzBlocker.blockerName);
         } else {
-          soyuzMarketContainer.replaceChildren(_noData("No market data cached. Click \u{1F504} to refresh."));
+          soyuzMarketContainer.replaceChildren(marketCachePlaceholder());
         }
       }
       if (result.usolMarketData || result.usolMarketAvailable === false) {
@@ -3122,7 +2859,7 @@
           if (result.usolMarketData.nextJobsResetAt) state.usolNextJobsResetAt = result.usolMarketData.nextJobsResetAt;
           if (result.usolMarketData.market && result.usolMarketData.market.marketName) {
             state.usolMarketName = result.usolMarketData.market.marketName;
-            updateMarketLabel(usolMarketLabel, state.usolMarketName, "Market-4", "\u262E");
+            updateMarketLabel(usolMarketLabel, state.usolMarketName, "USOL");
           }
         }
         renderUsolMarket(result.usolMarketData || null, result.usolMarketAvailable, result.usolMarketMaintenanceEndsAt, result.usolMarketBlockerServer);
@@ -3131,7 +2868,7 @@
         if (usolBlocker) {
           renderUsolMarket(null, false, usolBlocker.maintenanceEndsAt, usolBlocker.blockerName);
         } else {
-          usolMarketContainer.replaceChildren(_noData("No market data cached. Click \u{1F504} to refresh."));
+          usolMarketContainer.replaceChildren(marketCachePlaceholder());
         }
       }
     });
@@ -3150,7 +2887,7 @@
       const wasOpen = body.classList.contains("open");
       toggle.classList.toggle("open");
       body.classList.toggle("open");
-      if (!wasOpen && container && container.innerText.indexOf("No market data cached") !== -1) {
+      if (!wasOpen && container?.querySelector("[data-market-cache-missing]")) {
         onExpand();
       }
     });
@@ -3197,7 +2934,7 @@
   var togglesShowMoreBtn = document.getElementById("togglesShowMoreBtn");
   function statusLabel(el, enabled) {
     if (!el) return;
-    el.textContent = enabled ? "Active" : "Off";
+    el.textContent = enabled ? popupMessage("popup.active", undefined, "Active") : popupMessage("popup.off", undefined, "Off");
     el.style.color = enabled ? "var(--accent-green)" : "var(--text-dim)";
   }
   function renderSolverStatus(el, statusObj) {
@@ -3232,8 +2969,8 @@
       dailyHackSchedule.textContent = "";
       return;
     }
-    const when = new Date(ts).toLocaleString();
-    dailyHackSchedule.textContent = `${t("Next auto check:", "\u4E0B\u6B21\u81EA\u52A8\u68C0\u67E5\uFF1A")} ${when}`;
+    const when = new Date(ts).toLocaleString(popupLocaleTag());
+    dailyHackSchedule.textContent = `${popupMessage("popup.nextAutoCheck", undefined, "Next auto check:")} ${when}`;
     dailyHackSchedule.style.display = "block";
   }
   function updateBackgroundStatus() {
@@ -3253,7 +2990,7 @@
   }
   function showCenterPreferenceUnknown(toggle, label) {
     if(toggle){toggle.indeterminate=true;toggle.disabled=true;const parent=toggle.closest('label');if(parent)parent.style.filter='grayscale(1)';}
-    if(label){label.textContent='未读取';label.style.color='var(--text-secondary)';}
+    if(label){setPopupMessage(label, "popup.notRead", {}, "未读取");label.style.color='var(--text-secondary)';}
   }
   async function saveCenterSolverPreference(key, action, enabled) {
     const allowed = {autoDecryptEnabled:'toggleDecryptSolver',autoIceWallEnabled:'toggleIceWallSolver',autoSimpleDecryptEnabled:'toggleSimpleDecryptSolver'};
@@ -3274,9 +3011,9 @@
       try {
         const result = await saveCenterSolverPreference("autoDecryptEnabled", "toggleDecryptSolver", enabled);
         updateDecryptStatusLabel(enabled);
-        if (result.savedOnly && helperStatus) helperStatus.textContent = result.modeChanged ? "偏好已保存，但总闸在保存期间改变；未发送运行命令。" : "偏好已保存；当前暂停，不启动自动化。";
+        if (result.savedOnly && helperStatus) helperStatus.textContent = result.modeChanged ? popupMessage("popup.preferenceSavedButTheMasterSwitchChangedDuring", undefined, "偏好已保存，但总闸在保存期间改变；未发送运行命令。") : popupMessage("popup.preferenceSavedAutomationRemainsPaused", undefined, "偏好已保存；当前暂停，不启动自动化。");
       } catch (error) {
-        if (helperStatus) helperStatus.textContent = "偏好保存结果未确认：" + error.message;
+        if (helperStatus) setPopupMessage(helperStatus, "popup.preferenceSaveUnconfirmed", { reason: error.message }, `Preference save unconfirmed: ${error.message}`);
       } finally { await refreshMasterAdmission(true); }
     });
   }
@@ -3294,9 +3031,9 @@
       try {
         const result = await saveCenterSolverPreference("autoIceWallEnabled", "toggleIceWallSolver", enabled);
         updateIceWallStatusLabel(enabled);
-        if (result.savedOnly && helperStatus) helperStatus.textContent = result.modeChanged ? "偏好已保存，但总闸在保存期间改变；未发送运行命令。" : "偏好已保存；当前暂停，不启动自动化。";
+        if (result.savedOnly && helperStatus) helperStatus.textContent = result.modeChanged ? popupMessage("popup.preferenceSavedButTheMasterSwitchChangedDuring", undefined, "偏好已保存，但总闸在保存期间改变；未发送运行命令。") : popupMessage("popup.preferenceSavedAutomationRemainsPaused", undefined, "偏好已保存；当前暂停，不启动自动化。");
       } catch (error) {
-        if (helperStatus) helperStatus.textContent = "偏好保存结果未确认：" + error.message;
+        if (helperStatus) setPopupMessage(helperStatus, "popup.preferenceSaveUnconfirmed", { reason: error.message }, `Preference save unconfirmed: ${error.message}`);
       } finally { await refreshMasterAdmission(true); }
     });
     Cor3CenterStore.get("iceWallSolverStatus", (data) => {
@@ -3317,9 +3054,9 @@
       try {
         const result = await saveCenterSolverPreference("autoSimpleDecryptEnabled", "toggleSimpleDecryptSolver", enabled);
         updateSimpleDecryptStatusLabel(enabled);
-        if (result.savedOnly && helperStatus) helperStatus.textContent = result.modeChanged ? "偏好已保存，但总闸在保存期间改变；未发送运行命令。" : "偏好已保存；当前暂停，不启动自动化。";
+        if (result.savedOnly && helperStatus) helperStatus.textContent = result.modeChanged ? popupMessage("popup.preferenceSavedButTheMasterSwitchChangedDuring", undefined, "偏好已保存，但总闸在保存期间改变；未发送运行命令。") : popupMessage("popup.preferenceSavedAutomationRemainsPaused", undefined, "偏好已保存；当前暂停，不启动自动化。");
       } catch (error) {
-        if (helperStatus) helperStatus.textContent = "偏好保存结果未确认：" + error.message;
+        if (helperStatus) setPopupMessage(helperStatus, "popup.preferenceSaveUnconfirmed", { reason: error.message }, `Preference save unconfirmed: ${error.message}`);
       } finally { await refreshMasterAdmission(true); }
     });
     Cor3CenterStore.get("simpleDecryptSolverStatus", (data) => {
@@ -3327,7 +3064,7 @@
     });
   }
   function formatDailyHackDiagEntry(entry) {
-    const time = new Date(entry.ts || Date.now()).toLocaleTimeString();
+    const time = new Date(entry.ts || Date.now()).toLocaleTimeString(popupLocaleTag());
     const level = entry.level || "info";
     const step = entry.step || "log";
     let details = "";
@@ -3361,7 +3098,7 @@
     Cor3CenterStore.get("autoDailyHackEnabled", (data) => {
       if(typeof data.autoDailyHackEnabled!=="boolean") {
         autoDailyHackToggle.indeterminate=true;autoDailyHackToggle.disabled=true;
-        if(dailyHackStatus)dailyHackStatus.textContent="未读取";
+        if(dailyHackStatus)setPopupMessage(dailyHackStatus, "popup.notRead", {}, "未读取");
         return;
       }
       autoDailyHackToggle.checked = !!data.autoDailyHackEnabled;
@@ -3377,7 +3114,7 @@
       await Cor3CenterStore.set({ autoDailyHackEnabled: enabled });
       updateDailyHackStatusLabel(enabled);
       if (enabled && dailyHackSchedule) {
-        dailyHackSchedule.textContent = t("Checking...", "\u68C0\u67E5\u4E2D...");
+        setPopupMessage(dailyHackSchedule, "popup.checking", undefined, "Checking...");
         dailyHackSchedule.style.display = "block";
       } else {
         renderDailyHackSchedule(0);
@@ -3390,14 +3127,14 @@
         if (!dailyHackLogEl) return;
         try {
           await navigator.clipboard.writeText(dailyHackLogEl.textContent || "");
-          copyDailyHackDiagBtn.textContent = "\u2705 Copied";
+          setPopupMessage(copyDailyHackDiagBtn, "popup.copied", {}, "✅ Copied");
           setTimeout(() => {
-            copyDailyHackDiagBtn.textContent = "\u{1F4CB} Copy log";
+            setPopupMessage(copyDailyHackDiagBtn, "popup.copyLog", {}, "📋 Copy log");
           }, 1500);
         } catch (e) {
-          copyDailyHackDiagBtn.textContent = "\u274C Copy failed";
+          setPopupMessage(copyDailyHackDiagBtn, "popup.copyFailed", {}, "❌ Copy failed");
           setTimeout(() => {
-            copyDailyHackDiagBtn.textContent = "\u{1F4CB} Copy log";
+            setPopupMessage(copyDailyHackDiagBtn, "popup.copyLog", {}, "📋 Copy log");
           }, 1500);
         }
       });
@@ -3460,21 +3197,21 @@
     });
   }
   function autoChatStatusLabel(entry) {
-    if (entry.status === "manual") return t("manual", "\u7B49\u5F85\u4EBA\u5DE5");
+    if (entry.status === "manual") return popupMessage("popup.manual", undefined, "manual");
     if (entry.status === "endpoint-switch") {
-      const label = entry.already ? t("endpoint already", "\u5DF2\u5728\u76EE\u6807\u8282\u70B9") : t("endpoint switched", "\u5DF2\u5207\u6362\u8282\u70B9");
+      const label = entry.already ? popupMessage("popup.endpointAlready", undefined, "endpoint already") : popupMessage("popup.endpointSwitched", undefined, "endpoint switched");
       return label + (entry.serverName ? " (" + entry.serverName + ")" : "");
     }
     if (entry.status === "endpoint-failed") {
-      return t("endpoint failed", "\u8282\u70B9\u5207\u6362\u5931\u8D25") + (entry.serverName ? " (" + entry.serverName + ")" : "") + (entry.reason ? " \u2014 " + entry.reason : "");
+      return popupMessage("popup.endpointFailed", undefined, "endpoint failed") + (entry.serverName ? " (" + entry.serverName + ")" : "") + (entry.reason ? " \u2014 " + entry.reason : "");
     }
-    return t("auto", "\u5DF2\u81EA\u52A8\u56DE\u590D");
+    return popupMessage("popup.auto2", undefined, "auto");
   }
   function renderAutoChatLog(logs) {
     if (!autoChatLogEl) return;
     const entries = Array.isArray(logs) ? logs.slice(-50) : [];
     if (entries.length === 0) {
-      autoChatLogEl.textContent = t("No auto chat activity yet.", "\u6682\u65E0\u81EA\u52A8\u5BF9\u8BDD\u8BB0\u5F55\u3002");
+      setPopupMessage(autoChatLogEl, "popup.noAutoChatActivityYet", undefined, "No auto chat activity yet.");
       return;
     }
     autoChatLogEl.textContent = entries.map((entry) => {
@@ -3514,6 +3251,23 @@
       }
     });
   }
+  function renderStoredSearchLog(value) {
+    if (!secretFinderLogEl) return;
+    if (typeof value !== "string" || !value) {
+      secretFinderLogEl.textContent = "";
+      secretFinderLogEl.style.display = "none";
+      return;
+    }
+    const template = document.createElement("template");
+    template.innerHTML = value.slice(0, 65536);
+    for (const node of template.content.querySelectorAll("script, style, template")) node.remove();
+    for (const node of template.content.querySelectorAll("br")) node.replaceWith(document.createTextNode("\n"));
+    for (const node of template.content.querySelectorAll("div, p, li, tr")) node.append(document.createTextNode("\n"));
+    const text = template.content.textContent.trim();
+    secretFinderLogEl.textContent = text;
+    secretFinderLogEl.style.whiteSpace = "pre-wrap";
+    secretFinderLogEl.style.display = text ? "" : "none";
+  }
   function initSecretFinder() {
     Cor3CenterStore.get("secretFinderEnabled", (data) => {
       secretFinderToggle.checked = !!data.secretFinderEnabled;
@@ -3521,8 +3275,7 @@
     });
     Cor3CenterStore.get("secretFinderLog", (data) => {
       if (data.secretFinderLog && secretFinderLogEl && secretFinderToggle.checked) {
-        _safeSetHtml(secretFinderLogEl, data.secretFinderLog);
-        secretFinderLogEl.style.display = "";
+        renderStoredSearchLog(data.secretFinderLog);
       }
     });
     secretFinderToggle.addEventListener("change", async () => {
@@ -3531,7 +3284,7 @@
       updateSecretFinderStatusLabel(enabled);
       if (enabled) {
         if (secretFinderLogEl) {
-          secretFinderLogEl.replaceChildren(_h("span", { style: "color:var(--accent-cyan);" }, "Starting search..."));
+          secretFinderLogEl.replaceChildren(_h("span", { style: "color:var(--accent-cyan);" , "data-i18n-key": "popup.startingSearch"}, popupMessage("popup.startingSearch", undefined, "Starting search...")));
           secretFinderLogEl.style.display = "";
         }
         try {
@@ -3539,7 +3292,7 @@
           if (tab) {
             await Cor3CenterUi.send(tab.id, { action: "startIpSearch" });
           } else {
-            if (secretFinderLogEl) secretFinderLogEl.replaceChildren(_h("span", { style: "color:var(--accent-red);" }, "No cor3.gg tab found"));
+            if (secretFinderLogEl) secretFinderLogEl.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.noCor3GgTabFound2"}, popupMessage("popup.noCor3GgTabFound2", undefined, "No cor3.gg tab found")));
             secretFinderToggle.checked = false;
             await Cor3CenterStore.set({ secretFinderEnabled: false });
             updateSecretFinderStatusLabel(false);
@@ -3556,7 +3309,7 @@
   function initTogglesShowMore() {
     if (togglesShowMoreBtn && togglesBody) {
       const update = () => {
-        togglesShowMoreBtn.textContent = togglesBody.style.display === "none" ? "Show toggles \u25BE" : "Hide toggles \u25B4";
+        togglesShowMoreBtn.textContent = togglesBody.style.display === "none" ? popupMessage("popup.showToggles", undefined, "Show toggles ▾") : popupMessage("popup.hideToggles", undefined, "Hide toggles ▴");
       };
       togglesShowMoreBtn.addEventListener("click", () => {
         togglesBody.style.display = togglesBody.style.display === "none" ? "" : "none";
@@ -3586,7 +3339,7 @@
           updateAutoUpdateMarketsStatus();
         } else {
           autoUpdateMarketsToggle.indeterminate=true;autoUpdateMarketsToggle.disabled=true;
-          if(autoUpdateMarketsStatus)autoUpdateMarketsStatus.textContent='未读取';
+          if(autoUpdateMarketsStatus)setPopupMessage(autoUpdateMarketsStatus, "popup.notRead", {}, "未读取");
         }
       }
     });
@@ -3624,11 +3377,7 @@
         renderSolverStatus(simpleDecryptSolverStatusLine, changes.simpleDecryptSolverStatus.newValue);
       }
       if (area === "local" && changes.secretFinderLog) {
-        const msg = changes.secretFinderLog.newValue;
-        if (msg && secretFinderLogEl) {
-          _safeSetHtml(secretFinderLogEl, msg);
-          secretFinderLogEl.style.display = "";
-        }
+        renderStoredSearchLog(changes.secretFinderLog.newValue);
       }
       if (area === "local" && changes.secretFinderEnabled) {
         secretFinderToggle.checked = !!changes.secretFinderEnabled.newValue;
@@ -3669,7 +3418,7 @@
   function applyPanelVisibility(toggleEl, statusEl2, section, key) {
     const enabled = toggleEl.checked;
     if (statusEl2) {
-      statusEl2.textContent = enabled ? "On" : "Off";
+      statusEl2.textContent = enabled ? popupMessage("popup.on", undefined, "On") : popupMessage("popup.off", undefined, "Off");
       statusEl2.style.color = enabled ? "var(--accent-green)" : "var(--text-dim)";
     }
     if (section) {
@@ -3696,13 +3445,16 @@
   var spaceInfo = document.getElementById("spaceInfo");
   var refreshInventoryBtn = document.getElementById("refreshInventoryBtn");
   var specialistTimerInfo = document.getElementById("specialistTimerInfo");
+  let specialistReadRevision = 0;
+  let specialistClock = null;
   inventorySectionToggle.addEventListener("click", () => {
     inventorySectionToggle.classList.toggle("open");
-    inventorySectionBody.classList.toggle("open");
+    const open = inventorySectionBody.classList.toggle("open");
+    if (open && !document.hidden) specialistClock?.(Date.now());
   });
   refreshInventoryBtn.addEventListener("click", () => requestAndLoadInventory());
   async function requestAndLoadInventory() {
-    inventoryContainer.replaceChildren(_noData("Requesting inventory from server..."));
+    inventoryContainer.replaceChildren(_noData(["popup.requestingInventoryFromServer", "Requesting inventory from server..."]));
     spaceInfo.textContent = "-- / --";
     try {
       const tab = await getCor3Tab();
@@ -3722,28 +3474,30 @@
     const { stashData } = await Cor3CenterStore.get("stashData");
     renderInventory(stashData);
   }
+  function clearSpecialistCard() {
+    specialistClock = null;
+    specialistTimerInfo.style.display = "none";
+    if (specialistTimerInfo.firstChild) specialistTimerInfo.replaceChildren();
+  }
   async function loadSpecialistTimers() {
+    const revision = ++specialistReadRevision;
     try {
       const { specialistsData } = await Cor3CenterStore.get("specialistsData");
-      renderSpecialistTimers(specialistsData);
+      if (revision !== specialistReadRevision) return;
+      await renderSpecialistTimers(specialistsData, revision);
     } catch (e) {
-      specialistTimerInfo.style.display = "none";
+      if (revision === specialistReadRevision) clearSpecialistCard();
     }
   }
-  async function renderSpecialistTimers(data) {
-    if (state._specialistTimerInterval) {
-      clearInterval(state._specialistTimerInterval);
-      state._specialistTimerInterval = null;
-    }
-    specialistTimerInfo.style.display = "none";
-    _clearEl(specialistTimerInfo);
-    if (!data || !data.specialists || !Array.isArray(data.specialists)) return;
+  async function renderSpecialistTimers(data, revision) {
+    clearSpecialistCard();
+    if (!Array.isArray(data?.specialists)) return;
     let activeTemp = null;
     let activeSpecialist = null;
     for (const specialist of data.specialists) {
-      if (!specialist.temporary || !Array.isArray(specialist.temporary)) continue;
+      if (!Array.isArray(specialist?.temporary)) continue;
       for (const temp of specialist.temporary) {
-        if (temp.owned && temp.expiresAt) {
+        if (temp?.owned && temp.expiresAt) {
           activeTemp = temp;
           activeSpecialist = specialist;
           break;
@@ -3754,15 +3508,17 @@
     if (!activeTemp || !activeTemp.expiresAt) return;
     const expiresAt = new Date(activeTemp.expiresAt).getTime();
     const gracePeriodEndAt = activeTemp.gracePeriodEndAt ? new Date(activeTemp.gracePeriodEndAt).getTime() : null;
-    const bonusSlots = activeTemp.bonusSlots || "?";
+    if (!Number.isFinite(expiresAt)) return;
+    const bonusSlots = activeTemp.bonusSlots ?? "?";
     const isInGrace = activeTemp.status === "IN_GRACE";
     let extendPriceId = null;
     let extendCredits = null;
-    if (activeTemp.prices && activeTemp.prices.length > 0) {
-      var creditsOnly = activeTemp.prices.find(function(p) {
+    const prices = Array.isArray(activeTemp.prices) ? activeTemp.prices.filter(Boolean) : [];
+    if (prices.length > 0) {
+      var creditsOnly = prices.find(function(p) {
         return !p.items || p.items.length === 0;
       });
-      var priceEntry = creditsOnly || activeTemp.prices[0];
+      var priceEntry = creditsOnly || prices[0];
       extendPriceId = priceEntry.id;
       extendCredits = priceEntry.credits;
     }
@@ -3773,116 +3529,122 @@
         var stash = result.stashData;
         if (stash) {
           var capacity = stash.maxCapacity || 0;
-          var used = stash.currentUsage || (stash.items ? stash.items.length : 0);
+          var used = stash.currentUsage ?? (Array.isArray(stash.items) ? stash.items.length : 0);
           var overflow = used - capacity;
           if (overflow > 0) itemsToLose = overflow;
         }
       } catch (e) {
       }
     }
+    if (revision !== specialistReadRevision) return;
+    const renderExtendLabel = (button) => {
+      const price = extendCredits ?? "?";
+      setPopupMessage(button, "popup.extendRental", { price }, `Extend (💰${price.toLocaleString(popupLocaleTag())})`);
+    };
     function formatCountdown(ms) {
-      if (ms <= 0) return "EXPIRED";
-      var d = Math.floor(ms / 864e5);
-      var h = Math.floor(ms % 864e5 / 36e5);
-      var m = Math.floor(ms % 36e5 / 6e4);
-      var s = Math.floor(ms % 6e4 / 1e3);
-      var parts = [];
-      if (d > 0) parts.push(d + "d");
-      parts.push(h + "h");
-      parts.push(m + "m");
-      parts.push(s + "s");
-      return parts.join(" ");
+      if (!Number.isFinite(ms)) return "--";
+      if (ms <= 0) return popupMessage("popup.expired", {}, "Expired");
+      const days = Math.floor(ms / 864e5);
+      const hours = Math.floor(ms % 864e5 / 36e5);
+      const minutes = Math.floor(ms % 36e5 / 6e4);
+      const seconds = Math.floor(ms % 6e4 / 1e3);
+      return days > 0
+        ? popupMessage("popup.rentalClockWithDays", { days, hours, minutes, seconds }, `${days}d ${hours}h ${minutes}m ${seconds}s`)
+        : popupMessage("popup.rentalClock", { hours, minutes, seconds }, `${hours}h ${minutes}m ${seconds}s`);
     }
-    function updateTimers() {
-      var now = Date.now();
-      var expiryRemaining = expiresAt - now;
-      var graceRemaining = gracePeriodEndAt ? gracePeriodEndAt - now : null;
-      var detailsEl = _h(
+    const rentalBadge = _h("span", { className: "rented-tag" + (isInGrace ? " grace" : "") });
+    setPopupMessage(rentalBadge, "popup.rentedStashSlots", { count: bonusSlots }, `Rented slots: ${bonusSlots}`);
+    var detailsEl = _h(
+      "div",
+      { className: "item-details" },
+      _h("div", { className: "item-name", style: "margin-bottom: 6px;" , "data-i18n-key": "popup.stashExpansionService"}, popupMessage("popup.stashExpansionService", undefined, "Stash Expansion Service")),
+      _h("div", { className: "item-badges" }, rentalBadge)
+    );
+    const expiry = _h("span", { className: "specialist-timer" });
+    const grace = _h("span", { className: isInGrace ? "grace-value" : "specialist-grace" });
+    if (isInGrace) {
+      var graceBox = _h(
         "div",
-        { className: "item-details" },
-        _h("div", { className: "item-name", style: "margin-bottom: 6px;" }, "Stash Expansion Service"),
-        _h("div", { className: "item-badges" }, _h("span", { className: "rented-tag" + (isInGrace ? " grace" : "") }, "Rented: " + bonusSlots))
-      );
-      if (isInGrace) {
-        var graceBox = _h(
+        { className: "stash-grace-box" },
+        _h("div", { className: "stash-grace-header" , "data-i18n-key": "popup.theRentHasEnded"}, popupMessage("popup.theRentHasEnded", undefined, "THE RENT HAS ENDED")),
+        _h(
           "div",
-          { className: "stash-grace-box" },
-          _h("div", { className: "stash-grace-header" }, "THE RENT HAS ENDED"),
-          _h(
-            "div",
-            { className: "stash-grace-body" },
-            _h("div", { className: "stash-grace-row" }, _h("span", null, "Items to lose"), _h("span", { className: "grace-value" }, String(itemsToLose))),
-            _h("div", { className: "stash-grace-row" }, _h("span", null, "Expired slots"), _h("span", { className: "grace-value" }, String(bonusSlots))),
-            _h("div", { className: "stash-grace-row" }, _h("span", null, "Left time"), _h("span", { className: "grace-value" }, formatCountdown(graceRemaining || 0)))
-          )
-        );
-        detailsEl.appendChild(graceBox);
-        if (extendPriceId) {
-          detailsEl.appendChild(_h(
-            "div",
-            { style: "display:flex;justify-content:flex-end;margin-top:4px;" },
-            _h("button", { className: "stash-extend-btn", id: "stashExtendBtn" }, "Extend (\u{1F4B0}" + (extendCredits || "?").toLocaleString() + ")")
-          ));
-        }
-      } else {
-        detailsEl.appendChild(_h("div", { className: "specialist-timer-row" }, "Expires in: ", _h("span", { className: "specialist-timer" }, formatCountdown(expiryRemaining))));
-        if (graceRemaining !== null) {
-          detailsEl.appendChild(_h("div", { className: "specialist-timer-row" }, "Grace period ends: ", _h("span", { className: "specialist-grace" }, formatCountdown(graceRemaining))));
-        }
+          { className: "stash-grace-body" },
+          _h("div", { className: "stash-grace-row" }, _h("span", { "data-i18n-key": "popup.itemsToLose" }, popupMessage("popup.itemsToLose", undefined, "Items to lose")), _h("span", { className: "grace-value" }, String(itemsToLose))),
+          _h("div", { className: "stash-grace-row" }, _h("span", { "data-i18n-key": "popup.expiredSlots" }, popupMessage("popup.expiredSlots", undefined, "Expired slots")), _h("span", { className: "grace-value" }, String(bonusSlots))),
+          _h("div", { className: "stash-grace-row" }, _h("span", { "data-i18n-key": "popup.leftTime" }, popupMessage("popup.leftTime", undefined, "Left time")), grace)
+        )
+      );
+      detailsEl.appendChild(graceBox);
+      if (extendPriceId) {
+        const extendButton = _h("button", { className: "stash-extend-btn", id: "stashExtendBtn" });
+        renderExtendLabel(extendButton);
+        detailsEl.appendChild(_h(
+          "div",
+          { style: "display:flex;justify-content:flex-end;margin-top:4px;" },
+          extendButton
+        ));
       }
-      specialistTimerInfo.replaceChildren(_h(
-        "div",
-        { className: "item-card tier-quest" },
-        _h("img", { src: "https://cdn.cor3.gg/corie/characters/avatars/veran_avatar.png", alt: "Specialist", loading: "lazy" }),
-        detailsEl
-      ));
-      specialistTimerInfo.style.display = "";
-      var extBtn = document.getElementById("stashExtendBtn");
-      if (extBtn && extendPriceId) {
-        extBtn.addEventListener("click", function() {
-          extBtn.disabled = true;
-          extBtn.textContent = "Extending...";
-          getCor3Tab().then(function(tab) {
-            if (!tab) {
-              extBtn.disabled = false;
-              extBtn.textContent = "Extend (\u{1F4B0}" + (extendCredits || "?").toLocaleString() + ")";
-              return;
-            }
-            Cor3CenterUi.send(tab.id, {
-              action: "purchaseSpecialist",
-              specialistType: activeSpecialist.specialistType || "ENGINEER",
-              kind: activeTemp.kind || "TEMPORARY",
-              level: activeTemp.level,
-              priceId: extendPriceId
-            }).then(function() {
-              extBtn.textContent = "Sent! Refreshing...";
-              setTimeout(function() {
-                Cor3CenterUi.send(tab.id, { action: "requestSpecialists" });
-              }, 2e3);
-              setTimeout(function() {
-                observeCenterRead(loadSpecialistTimers());
-              }, 4e3);
-            }).catch(function() {
-              extBtn.disabled = false;
-              extBtn.textContent = "Extend (\u{1F4B0}" + (extendCredits || "?").toLocaleString() + ")";
-            });
+    } else {
+      detailsEl.appendChild(_h("div", { className: "specialist-timer-row" },
+        _h("span", { "data-i18n-key": "popup.expiresIn" }, popupMessage("popup.expiresIn", undefined, "Expires in:")), " ", expiry));
+      if (gracePeriodEndAt !== null) {
+        detailsEl.appendChild(_h("div", { className: "specialist-timer-row" },
+          _h("span", { "data-i18n-key": "popup.gracePeriodEnds" }, popupMessage("popup.gracePeriodEnds", undefined, "Grace period ends:")), " ", grace));
+      }
+    }
+    specialistTimerInfo.replaceChildren(_h(
+      "div",
+      { className: "item-card tier-quest" },
+      _h("img", { src: "https://cdn.cor3.gg/corie/characters/avatars/veran_avatar.png", alt: popupMessage("popup.specialist", undefined, "Specialist"), loading: "lazy" , "data-i18n-alt-key": "popup.specialist"}),
+      detailsEl
+    ));
+    specialistTimerInfo.style.display = "";
+    var extBtn = document.getElementById("stashExtendBtn");
+    if (extBtn && extendPriceId) {
+      extBtn.addEventListener("click", function() {
+        extBtn.disabled = true;
+        setPopupMessage(extBtn, "popup.extending", {}, "Extending...");
+        getCor3Tab().then(function(tab) {
+          if (!tab) {
+            extBtn.disabled = false;
+            renderExtendLabel(extBtn);
+            return;
+          }
+          Cor3CenterUi.send(tab.id, {
+            action: "purchaseSpecialist",
+            specialistType: activeSpecialist.specialistType || "ENGINEER",
+            kind: activeTemp.kind || "TEMPORARY",
+            level: activeTemp.level,
+            priceId: extendPriceId
+          }).then(function() {
+            setPopupMessage(extBtn, "popup.sentRefreshing", {}, "Sent! Refreshing...");
+            setTimeout(function() {
+              Cor3CenterUi.send(tab.id, { action: "requestSpecialists" });
+            }, 2e3);
+            setTimeout(function() {
+              observeCenterRead(loadSpecialistTimers());
+            }, 4e3);
+          }).catch(function() {
+            extBtn.disabled = false;
+            renderExtendLabel(extBtn);
           });
         });
-      }
-      if (expiryRemaining <= 0 && (graceRemaining === null || graceRemaining <= 0)) {
-        if (state._specialistTimerInterval) {
-          clearInterval(state._specialistTimerInterval);
-          state._specialistTimerInterval = null;
-        }
-      }
+      });
     }
-    updateTimers();
-    state._specialistTimerInterval = setInterval(updateTimers, 1e3);
+    specialistClock = now => {
+      if (!isInGrace) setClockText(expiry, formatCountdown(expiresAt - now));
+      if (isInGrace || gracePeriodEndAt !== null) {
+        setClockText(grace, gracePeriodEndAt === null ? "--" : formatCountdown(gracePeriodEndAt - now));
+      }
+      if (expiresAt <= now && (!Number.isFinite(gracePeriodEndAt) || gracePeriodEndAt <= now)) specialistClock = null;
+    };
+    specialistClock(Date.now());
   }
   function renderInventory(data) {
     _clearEl(inventoryContainer);
     if (!data || !data.items || data.items.length === 0) {
-      inventoryContainer.replaceChildren(_noData("No items found.", "Make sure you have the cor3.gg tab open."));
+      inventoryContainer.replaceChildren(_noData(["popup.noItemsFound", "No items found."], ["popup.makeSureYouHaveTheCor3GgTab", "Make sure you have the cor3.gg tab open."]));
       spaceInfo.textContent = "-- / --";
       return;
     }
@@ -3904,7 +3666,7 @@
     let totalSellValue = 0;
     for (const g of groups.values()) totalSellValue += g.totalValue;
     const totalValueEl = document.getElementById("totalValue");
-    if (totalValueEl) totalValueEl.textContent = totalSellValue > 0 ? `(\u{1F4B0} ${totalSellValue.toLocaleString()})` : "";
+    if (totalValueEl) totalValueEl.textContent = totalSellValue > 0 ? `(\u{1F4B0} ${totalSellValue.toLocaleString(popupLocaleTag())})` : "";
     const RARITY_ORDER = { quest: 0, legendary: 1, epic: 2, superrare: 3, rare: 4, common: 5 };
     const sortedGroups = [...groups.values()].sort((a, b) => {
       const ia = a.first, ib = b.first;
@@ -3926,14 +3688,14 @@
       const tierClass = "tier-" + (item.tier || "common").toLowerCase();
       card.className = "item-card " + tierClass;
       const tierTagClass = "tier-tag tier-tag-" + (item.tier || "common").toLowerCase();
-      const badgesEl = _h("div", { className: "item-badges" }, _h("span", { className: tierTagClass }, item.tier || "COMMON"));
-      if (item.canCraft) badgesEl.appendChild(_h("span", { className: "badge badge-craft" }, "CRAFT"));
-      if (item.canUse) badgesEl.appendChild(_h("span", { className: "badge badge-use" }, "USE"));
+      const badgesEl = _h("div", { className: "item-badges" }, _h("span", { className: tierTagClass }, item.tier || popupMessage("popup.common", undefined, "COMMON")));
+      if (item.canCraft) badgesEl.appendChild(_h("span", { className: "badge badge-craft" , "data-i18n-key": "popup.craft"}, popupMessage("popup.craft", undefined, "CRAFT")));
+      if (item.canUse) badgesEl.appendChild(_h("span", { className: "badge badge-use" , "data-i18n-key": "popup.use"}, popupMessage("popup.use", undefined, "USE")));
       if (g.totalQty > 1) badgesEl.appendChild(_h("span", { className: "badge badge-qty" }, "x" + g.totalQty));
       const invIdx = invItemMap.length;
       invItemMap.push(item);
       const infoBtn = _h("button", { className: "market-item-info-btn inv-info-btn", dataset: { invIdx: String(invIdx) }, style: "width: 10%;padding-left: 4px;" });
-      _safeSetHtml(infoBtn, '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><g clip-path="url(#mi2)"><path d="M3.759 1.2H12.243c.703 0 1.3.246 1.81.75.502.503.748 1.095.748 1.797v8.495c0 .71-.246 1.305-.748 1.807-.51.505-1.107.751-1.81.751H3.76c-.71 0-1.306-.246-1.809-.749-.502-.502-.749-1.097-.749-1.808V3.747c0-.703.246-1.295.75-1.798.502-.503 1.098-.75 1.808-.75z" stroke="currentColor" stroke-width="0.8"></path><path d="M6.994 3.837h2.002v1.992H6.994V3.837zM6.994 7.124h2.002v5.049H6.994V7.124z" fill="currentColor"></path></g><defs><clipPath id="mi2"><rect width="16" height="16" fill="currentColor"></rect></clipPath></defs></svg>');
+      _setTrustedMarkup(infoBtn, '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><g clip-path="url(#mi2)"><path d="M3.759 1.2H12.243c.703 0 1.3.246 1.81.75.502.503.748 1.095.748 1.797v8.495c0 .71-.246 1.305-.748 1.807-.51.505-1.107.751-1.81.751H3.76c-.71 0-1.306-.246-1.809-.749-.502-.502-.749-1.097-.749-1.808V3.747c0-.703.246-1.295.75-1.798.502-.503 1.098-.75 1.808-.75z" stroke="currentColor" stroke-width="0.8"></path><path d="M6.994 3.837h2.002v1.992H6.994V3.837zM6.994 7.124h2.002v5.049H6.994V7.124z" fill="currentColor"></path></g><defs><clipPath id="mi2"><rect width="16" height="16" fill="currentColor"></rect></clipPath></defs></svg>');
       const detailsEl = _h(
         "div",
         { className: "item-details" },
@@ -3949,11 +3711,12 @@
         detailsEl.appendChild(_h(
           "div",
           { className: "item-action-row" },
-          _h("div", { className: "item-price" }, "\u{1F4B0} " + item.sellPrice.toLocaleString()),
-          _h("button", { className: "sell-btn", dataset: { itemId: item.id, itemName: item.name }, title: "Sell 1x " + item.name }, "\u{1F4B0} Sell")
+          _h("div", { className: "item-price" }, "\u{1F4B0} " + item.sellPrice.toLocaleString(popupLocaleTag())),
+          _h("button", { className: "sell-btn", dataset: { itemId: item.id, itemName: item.name }, title: "Sell 1x " + item.name , "data-i18n-key": "popup.sell2"}, popupMessage("popup.sell2", undefined, "💰 Sell"))
         ));
       }
-      if (item.imageUrl) card.appendChild(_h("img", { src: item.imageUrl, alt: item.name, loading: "lazy" }));
+      const imageUrl = _gameImageUrl(item.imageUrl);
+      if (imageUrl) card.appendChild(_h("img", { src: imageUrl, alt: item.name, loading: "lazy", referrerpolicy: "no-referrer" }));
       card.appendChild(detailsEl);
       inventoryContainer.appendChild(card);
     }
@@ -3964,10 +3727,10 @@
         const itemId = btn.dataset.itemId;
         if (!btn.classList.contains("sell-confirm")) {
           btn.classList.add("sell-confirm");
-          btn.textContent = "\u2713 Confirm";
+          setPopupMessage(btn, "popup.confirm", {}, "✓ Confirm");
           confirmTimeout = setTimeout(() => {
             btn.classList.remove("sell-confirm");
-            btn.textContent = "\u{1F4B0} Sell";
+            setPopupMessage(btn, "popup.sell2", {}, "💰 Sell");
           }, 3e3);
           return;
         }
@@ -3996,26 +3759,27 @@
     const overlay = document.getElementById("inventoryInfoOverlay");
     if (!popup || !overlay) return;
     const INFO_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="color:currentColor"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.5"/><path d="M12 17V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="8" r="0.75" fill="currentColor"/></svg>';
-    let h = '<div class="info-title">' + INFO_SVG + " " + (item.name || "Unknown").toUpperCase() + "</div>";
+    let h = '<div class="info-title">' + INFO_SVG + " " + _escapeMarkupValue((item.name || "Unknown").toUpperCase()) + "</div>";
     h += '<div class="info-desc">';
-    if (item.imageUrl) h += '<img src="' + item.imageUrl + '" alt="">';
-    h += "<span>" + (item.description || "No description available.") + "</span>";
+    const imageUrl = _gameImageUrl(item.imageUrl);
+    if (imageUrl) h += '<img src="' + _escapeMarkupValue(imageUrl) + '" alt="" referrerpolicy="no-referrer">';
+    h += _itemDescription(item.description);
     h += "</div>";
     const tags = item.tags || [];
     if (tags.length > 0) {
       h += '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:8px;border-top:1px solid rgba(96,108,124,0.5);padding-top:8px;">';
       for (const tag of tags) {
-        h += '<span style="font-size:9px;padding:2px 8px;border-radius:10px;background:rgba(118,193,209,0.15);color:rgba(118,193,209,1);border:1px solid rgba(118,193,209,0.3);">' + tag + "</span>";
+        h += '<span style="font-size:9px;padding:2px 8px;border-radius:10px;background:rgba(118,193,209,0.15);color:rgba(118,193,209,1);border:1px solid rgba(118,193,209,0.3);">' + _escapeMarkupValue(tag) + "</span>";
       }
       h += "</div>";
     }
     h += '<div class="info-specs">';
-    if (item.tier) h += '<div class="info-spec-item"><div class="info-spec-label">Rarity</div><div class="info-spec-val">' + item.tier + "</div></div>";
-    if (item.sellPrice) h += '<div class="info-spec-item"><div class="info-spec-label">Sell Price</div><div class="info-spec-val">' + item.sellPrice.toLocaleString() + "</div></div>";
-    if (item.canCraft) h += '<div class="info-spec-item"><div class="info-spec-label">Craftable</div><div class="info-spec-val">Yes</div></div>';
-    if (item.canUse) h += '<div class="info-spec-item"><div class="info-spec-label">Usable</div><div class="info-spec-val">Yes</div></div>';
+    if (item.tier) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.rarity\">Rarity</div><div class=\"info-spec-val\">" + _escapeMarkupValue(item.tier) + "</div></div>";
+    if (item.sellPrice) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.sellPrice\">Sell Price</div><div class=\"info-spec-val\">" + _escapeMarkupValue(item.sellPrice.toLocaleString(popupLocaleTag())) + "</div></div>";
+    if (item.canCraft) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.craftable\">Craftable</div><div class=\"info-spec-val\" data-i18n-key=\"popup.yes\">Yes</div></div>";
+    if (item.canUse) h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.usable\">Usable</div><div class=\"info-spec-val\" data-i18n-key=\"popup.yes\">Yes</div></div>";
     h += "</div>";
-    _safeSetHtml(popup, h);
+    _setTrustedMarkup(popup, h);
     popup.classList.add("open");
     overlay.classList.add("open");
     const close = () => {
@@ -4064,11 +3828,15 @@
     if (!invBatchCount || !invBatchSellBtn) return;
     const matches = inventoryBatchMatches();
     const count = matches.length;
-    invBatchCount.textContent = count === 0 ? "no matches" : count + " item(s) \xB7 \u{1F4B0} " + matches.reduce((s, i) => s + i.sellPrice * (i.quantity || 1), 0).toLocaleString();
+    if (count === 0) setPopupMessage(invBatchCount, "popup.noMatches", {}, "no matches");
+    else {
+      const credits = matches.reduce((total, item) => total + item.sellPrice * (item.quantity || 1), 0);
+      setPopupMessage(invBatchCount, "popup.inventoryMatchCount", { count, credits }, `${count} item(s) · 💰 ${credits.toLocaleString(popupLocaleTag())}`);
+    }
     if (!_invBatchSelling) {
       invBatchSellBtn.disabled = count === 0;
       invBatchSellBtn.style.opacity = count === 0 ? "0.4" : "";
-      invBatchSellBtn.textContent = "Sell";
+      setPopupMessage(invBatchSellBtn, "popup.sell", {}, "Sell");
       invBatchSellBtn.style.borderColor = "var(--accent-green)";
       invBatchSellBtn.style.color = "var(--accent-green)";
       invBatchSellBtn.classList.remove("inv-sell-confirm");
@@ -4096,7 +3864,7 @@
       if (matches.length === 0 || _invBatchSelling) return;
       if (!invBatchSellBtn.classList.contains("inv-sell-confirm")) {
         invBatchSellBtn.classList.add("inv-sell-confirm");
-        invBatchSellBtn.textContent = "Confirm sell " + matches.length + "?";
+        setPopupMessage(invBatchSellBtn, "popup.confirmSellCount", { count: matches.length }, `Confirm sell ${matches.length}?`);
         invBatchSellBtn.style.borderColor = "var(--accent-orange)";
         invBatchSellBtn.style.color = "var(--accent-orange)";
         if (_invBatchConfirmTimer) clearTimeout(_invBatchConfirmTimer);
@@ -4107,7 +3875,7 @@
       _invBatchSelling = true;
       invBatchSellBtn.classList.remove("inv-sell-confirm");
       invBatchSellBtn.disabled = true;
-      invBatchSellBtn.textContent = "Selling " + matches.length + "\u2026";
+      setPopupMessage(invBatchSellBtn, "popup.sellingCount", { count: matches.length }, `Selling ${matches.length}…`);
       invBatchSellBtn.style.opacity = "";
       _invBatchTimer = setTimeout(finishInventoryBatch, 6e4);
       try {
@@ -4150,10 +3918,6 @@
   var _sorting = false;
   var _confirmMode = null;
   var _confirmTimer = null;
-  var LABELS = {
-    smart: "Smart Sort",
-    compact: "Compact Sort"
-  };
   function setButtonsEnabled(enabled) {
     [smartBtn, compactBtn].forEach((btn) => {
       if (!btn) return;
@@ -4170,8 +3934,8 @@
     [smartBtn, compactBtn].forEach((btn) => {
       if (!btn) return;
       btn.classList.remove("inv-sort-confirm");
-      const mode = btn === smartBtn ? "smart" : "compact";
-      btn.textContent = LABELS[mode];
+      if (btn === smartBtn) setPopupMessage(btn, "popup.smartSort", {}, "Smart Sort");
+      else setPopupMessage(btn, "popup.compactSort", {}, "Compact Sort");
     });
   }
   function showNotice(text) {
@@ -4194,7 +3958,7 @@
         statusEl.style.display = "";
         statusEl.style.color = progress.error ? "var(--accent-red)" : progress.phase === "done" ? "var(--accent-green)" : "var(--accent-cyan)";
       } else if (_sorting) {
-        statusEl.textContent = "Sorting\u2026";
+        setPopupMessage(statusEl, "popup.sorting", {}, "Sorting…");
         statusEl.style.display = "";
         statusEl.style.color = "var(--accent-cyan)";
       } else {
@@ -4213,7 +3977,7 @@
       resetConfirm();
       _confirmMode = mode;
       btn.classList.add("inv-sort-confirm");
-      btn.textContent = "Confirm?";
+      setPopupMessage(btn, "popup.confirm2", {}, "Confirm?");
       _confirmTimer = setTimeout(resetConfirm, 4e3);
       return;
     }
@@ -4222,7 +3986,7 @@
     setButtonsEnabled(false);
     showNotice(null);
     if (statusEl) {
-      statusEl.textContent = "Starting sort\u2026";
+      setPopupMessage(statusEl, "popup.startingSort", {}, "Starting sort…");
       statusEl.style.display = "";
       statusEl.style.color = "var(--accent-cyan)";
     }
@@ -4235,7 +3999,7 @@
         _sorting = false;
         setButtonsEnabled(true);
         if (statusEl) {
-          statusEl.textContent = res && (res.reason || res.error) || "Sort failed (no response from the page).";
+          statusEl.textContent = res && (res.reason || res.error) || popupMessage("popup.sortFailedNoResponseFromThePage", undefined, "Sort failed (no response from the page).");
           statusEl.style.color = "var(--accent-red)";
           statusEl.style.display = "";
         }
@@ -4248,7 +4012,8 @@
       _sorting = false;
       setButtonsEnabled(true);
       if (statusEl) {
-        statusEl.textContent = "Sort failed: " + (err && err.message ? err.message : String(err));
+        const reason = err?.message || String(err);
+        setPopupMessage(statusEl, "popup.sortFailedReason", { reason }, `Sort failed: ${reason}`);
         statusEl.style.color = "var(--accent-red)";
         statusEl.style.display = "";
       }
@@ -4310,25 +4075,18 @@
     loadoutSwToggle.classList.toggle("open");
     loadoutSwBody.classList.toggle("open");
   });
-  var LOADOUT_SPEC_MAP = {
-    cpuFrequency: "CPU Frequency",
-    cpuCores: "CPU Cores",
-    cpuConsuming: "Power Consuming",
-    gpuPower: "GPU Power",
-    gpuMemory: "GPU Memory",
-    gpuConsuming: "Power Consuming",
-    ramFrequency: "RAM Frequency",
-    ramMemory: "RAM Memory",
-    psuPower: "PSU Power",
-    psuProtection: "PSU Protection",
-    cpu_frequency: "CPU Frequency",
-    cpu_cores: "CPU Cores",
-    gpu_power: "GPU Power",
-    gpu_memory: "GPU Memory",
-    ram_frequency: "RAM Frequency",
-    ram_memory: "RAM Memory",
-    psu_power: "PSU Power",
-    psu_total: "PSU Total"
+  const LOADOUT_SPEC_MAP = {
+    cpuFrequency: ["popup.cpuFrequency", "CPU frequency"],
+    cpuCores: ["popup.cpuCores", "CPU cores"],
+    cpuConsuming: ["popup.hardwarePowerConsumption", "Power consumption"],
+    gpuPower: ["popup.gpuCompute", "GPU compute"],
+    gpuMemory: ["popup.gpuMemory", "GPU memory"],
+    gpuConsuming: ["popup.hardwarePowerConsumption", "Power consumption"],
+    ramFrequency: ["popup.ramFrequency", "RAM frequency"],
+    ramMemory: ["popup.ramCapacity", "RAM capacity"],
+    psuPower: ["popup.psuPower", "PSU power"],
+    psuProtection: ["popup.hardwareProtection", "Protection"],
+    psuTotal: ["popup.psuTotal", "PSU total"],
   };
   var LOADOUT_UNIT_MAP = {
     cpu_frequency: "GHz",
@@ -4349,8 +4107,11 @@
     cpuConsuming: "kW",
     gpuConsuming: "kW"
   };
-  function loadoutSpecLabel(key) {
-    return LOADOUT_SPEC_MAP[key] || key;
+  function loadoutSpecLabelMarkup(key) {
+    const property = key.replace(/_([a-z])/g, (_, initial) => initial.toUpperCase());
+    if (!Object.hasOwn(LOADOUT_SPEC_MAP, property)) return _escapeMarkupValue(key);
+    const [id, label] = LOADOUT_SPEC_MAP[property];
+    return `<span data-i18n-key="${id}">${label}</span>`;
   }
   function loadoutUnitLabel(key) {
     return LOADOUT_UNIT_MAP[key] || "";
@@ -4361,26 +4122,26 @@
   var LOADOUT_INSTALL_SVG = '<svg width="15" height="15" viewBox="0 0 15 15" fill="none" xmlns="http://www.w3.org/2000/svg"><mask id="mi" maskUnits="userSpaceOnUse" x="0" y="0" width="15" height="15" style="mask-type:alpha"><rect width="15" height="15" fill="#D9D9D9"/></mask><g mask="url(#mi)"><path d="M7.5 9.894L3.95 6.345l1.167-1.18L6.67 6.728V2.2h1.656v4.528l1.554-1.563 1.167 1.18L7.5 9.894zM3.855 12.8c-.461 0-.853-.16-1.174-.482A1.614 1.614 0 012.2 11.144V9.27h1.656v1.875h7.288V9.27H12.8v1.875c0 .461-.16.853-.482 1.174-.321.322-.713.482-1.174.482H3.855z" fill="#00CDAB"/></g></svg>';
   var LOADOUT_UNINSTALL_SVG = '<svg width="15" height="15" viewBox="0 0 15 15" fill="none" xmlns="http://www.w3.org/2000/svg"><mask id="mu" maskUnits="userSpaceOnUse" x="0" y="0" width="15" height="15" style="mask-type:alpha"><rect width="15" height="15" fill="#D9D9D9"/></mask><g mask="url(#mu)"><path d="M4.277 13.425a1.614 1.614 0 01-1.174-.482 1.614 1.614 0 01-.482-1.174V3.847H1.793V2.191h3.628V1.363H9.56v.828h3.646v1.656h-.828v7.922c0 .461-.16.853-.482 1.174-.321.322-.713.482-1.174.482H4.277zm6.445-9.578H4.277v7.922h6.445V3.847zM5.466 10.616h1.453V4.991H5.466v5.625zm2.614 0h1.453V4.991H8.08v5.625z" fill="#FF5050"/></g></svg>';
   var HW_SPEC_DISPLAY = {
-    cpuFrequency: ["Frequency", "GHz"],
-    cpuCores: ["Cores count", "count"],
-    cpuConsuming: ["Power consuming", "kW"],
-    gpuPower: ["Power", "PFLOPS"],
-    gpuMemory: ["Memory", "TB"],
-    gpuConsuming: ["Power consuming", "kW"],
-    ramFrequency: ["Frequency", "GHz"],
-    ramMemory: ["Memory", "TB"],
-    psuPower: ["Power", "kW"],
-    psuProtection: ["Protection", "%"]
+    cpuFrequency: ["Frequency", "GHz", "popup.hardwareFrequency"],
+    cpuCores: ["Cores count", "", "popup.hardwareCoreCount"],
+    cpuConsuming: ["Power consumption", "kW", "popup.hardwarePowerConsumption"],
+    gpuPower: ["Power", "PFLOPS", "popup.power"],
+    gpuMemory: ["Memory", "TB", "popup.hardwareMemory"],
+    gpuConsuming: ["Power consumption", "kW", "popup.hardwarePowerConsumption"],
+    ramFrequency: ["Frequency", "GHz", "popup.hardwareFrequency"],
+    ramMemory: ["Memory", "TB", "popup.hardwareMemory"],
+    psuPower: ["Power", "kW", "popup.power"],
+    psuProtection: ["Protection", "%", "popup.hardwareProtection"]
   };
   function hwSpecRows(specs, vuln) {
     let h = "";
     Object.entries(specs).forEach(([k, v]) => {
       const d = HW_SPEC_DISPLAY[k];
-      if (!d) return;
-      h += '<div class="loadout-hw-stat-row"><span>' + d[0] + " " + d[1] + '</span><span class="stat-val">' + v + "</span></div>";
+      if (!Object.hasOwn(HW_SPEC_DISPLAY,k)) return;
+      h += `<div class="loadout-hw-stat-row"><span><span data-i18n-key="${d[2]}">${d[0]}</span> ${d[1]}</span><span class="stat-val">${_escapeMarkupValue(v)}</span></div>`;
     });
     if (vuln !== void 0 && vuln !== null) {
-      h += '<div class="loadout-hw-stat-row"><span>Vulnerability %</span><span class="stat-val">' + vuln + "</span></div>";
+      h += "<div class=\"loadout-hw-stat-row\"><span data-i18n-key=\"popup.vulnerability3\">Vulnerability %</span><span class=\"stat-val\">" + _escapeMarkupValue(vuln) + "</span></div>";
     }
     return h;
   }
@@ -4388,39 +4149,40 @@
     let h = "";
     Object.entries(specs).forEach(([k, v]) => {
       const d = HW_SPEC_DISPLAY[k];
-      if (!d) return;
-      h += '<div class="' + cls + '"><span>' + d[0] + " " + d[1] + '</span><span class="stat-val">' + v + "</span></div>";
+      if (!Object.hasOwn(HW_SPEC_DISPLAY,k)) return;
+      h += `<div class="${cls}"><span><span data-i18n-key="${d[2]}">${d[0]}</span> ${d[1]}</span><span class="stat-val">${_escapeMarkupValue(v)}</span></div>`;
     });
     if (vuln !== void 0 && vuln !== null) {
-      h += '<div class="' + cls + '"><span>Vulnerability %</span><span class="stat-val">' + vuln + "</span></div>";
+      h += '<div class="' + cls + "\"><span data-i18n-key=\"popup.vulnerability3\">Vulnerability %</span><span class=\"stat-val\">" + _escapeMarkupValue(vuln) + "</span></div>";
     }
     return h;
   }
   function showHwInfoPopup(item) {
     const popup = document.getElementById("hwInfoPopup");
     const overlay = document.getElementById("hwInfoOverlay");
-    let h = '<div class="info-title">' + LOADOUT_INFO_SVG + " " + (item.name || "").toUpperCase() + "</div>";
+    let h = '<div class="info-title">' + LOADOUT_INFO_SVG + " " + _escapeMarkupValue((item.name || "").toUpperCase()) + "</div>";
     h += '<div class="info-desc">';
     const matchedSubstr = item.name ? Object.keys(zoomList).find((substring) => item.name.includes(substring)) : "";
     let zoomHWImg = "";
     if (matchedSubstr) {
       zoomHWImg = `style="transform:scale(${zoomList[matchedSubstr]});object-fit:contain;"`;
     }
-    if (item.image) h += `<div style="overflow:clip;"><img ${zoomHWImg} src="${item.image}" alt=""></div>`;
-    h += "<span>" + (item.description || "No description available.") + "</span>";
+    const imageUrl = _gameImageUrl(item.image);
+    if (imageUrl) h += `<div style="overflow:clip;"><img ${zoomHWImg} src="${_escapeMarkupValue(imageUrl)}" alt="" referrerpolicy="no-referrer"></div>`;
+    h += _itemDescription(item.description);
     h += "</div>";
     h += '<div class="info-specs">';
     const specs = item.specs || {};
     Object.entries(specs).forEach(([k, v]) => {
       const d = HW_SPEC_DISPLAY[k];
-      if (!d) return;
-      h += '<div class="info-spec-item"><div class="info-spec-label">' + d[0] + '</div><div class="info-spec-val">' + v + " " + d[1] + "</div></div>";
+      if (!Object.hasOwn(HW_SPEC_DISPLAY,k)) return;
+      h += `<div class="info-spec-item"><div class="info-spec-label" data-i18n-key="${d[2]}">${d[0]}</div><div class="info-spec-val">${_escapeMarkupValue(v)} ${d[1]}</div></div>`;
     });
     if (item.itemVulnerability !== void 0) {
-      h += '<div class="info-spec-item"><div class="info-spec-label">Vulnerability</div><div class="info-spec-val">' + item.itemVulnerability + " %</div></div>";
+      h += "<div class=\"info-spec-item\"><div class=\"info-spec-label\" data-i18n-key=\"popup.vulnerability\">Vulnerability</div><div class=\"info-spec-val\">" + _escapeMarkupValue(item.itemVulnerability) + " %</div></div>";
     }
     h += "</div>";
-    _safeSetHtml(popup, h);
+    _setTrustedMarkup(popup, h);
     popup.classList.add("open");
     overlay.classList.add("open");
     const close = () => {
@@ -4432,7 +4194,7 @@
   }
   function renderLoadoutHardware(data) {
     if (!data || !data.equippedHardware) {
-      loadoutHwContainer.replaceChildren(_noData("No hardware data"));
+      loadoutHwContainer.replaceChildren(_noData(["popup.noHardwareData", "No hardware data"]));
       return;
     }
     const hw = data.equippedHardware;
@@ -4446,8 +4208,8 @@
       html += '<div class="loadout-hw-card">';
       html += '<div class="loadout-hw-left">';
       html += '<div class="loadout-hw-header">';
-      html += '<div class="loadout-hw-cat">' + (item.category || cat.toUpperCase()) + "</div>";
-      html += '<div class="loadout-hw-name">' + (item.name || "Unknown") + "</div>";
+      html += '<div class="loadout-hw-cat">' + _escapeMarkupValue((item.category || cat.toUpperCase())) + "</div>";
+      html += '<div class="loadout-hw-name">' + _escapeMarkupValue((item.name || "Unknown")) + "</div>";
       html += "</div>";
       html += '<div class="loadout-hw-stats">' + hwSpecRows(item.specs || {}, item.itemVulnerability) + "</div>";
       html += "</div>";
@@ -4457,20 +4219,20 @@
       html += "</div>";
       html += "</div>";
       html += '<div class="loadout-hw-replace-list" data-cat="' + cat + '">';
-      html += '<input type="text" class="loadout-hw-replace-search" placeholder="Search..." data-cat="' + cat + '">';
+      html += '<input type="text" class="loadout-hw-replace-search" placeholder="Search..." data-i18n-placeholder-key="popup.search2" data-cat="' + cat + '">';
       html += '<div class="replace-items-wrap" data-cat="' + cat + '">';
       replacements.forEach((r) => {
-        html += '<div class="loadout-hw-replace-item" data-search-name="' + (r.name || "").toLowerCase() + '">';
+        html += '<div class="loadout-hw-replace-item" data-search-name="' + _escapeMarkupValue((r.name || "").toLowerCase()) + '">';
         html += '<div class="replace-left">';
         html += '<div class="replace-header">';
-        html += '<div class="replace-cat">' + (r.category || cat.toUpperCase()) + "</div>";
-        html += '<div class="replace-name">' + (r.name || "") + "</div>";
+        html += '<div class="replace-cat">' + _escapeMarkupValue((r.category || cat.toUpperCase())) + "</div>";
+        html += '<div class="replace-name">' + _escapeMarkupValue((r.name || "")) + "</div>";
         html += "</div>";
         html += '<div class="replace-stats">' + hwSpecRowsSmall(r.specs || {}, r.itemVulnerability, "replace-stat-row") + "</div>";
         html += "</div>";
         html += '<div class="replace-right">';
-        html += '<button class="replace-btn" data-id="' + r.id + '">' + LOADOUT_CHANGE_SVG + "CHANGE</button>";
-        html += '<button class="replace-info-btn" data-hw-id="' + r.id + '">' + LOADOUT_INFO_SVG + '<span style="margin-top: 1px;">INFO</span></button>';
+        html += '<button class="replace-btn" data-id="' + _escapeMarkupValue(r.id) + '">' + LOADOUT_CHANGE_SVG + "CHANGE</button>";
+        html += '<button class="replace-info-btn" data-hw-id="' + _escapeMarkupValue(r.id) + '">' + LOADOUT_INFO_SVG + '<span style="margin-top: 1px;">INFO</span></button>';
         html += "</div>";
         html += "</div>";
       });
@@ -4478,9 +4240,9 @@
       html += "</div>";
     });
     if (html) {
-      _safeSetHtml(loadoutHwContainer, html);
+      _setTrustedMarkup(loadoutHwContainer, html);
     } else {
-      loadoutHwContainer.replaceChildren(_noData("No hardware equipped"));
+      loadoutHwContainer.replaceChildren(_noData(["popup.noHardwareEquipped", "No hardware equipped"]));
     }
     loadoutHwContainer.querySelectorAll(".loadout-hw-change-btn").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -4535,7 +4297,7 @@
   }
   function renderLoadoutOverview(data) {
     if (!data || !data.resources) {
-      loadoutOverviewContainer.replaceChildren(_noData("No resource data"));
+      loadoutOverviewContainer.replaceChildren(_noData(["popup.noResourceData", "No resource data"]));
       return;
     }
     const res = data.resources;
@@ -4544,12 +4306,12 @@
     const TOTAL_CELLS = 20;
     const UNIT_LABELS = { cpu_frequency: "GHZ", cpu_cores: "COUNT", gpu_power: "PFLOPS", gpu_memory: "TB", ram_frequency: "GHZ", ram_memory: "TB", psu_power: "KW" };
     let html = '<div class="loadout-res-stats">';
-    html += '<div class="loadout-res-header"><div class="loadout-res-header-cell">Type</div><div class="loadout-res-header-cell">Usage / Available</div></div>';
+    html += "<div class=\"loadout-res-header\"><div class=\"loadout-res-header-cell\" data-i18n-key=\"popup.type\">Type</div><div class=\"loadout-res-header-cell\" data-i18n-key=\"popup.usageAvailable\">Usage / Available</div></div>";
     const keys = ["cpu_frequency", "cpu_cores", "gpu_power", "gpu_memory", "ram_frequency", "ram_memory", "psu_power"];
     keys.forEach((key) => {
       const s = supply[key];
       const d = demand[key] || demand[key === "psu_power" ? "psu_total" : key] || 0;
-      if (s === void 0) return;
+      if (!Number.isFinite(s) || !Number.isFinite(d)) return;
       const ratio = s > 0 ? Math.min(d / s, 1) : 0;
       let colorFill = "";
       if (ratio > 0.95) {
@@ -4562,7 +4324,7 @@
       const filledCount = Math.round(ratio * TOTAL_CELLS);
       const unit = UNIT_LABELS[key] || "";
       html += '<div class="loadout-res-row">';
-      html += '<div class="loadout-res-name">' + loadoutSpecLabel(key) + "</div>";
+      html += '<div class="loadout-res-name">' + loadoutSpecLabelMarkup(key) + "</div>";
       html += '<div class="loadout-res-bar-wrap">';
       html += '<div class="loadout-res-bar-edge ' + colorFill + '"></div>';
       html += '<div class="loadout-res-bar-cells">';
@@ -4578,7 +4340,7 @@
       html += "</div>";
     });
     html += "</div>";
-    _safeSetHtml(loadoutOverviewContainer, html);
+    _setTrustedMarkup(loadoutOverviewContainer, html);
   }
   function loadoutToolSvg(type) {
     const t2 = (type || "").toUpperCase();
@@ -4588,7 +4350,7 @@
     return '<svg class="loadout-sw-tool-icon" width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="white" stroke-width="1.5"/><path d="M12 8v4l2 2" stroke="white" stroke-width="1.5" stroke-linecap="round"/></svg>';
   }
   function getSwToolGroup(sw) {
-    const specs = sw.specs || [];
+    const specs = loadoutSoftwareSpecs(sw);
     const order = { hack: 0, decrypt: 1, search: 2, view: 3, load: 4 };
     let best = 99;
     specs.forEach((s) => {
@@ -4599,12 +4361,16 @@
   }
   function swMatchesFilter(sw, filterVal) {
     if (filterVal === "all") return true;
-    const specs = sw.specs || [];
+    const specs = loadoutSoftwareSpecs(sw);
     return specs.some((s) => (s.type || "").toLowerCase() === filterVal);
+  }
+  function loadoutSoftwareSpecs(sw) {
+    const specs = Array.isArray(sw.specs) ? sw.specs : [sw.specs];
+    return specs.filter(spec => spec && typeof spec.type === "string");
   }
   function renderLoadoutSoftware(data) {
     if (!data) {
-      loadoutSwContainer.replaceChildren(_noData("No software data"));
+      loadoutSwContainer.replaceChildren(_noData(["popup.noSoftwareData", "No software data"]));
       return;
     }
     const equipped = data.equippedSoftware || [];
@@ -4625,48 +4391,49 @@
     const totalCount = all.length;
     loadoutSwCount.textContent = "(" + installedCount + "/" + totalCount + ")";
     if (sorted.length === 0) {
-      loadoutSwContainer.replaceChildren(_noData("No programs found"));
+      loadoutSwContainer.replaceChildren(_noData(["popup.noProgramsFound", "No programs found"]));
       return;
     }
     let html = "";
     sorted.forEach((sw) => {
       const pwInfo = softwarePower.find((p) => p.moduleId === sw.id);
-      const specs = sw.specs || [];
+      const specs = loadoutSoftwareSpecs(sw);
       const consuming = sw.consuming || {};
       html += '<div class="loadout-sw-card' + (sw.installed ? " installed" : "") + '">';
       html += '<div class="loadout-sw-header">';
       html += '<div class="loadout-sw-row">';
       html += '<div style="overflow:hidden;border-radius:4px;width:40px;height:40px;">';
-      html += '<img class="loadout-sw-img"';
-      const matchedSubstring = Object.keys(zoomList).find((substring) => sw.name.includes(substring));
-      if (matchedSubstring) {
-        html += `style="transform:scale(${zoomList[matchedSubstring]});"`;
+      const imageUrl = _gameImageUrl(sw.image);
+      if (imageUrl) {
+        const matchedSubstring = Object.keys(zoomList).find(substring => (sw.name || "").includes(substring));
+        const zoom = matchedSubstring ? ` style="transform:scale(${zoomList[matchedSubstring]});"` : "";
+        html += `<img class="loadout-sw-img"${zoom} src="${_escapeMarkupValue(imageUrl)}" alt="" referrerpolicy="no-referrer">`;
       }
-      html += ' src="' + (sw.image || "") + '" alt="' + (sw.name || "") + '"></div>';
-      html += '<div class="loadout-sw-name">' + (sw.name || "Unknown") + "</div>";
+      html += "</div>";
+      html += '<div class="loadout-sw-name">' + _escapeMarkupValue((sw.name || "Unknown")) + "</div>";
       html += "</div>";
       if (sw.installed) {
-        html += '<button class="loadout-sw-install-btn uninstall" data-id="' + sw.id + '" data-action="uninstall">' + LOADOUT_UNINSTALL_SVG + "UNINSTALL</button>";
+        html += '<button class="loadout-sw-install-btn uninstall" data-id="' + _escapeMarkupValue(sw.id) + '" data-action="uninstall">' + LOADOUT_UNINSTALL_SVG + "UNINSTALL</button>";
       } else {
-        html += '<button class="loadout-sw-install-btn install" data-id="' + sw.id + '" data-action="install">' + LOADOUT_INSTALL_SVG + "INSTALL</button>";
+        html += '<button class="loadout-sw-install-btn install" data-id="' + _escapeMarkupValue(sw.id) + '" data-action="install">' + LOADOUT_INSTALL_SVG + "INSTALL</button>";
       }
       html += "</div>";
       const funcLines = specs.map((spec) => {
         const typeLabel = (spec.type || "").toUpperCase();
         let line = "<div>";
-        line += '<span class="func-label">FUNC:</span>';
-        line += '<span class="func-tags">' + typeLabel;
-        if (spec.power) line += " " + spec.power[0] + "/" + spec.power[1];
+        line += "<span class=\"func-label\" data-i18n-key=\"popup.func\">FUNC:</span>";
+        line += '<span class="func-tags">' + _escapeMarkupValue(typeLabel);
+        if (spec.power) line += " " + _escapeMarkupValue(spec.power[0]) + "/" + _escapeMarkupValue(spec.power[1]);
         line += "</span>";
         line += "</div>";
         return line;
       });
       html += '<div class="loadout-sw-func">';
       html += '<div class="func-left">' + funcLines.join(" ") + "</div>";
-      html += '<button class="loadout-sw-info-btn" data-sw-id="' + sw.id + '">' + LOADOUT_INFO_SVG + ' <span style="margin-top: 1px;">INFO</span></button>';
+      html += '<button class="loadout-sw-info-btn" data-sw-id="' + _escapeMarkupValue(sw.id) + '">' + LOADOUT_INFO_SVG + ' <span style="margin-top: 1px;">INFO</span></button>';
       html += "</div>";
-      html += '<div class="loadout-sw-details" data-details-id="' + sw.id + '">';
-      html += '<div class="loadout-sw-details-header">Basic Required</div>';
+      html += '<div class="loadout-sw-details" data-details-id="' + _escapeMarkupValue(sw.id) + '">';
+      html += "<div class=\"loadout-sw-details-header\" data-i18n-key=\"popup.basicRequired\">Basic Required</div>";
       const consumeKeys = ["cpu_frequency", "cpu_cores", "gpu_power", "gpu_memory", "ram_frequency", "ram_memory"];
       const noAllocKeys = /* @__PURE__ */ new Set(["cpu_frequency", "ram_frequency"]);
       const supply = data.resources && data.resources.supply || {};
@@ -4678,7 +4445,7 @@
         let counter = 0;
         consumeKeys.forEach((ck) => {
           const vals = consuming[ck];
-          if (!vals || !Array.isArray(vals) || vals.length < 2) return;
+          if (!Array.isArray(vals) || vals.length < 2 || !vals.every(Number.isFinite)) return;
           hasConsume = true;
           const unit = loadoutUnitLabel(ck);
           let allocV, minV, maxV;
@@ -4710,7 +4477,7 @@
             minPctIndex = counter;
           }
           rowList.push({
-            "label": loadoutSpecLabel(ck),
+            "label": loadoutSpecLabelMarkup(ck),
             "supplyV": supply[ck] || 0,
             "allocV": allocV,
             "unit": unit,
@@ -4741,11 +4508,11 @@
           html += '<div class="loadout-sw-stat-bar"><div class="stat-bar-fill-' + color + '" style="width:' + obj["pct"].toFixed(1) + '%"></div></div>';
           counter++;
         });
-        if (!hasConsume) html += '<div style="font-size:9px;color:rgba(107,120,136,1);">No consumption data</div>';
+        if (!hasConsume) html += "<div style=\"font-size:9px;color:rgba(107,120,136,1);\" data-i18n-key=\"popup.noConsumptionData\">No consumption data</div>";
       } else {
         consumeKeys.forEach((ck) => {
           const vals = consuming[ck];
-          if (!vals || !Array.isArray(vals) || vals.length < 2) return;
+          if (!Array.isArray(vals) || vals.length < 2 || !vals.every(Number.isFinite)) return;
           hasConsume = true;
           const unit = loadoutUnitLabel(ck);
           let minV, maxV;
@@ -4757,14 +4524,14 @@
             maxV = vals.length >= 3 ? vals[2] : vals[vals.length - 1];
           }
           html += '<div class="loadout-sw-stat-row">';
-          html += '<span class="stat-name">' + loadoutSpecLabel(ck);
+          html += '<span class="stat-name">' + loadoutSpecLabelMarkup(ck);
           if (unit) html += ' <span class="stat-alloc">(' + unit + ")</span>";
           html += "</span>";
           html += '<span class="stat-val">' + minV.toFixed(2) + "/" + maxV.toFixed(2) + "</span>";
           html += "</div>";
           html += '<div class="loadout-sw-stat-bar"><div class="stat-bar-fill"></div></div>';
         });
-        if (!hasConsume) html += '<div style="font-size:9px;color:rgba(107,120,136,1);">No consumption data</div>';
+        if (!hasConsume) html += "<div style=\"font-size:9px;color:rgba(107,120,136,1);\" data-i18n-key=\"popup.noConsumptionData\">No consumption data</div>";
       }
       html += '<div class="loadout-sw-tool-section">';
       specs.forEach((spec) => {
@@ -4772,15 +4539,15 @@
         html += '<div class="loadout-sw-tool-row">';
         html += "<div>" + loadoutToolSvg(spec.type) + "</div>";
         html += "<div>";
-        html += '<div class="loadout-sw-tool-name">' + typeLabel + "</div>";
+        html += '<div class="loadout-sw-tool-name">' + _escapeMarkupValue(typeLabel) + "</div>";
         html += '<div class="loadout-sw-tool-detail">';
-        if (spec.fileTypes && spec.fileTypes.length > 0) {
+        if (Array.isArray(spec.fileTypes) && spec.fileTypes.length > 0) {
           html += spec.fileTypes.length + " files";
-          html += ' <span class="info-tooltip">' + LOADOUT_INFO_SQUARE_SVG + '<span class="tooltip-text">' + spec.fileTypes.join(", ") + "</span></span>";
+          html += ' <span class="info-tooltip">' + LOADOUT_INFO_SQUARE_SVG + '<span class="tooltip-text">' + _escapeMarkupValue(spec.fileTypes.join(", ")) + "</span></span>";
         }
-        if (spec.serverTypes && spec.serverTypes.length > 0) {
+        if (Array.isArray(spec.serverTypes) && spec.serverTypes.length > 0) {
           html += spec.serverTypes.length + " servers";
-          html += ' <span class="info-tooltip">' + LOADOUT_INFO_SQUARE_SVG + '<span class="tooltip-text">' + spec.serverTypes.join(", ") + "</span></span>";
+          html += ' <span class="info-tooltip">' + LOADOUT_INFO_SQUARE_SVG + '<span class="tooltip-text">' + _escapeMarkupValue(spec.serverTypes.join(", ")) + "</span></span>";
         }
         html += "</div>";
         html += "</div>";
@@ -4788,11 +4555,11 @@
         if (spec.power) {
           const pwEntry = pwInfo && pwInfo.abilities ? pwInfo.abilities.find((a) => a.type === spec.type) : null;
           html += '<div class="loadout-sw-power-row">';
-          html += '<span class="power-label">Power</span>';
+          html += "<span class=\"power-label\" data-i18n-key=\"popup.power\">Power</span>";
           if (pwEntry) {
-            html += '<span class="power-val" style="color:rgba(0,205,171,1);font-weight:bold;">' + pwEntry.computedPower + "/" + spec.power[1] + "</span>";
+            html += '<span class="power-val" style="color:rgba(0,205,171,1);font-weight:bold;">' + _escapeMarkupValue(pwEntry.computedPower) + "/" + _escapeMarkupValue(spec.power[1]) + "</span>";
           } else {
-            html += '<span class="power-val">' + spec.power[0] + "/" + spec.power[1] + "</span>";
+            html += '<span class="power-val">' + _escapeMarkupValue(spec.power[0]) + "/" + _escapeMarkupValue(spec.power[1]) + "</span>";
           }
           html += "</div>";
           const pwPct = spec.power[1] > 0 ? Math.min((pwEntry ? pwEntry.computedPower : spec.power[0]) / spec.power[1] * 100, 100) : 0;
@@ -4805,12 +4572,12 @@
       });
       html += "</div>";
       if (pwInfo && pwInfo.ratio !== void 0) {
-        html += '<div class="loadout-sw-stat-row" style="margin-top:4px;border-top:1px solid rgba(44,52,62,1);padding-top:4px;"><span class="stat-name">Performance Ratio</span><span class="stat-val">' + (pwInfo.ratio * 100).toFixed(1) + "%</span></div>";
+        html += "<div class=\"loadout-sw-stat-row\" style=\"margin-top:4px;border-top:1px solid rgba(44,52,62,1);padding-top:4px;\"><span class=\"stat-name\" data-i18n-key=\"popup.performanceRatio\">Performance Ratio</span><span class=\"stat-val\">" + (pwInfo.ratio * 100).toFixed(1) + "%</span></div>";
       }
       html += "</div>";
       html += "</div>";
     });
-    _safeSetHtml(loadoutSwContainer, html);
+    _setTrustedMarkup(loadoutSwContainer, html);
     loadoutSwContainer.querySelectorAll(".loadout-sw-install-btn").forEach((btn) => {
       btn.addEventListener("click", async (e) => {
         e.stopPropagation();
@@ -4835,10 +4602,7 @@
     });
     loadoutSwContainer.querySelectorAll(".loadout-sw-info-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const swId = btn.dataset.swId;
-        const card = btn.closest(".loadout-sw-card");
-        if (!card) return;
-        const details = card.querySelector('.loadout-sw-details[data-details-id="' + swId + '"]');
+        const details = btn.closest(".loadout-sw-card")?.querySelector(".loadout-sw-details");
         if (details) details.classList.toggle("open");
       });
     });
@@ -4856,9 +4620,9 @@
   }
   function renderLoadout(data) {
     if (!data) {
-      loadoutHwContainer.replaceChildren(_noData("No loadout data yet"));
-      loadoutOverviewContainer.replaceChildren(_noData("No loadout data yet"));
-      loadoutSwContainer.replaceChildren(_noData("No loadout data yet"));
+      loadoutHwContainer.replaceChildren(_noData(["popup.noLoadoutDataYet", "No loadout data yet"]));
+      loadoutOverviewContainer.replaceChildren(_noData(["popup.noLoadoutDataYet", "No loadout data yet"]));
+      loadoutSwContainer.replaceChildren(_noData(["popup.noLoadoutDataYet", "No loadout data yet"]));
       return;
     }
     cachedLoadoutData = data;
@@ -4917,8 +4681,8 @@
   var mercInsuranceToggle = document.getElementById("mercInsuranceToggle");
   var mercWarning = document.getElementById("mercWarning");
   var PAUSE_REASONS = {
-    stash_full: "Auto expedition paused: stash is full. Clear stash space, then turn Auto expedition off and on to resume.",
-    insufficient_credits: "Auto expedition paused: not enough credits. Earn credits, then turn Auto expedition off and on to resume."
+    stash_full: ["popup.expeditionStashFull", "The stash is full. Free up space, then turn Auto expedition off and on to resume."],
+    insufficient_credits: ["popup.expeditionCreditsInsufficient", "Credits are too low. Earn more, then turn Auto expedition off and on to resume."]
   };
   var _settings = { enabled: false, hasInsurance: false, disabledReason: null };
   var _localWarning2 = "";
@@ -4945,12 +4709,17 @@
   }
   function renderWarning() {
     const parts = [];
-    if (_settings.disabledReason) {
-      parts.push(PAUSE_REASONS[_settings.disabledReason] || "Auto expedition paused: " + _settings.disabledReason + ". Turn Auto expedition off and on to retry.");
+    const reason = _settings.disabledReason;
+    if (reason) {
+      if (Object.hasOwn(PAUSE_REASONS, reason)) {
+        const [key, english] = PAUSE_REASONS[reason];
+        parts.push(popupMessage(key, {}, english));
+      } else parts.push(popupMessage("popup.expeditionPauseReason", { reason }, `Auto expedition paused. Turn Auto expedition off and on to retry. ${reason}`));
     }
     if (_localWarning2) parts.push(_localWarning2);
     setWarningText(parts.join(" "));
   }
+  onLangChange(renderWarning);
   async function requestMercenaries() {
     try {
       const tab = await getCor3Tab();
@@ -4981,16 +4750,18 @@
       renderWarning();
     });
   });
-  function saveSettings(clearDisabledReason) {
-    if (state.isHelper) return;
-    const enabled = !!autoSendMercenaryToggle.checked;
-    const hasInsurance = !!mercInsuranceToggle.checked;
-    Cor3CenterStore.update("autoSendMerc",{enabled,hasInsurance,...(clearDisabledReason?{disabledReason:null}:{})});
-  }
   if (autoSendMercenaryToggle) {
-    autoSendMercenaryToggle.addEventListener("change", () => {
-      saveSettings(true);
-      if (autoSendMercenaryToggle.checked) {
+    autoSendMercenaryToggle.addEventListener("change", async () => {
+      if (state.isHelper) return;
+      const enabled = autoSendMercenaryToggle.checked;
+      try {
+        await Cor3CenterStore.update("autoSendMerc", { enabled, disabledReason: null });
+      } catch {
+        applySettingsToUi2(_settings);
+        return;
+      }
+      if (autoSendMercenaryToggle.checked !== enabled) return;
+      if (enabled) {
         _localWarning2 = "";
         if (mercWarning) mercWarning.style.display = "none";
         Cor3CenterStore.remove(["expeditionLaunchError", "mercWarning"]);
@@ -5003,9 +4774,14 @@
     });
   }
   if (mercInsuranceToggle) {
-    mercInsuranceToggle.addEventListener("change", () => {
-      saveSettings(false);
-      setTimeout(() => requestMercenaries(), 300);
+    mercInsuranceToggle.addEventListener("change", async () => {
+      if (state.isHelper) return;
+      try {
+        await Cor3CenterStore.update("autoSendMerc", { hasInsurance: mercInsuranceToggle.checked });
+        setTimeout(() => requestMercenaries(), 300);
+      } catch {
+        applySettingsToUi2(_settings);
+      }
     });
   }
   Cor3CenterStore.onChanged.addListener((changes, area) => {
@@ -5028,7 +4804,7 @@
     archivedExpSectionBody.classList.toggle("open");
   });
   async function requestArchivedExpeditions() {
-    archivedExpContainer.replaceChildren(_noData("Loading archived expeditions..."));
+    archivedExpContainer.replaceChildren(_noData(["popup.loadingArchivedExpeditions", "Loading archived expeditions..."]));
     try {
       const tab = await getCor3Tab();
       if (tab) await Cor3CenterUi.send(tab.id, { action: "requestArchivedExpeditions" });
@@ -5046,81 +4822,100 @@
   }
   function renderArchivedExpeditions(data) {
     if (!archivedExpContainer) return;
-    _clearEl(archivedExpContainer);
-    let items = data;
-    if (data && !Array.isArray(data) && data.items) items = data.items;
-    if (data && !Array.isArray(data) && data.data) items = data.data;
-    if (!items || !Array.isArray(items) || items.length === 0) {
-      archivedExpContainer.replaceChildren(_noData("No archived expeditions found."));
+    const items = Array.isArray(data) ? data : data?.data || data?.items;
+    const expeditions = Array.isArray(items) ? items.filter(exp => exp && typeof exp === "object" && !Array.isArray(exp)) : [];
+    if (!expeditions.length) {
+      archivedExpContainer.replaceChildren(_noData(["popup.noArchivedExpeditionsFound", "No archived expeditions found."]));
       return;
     }
-    for (const exp of items) {
-      const card = document.createElement("div");
-      card.className = "archived-exp-card";
-      const factionDisplay = exp.mercenary && exp.mercenary.faction ? (exp.mercenary.faction.name || "").replace("factions.", "").replace(/([A-Z])/g, " $1").trim().split(" ")[0].toUpperCase() : "UNEMPLOYED";
-      const mercName = exp.mercenary ? exp.mercenary.callsign : "Unknown";
-      const outcome = (exp.outcome || exp.status || "COMPLETED").toUpperCase();
-      let outcomeClass = "outcome-full";
-      if (outcome.includes("PARTIAL")) outcomeClass = "outcome-partial";
-      else if (outcome.includes("FAIL")) outcomeClass = "outcome-fail";
-      else if (outcome.includes("DEATH")) outcomeClass = "outcome-death";
-      let html = `<div class="archived-exp-header">`;
-      html += `<span class="archived-exp-merc">\u{1F9D1} ${mercName}</span>`;
-      html += `<span class="outcome-tag ${outcomeClass}">${translateStatus(outcome)}</span>`;
-      html += `</div>`;
-      html += `<div class="archived-exp-info">`;
-      html += `${t("Faction:", "\u9635\u8425\uFF1A")} <b>${factionDisplay}</b>`;
-      html += `<br>`;
-      if (exp.locationName && exp.zoneName && exp.locationName.length + exp.zoneName.length > 30) {
-        html += `\u{1F4CD} ${exp.locationName || "--"} /`;
-        html += `<br>`;
-        html += `${exp.zoneName || "--"}`;
-      } else {
-        html += `\u{1F4CD} ${exp.locationName || "--"} / ${exp.zoneName || "--"}`;
+    const outcomeClasses = {
+      SUCCESS: "outcome-full",
+      FULL_SUCCESS: "outcome-full",
+      PARTIAL_SUCCESS: "outcome-partial",
+      FAILURE: "outcome-fail",
+      FAILED: "outcome-fail",
+      DEATH: "outcome-death",
+      ARCHIVED: "",
+      COMPLETED: ""
+    };
+    const cards = document.createDocumentFragment();
+    const locale = popupLocaleTag();
+    const text = value => typeof value === "string" ? value : "";
+    for (const exp of expeditions) {
+      const factionName = text(exp.mercenary?.faction?.name);
+      const factionDisplay = factionName.replace("factions.", "").replace(/([A-Z])/g, " $1").trim().split(" ")[0].toUpperCase() || "UNEMPLOYED";
+      const mercName = text(exp.mercenary?.callsign) || popupMessage("popup.unknown2", undefined, "Unknown");
+      const outcome = (text(exp.outcome) || text(exp.status)).trim().toUpperCase();
+      const knownOutcome = Object.hasOwn(outcomeClasses, outcome);
+      const outcomeClass = knownOutcome ? outcomeClasses[outcome] : "";
+      const outcomeText = knownOutcome ? outcome : popupMessage("popup.outcomeUnconfirmed", undefined, "Outcome unconfirmed");
+      const card = _h("div", { className: "archived-exp-card" },
+        _h("div", { className: "archived-exp-header" },
+          _h("span", { className: "archived-exp-merc" }, "🧑 ", mercName),
+          _h("span", { className: ["outcome-tag", outcomeClass].filter(Boolean).join(" ") }, outcomeText)
+        )
+      );
+      const loc = text(exp.locationName) || "--";
+      const zone = text(exp.zoneName) || "--";
+      const objective = text(exp.objectiveName);
+      const info = _h("div", { className: "archived-exp-info" },
+        popupMessage("popup.faction", undefined, "Faction:"), " ", _h("b", null, factionDisplay), _h("br"),
+        "📍 ", loc, " / ", loc.length + zone.length > 30 ? _h("br") : null, zone,
+        objective ? " — " + objective : null
+      );
+      const cost = typeof exp.totalCost === "number" && Number.isFinite(exp.totalCost) ? exp.totalCost.toLocaleString(locale) : text(exp.totalCost);
+      const risk = typeof exp.riskScore === "number" && Number.isFinite(exp.riskScore) ? String(exp.riskScore) : text(exp.riskScore);
+      if (cost || risk) {
+        info.appendChild(_h("br"));
+        if (cost) info.appendChild(document.createTextNode("💰 " + popupMessage("popup.cost", undefined, "Cost:") + " " + cost));
+        if (cost && risk) info.appendChild(document.createTextNode(" · "));
+        if (risk) info.appendChild(document.createTextNode("⚠️ " + popupMessage("popup.risk", undefined, "Risk:") + " " + risk));
       }
-      if (exp.objectiveName) html += ` \u2014 ${exp.objectiveName}`;
-      html += `<br>`;
-      if (exp.totalCost !== void 0) html += `\u{1F4B0} ${t("Cost:", "\u8D39\u7528\uFF1A")} ${exp.totalCost.toLocaleString()} \xB7 `;
-      if (exp.riskScore !== void 0) html += `\u26A0\uFE0F ${t("Risk:", "\u98CE\u9669\uFF1A")} ${exp.riskScore}`;
-      html += `</div>`;
+      card.appendChild(info);
       const rawContainer = exp.containerData || exp.container;
       const containerItems = Array.isArray(rawContainer) ? rawContainer : rawContainer && Array.isArray(rawContainer.items) ? rawContainer.items : null;
       if (containerItems && containerItems.length > 0) {
-        const uid = "archived_" + exp.id;
-        html += `<div class="container-items">`;
-        html += `<div class="expandable-header" data-expand="${uid}"><span class="expand-arrow">\u25B6</span><span class="expand-label">\u{1F4E6} ${t(`Loot (${containerItems.length} items)`, `\u6218\u5229\u54C1\uFF08${containerItems.length} \u4EF6\uFF09`)}</span></div>`;
-        html += `<div class="expandable-body" id="${uid}">`;
-        for (const ci of containerItems) {
-          const det = ci.item || ci;
-          const imgSrc = det.imageUrl || det.image || "";
-          const imgTag = imgSrc ? `<img src="${imgSrc}" style="width:24px;height:24px;border-radius:4px;vertical-align:middle;margin-right:4px;" loading="lazy">` : "";
-          const tierTag = det.tier ? ` <span class="tier-tag tier-tag-${det.tier.toLowerCase()}">${det.tier}</span>` : "";
-          let statusTag = "";
-          if (det.isCollected) statusTag = ` <span style="color:var(--accent-green);font-size:9px;">\u2713 ${t("Collected", "\u5DF2\u6536\u96C6")}</span>`;
-          else if (det.isDeleted) statusTag = ` <span style="color:var(--accent-red);font-size:9px;">\u2717 ${t("Deleted", "\u5DF2\u5220\u9664")}</span>`;
-          html += `<div style="font-size:10px;margin:2px 0;">${imgTag}${det.name || det.id || "?"}${tierTag}${statusTag}</div>`;
+        const count = containerItems.length;
+        const lootCount = _h("span");
+        setPopupMessage(lootCount, "popup.lootItemCount", { count }, `Loot (${count} items)`);
+        const lootButton = _h("button", { type: "button", className: "expandable-header", "aria-expanded": "false", style: "background:transparent;border:0;" },
+          _h("span", { className: "expand-arrow", "aria-hidden": "true" }, "▶"),
+          _h("span", { className: "expand-label" }, "📦 ", lootCount)
+        );
+        const loot = _h("div", { className: "expandable-body" });
+        lootButton.addEventListener("click", () => {
+          const open = loot.classList.toggle("openExtended");
+          lootButton.setAttribute("aria-expanded", String(open));
+          lootButton.classList.toggle("open", open);
+        });
+        for (const entry of containerItems) {
+          const item = entry?.item || entry;
+          const link = globalThis.Cor3LoadoutDetails?.imageUrl(item?.imageUrl) || globalThis.Cor3LoadoutDetails?.imageUrl(item?.image);
+          const row = _h("div", { style: "font-size:10px;margin:2px 0;" },
+            link ? _h("img", { src: link, alt: "", loading: "lazy", referrerpolicy: "no-referrer", style: "width:24px;height:24px;border-radius:4px;vertical-align:middle;margin-right:4px;" }) : null,
+            text(item?.name) || text(item?.id) || text(item) || "?"
+          );
+          const tier = text(item?.tier);
+          if (tier) {
+            const kind = /^[a-z0-9_-]+$/i.test(tier) ? " tier-tag-" + tier.toLowerCase() : "";
+            row.appendChild(_h("span", { className: "tier-tag" + kind }, tier));
+          }
+          if (item?.isCollected) row.appendChild(_h("span", { style: "color:var(--accent-green);font-size:9px;" }, " ✓ ", popupMessage("popup.collected", undefined, "Collected")));
+          else if (item?.isDeleted) row.appendChild(_h("span", { style: "color:var(--accent-red);font-size:9px;" }, " ✗ ", popupMessage("popup.deleted", undefined, "Deleted")));
+          loot.appendChild(row);
         }
-        html += `</div></div>`;
+        card.appendChild(_h("div", { className: "container-items" }, lootButton, loot));
       }
-      if (exp.completedAt) {
-        const locale = getUiLang() === "zh" ? "zh-CN" : void 0;
+      if (exp.completedAt && Number.isFinite(new Date(exp.completedAt).getTime())) {
         const completedText = new Date(exp.completedAt).toLocaleString(locale);
-        html += `<span style="font-size:9px;color:var(--text-dim);display:flex;flex-direction:row-reverse;">\u{1F550} ${t("Completed", "\u5B8C\u6210\u4E8E")} ${completedText}</span>`;
+        card.appendChild(_h("span", { style: "font-size:9px;color:var(--text-dim);display:flex;flex-direction:row-reverse;" }, "🕐 ", popupMessage("popup.completed", undefined, "Completed"), " ", completedText));
       }
-      _safeSetHtml(card, html);
-      archivedExpContainer.appendChild(card);
+      cards.appendChild(card);
     }
-    archivedExpContainer.querySelectorAll(".expandable-header").forEach((hdr) => {
-      hdr.addEventListener("click", () => {
-        hdr.classList.toggle("open");
-        const targetId = hdr.getAttribute("data-expand");
-        const body = document.getElementById(targetId);
-        if (body) body.classList.toggle("openExtended");
-      });
-    });
+    archivedExpContainer.replaceChildren(cards);
   }
   async function refreshArchivedOnly() {
-    archivedExpContainer.replaceChildren(_noData("Loading archived expeditions..."));
+    archivedExpContainer.replaceChildren(_noData(["popup.loadingArchivedExpeditions", "Loading archived expeditions..."]));
     try {
       const tab = await getCor3Tab();
       if (tab) await Cor3CenterUi.send(tab.id, { action: "requestArchivedExpeditions" });
@@ -5225,7 +5020,7 @@
   var AUTO_JOBS_MAX_LOGS = 200;
   var autoJobsTracker = [];
   function updateAutoJobSolverStatus(enabled) {
-    autoJobSolverStatus.textContent = enabled ? "Active" : "Off";
+    autoJobSolverStatus.textContent = enabled ? popupMessage("popup.active", undefined, "Active") : popupMessage("popup.off", undefined, "Off");
     autoJobSolverStatus.style.color = enabled ? "var(--accent-green)" : "var(--text-dim)";
     autoJobSolverSection.style.display = enabled ? "" : "none";
     var card = autoJobSolverSection.closest(".popout-card");
@@ -5282,28 +5077,19 @@
   function renderAutoJobsMarket(container, data, marketKey, marketAvailable, maintenanceEndsAt, blockerServer) {
     _clearEl(container);
     if (marketAvailable === false) {
-      let timerHtml = "";
-      if (blockerServer) timerHtml += " (" + blockerServer + " in maintenance";
-      if (maintenanceEndsAt) {
-        const diff = new Date(maintenanceEndsAt).getTime() - Date.now();
-        if (diff > 0) {
-          const mins = Math.ceil(diff / 6e4);
-          timerHtml += (blockerServer ? ", " : " (") + "~" + mins + "m remaining";
-        }
-      }
-      if (timerHtml) timerHtml += ")";
       const marketLabel2 = marketKey === "dark" ? "D4RK" : marketKey === "soyuz" ? "SOYUZ" : marketKey === "usol" ? "USOL" : "HOME";
-      container.appendChild(_h("div", { className: "warning-banner" }, "\u26A0\uFE0F " + marketLabel2 + " market server is currently unreachable" + timerHtml + "."));
+      container.appendChild(marketUnavailableWarning(marketLabel2, maintenanceEndsAt, blockerServer));
     }
     if (!data || !data.jobs && !data.recentJobs) {
-      container.appendChild(_h("div", { className: "auto-jobs-no-jobs" }, "No jobs available. Click \u{1F504} to refresh market data."));
+      container.appendChild(_h("div", { className: "auto-jobs-no-jobs" , "data-i18n-key": "popup.noJobsAvailableClickToRefreshMarketData"}, popupMessage("popup.noJobsAvailableClickToRefreshMarketData", undefined, "No jobs available. Click 🔄 to refresh market data.")));
       return;
     }
     if (data.nextJobsResetAt) {
       const timerDiv = document.createElement("div");
       timerDiv.className = "auto-jobs-reset-timer";
       timerDiv.dataset.resetAt = data.nextJobsResetAt;
-      timerDiv.textContent = "\u23F3 Jobs Reset: " + formatTimeRemaining(data.nextJobsResetAt);
+      const remaining = formatTimeRemaining(data.nextJobsResetAt);
+      setPopupMessage(timerDiv, "popup.jobsResetRemaining", { remaining }, `⏳ Jobs Reset: ${remaining}`);
       container.appendChild(timerDiv);
     }
     const openJobs = (data.jobs || []).filter((j) => !j.isCompleted && !j.isExpired);
@@ -5315,7 +5101,7 @@
     if (availableJobs.length === 0) {
       const noJobsDiv = document.createElement("div");
       noJobsDiv.className = "auto-jobs-no-jobs";
-      noJobsDiv.textContent = t("All jobs completed or expired.", "\u6240\u6709\u4EFB\u52A1\u5DF2\u5B8C\u6210\u6216\u5DF2\u8FC7\u671F\u3002");
+      setPopupMessage(noJobsDiv, "popup.allJobsCompletedOrExpired", undefined, "All jobs completed or expired.");
       container.appendChild(noJobsDiv);
       return;
     }
@@ -5358,15 +5144,15 @@
       if (!isSupported) {
         const tooltip = document.createElement("span");
         tooltip.className = "unsupported-tooltip";
-        tooltip.textContent = "Not supported";
-        tooltip.title = "This job type is currently not supported";
+        setPopupMessage(tooltip, "popup.notSupported", {}, "Not supported");
+        setPopupAttribute(tooltip, "title", "popup.thisJobTypeIsCurrentlyNotSupported", {}, "This job type is currently not supported");
         row.appendChild(tooltip);
       } else if (buggedCount > 0 && buggedCount === jobs.length) {
         const tooltip = document.createElement("span");
         tooltip.className = "unsupported-tooltip";
         tooltip.style.color = "var(--accent-orange)";
-        tooltip.textContent = "Bugged";
-        tooltip.title = "Log jobs on D4RK RM7CE are bugged (logs tab unavailable)";
+        setPopupMessage(tooltip, "popup.bugged", {}, "Bugged");
+        setPopupAttribute(tooltip, "title", "popup.logJobsOnD4rkRm7ceAreBuggedLogs", {}, "Log jobs on D4RK RM7CE are bugged (logs tab unavailable)");
         row.appendChild(tooltip);
       }
       row.appendChild(count);
@@ -5382,11 +5168,14 @@
     const selectAllLabel = document.createElement("label");
     selectAllLabel.className = "job-type-label";
     selectAllLabel.setAttribute("for", selectAllCb.id);
-    selectAllLabel.textContent = "Select All";
+    setPopupMessage(selectAllLabel, "popup.selectAll", {}, "Select All");
     const totalTaken = takenJobs.length;
     const selectAllCount = document.createElement("span");
     selectAllCount.className = "job-type-count";
-    selectAllCount.textContent = totalTaken > 0 ? `(${availableJobs.length}, ${totalTaken} in-progress)` : `(${availableJobs.length})`;
+    if (totalTaken > 0) {
+      const available = availableJobs.length;
+      setPopupMessage(selectAllCount, "popup.jobSelectionCounts", { available, inProgress: totalTaken }, `(${available}, ${totalTaken} in progress)`);
+    } else selectAllCount.textContent = `(${availableJobs.length})`;
     selectAllDiv.appendChild(selectAllLabel);
     selectAllDiv.appendChild(selectAllCount);
     selectAllDiv.appendChild(selectAllCb);
@@ -5414,7 +5203,7 @@
     }
   });
   refreshAutoJobsBtn.addEventListener("click", async () => {
-    const refreshingText = t("Refreshing (sequential)...", "\u6B63\u5728\u4F9D\u6B21\u5237\u65B0...");
+    const refreshingText = popupMessage("popup.refreshingSequential", undefined, "Refreshing (sequential)...");
     autoJobsContentHome.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" }, refreshingText));
     autoJobsContentDark.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" }, refreshingText));
     autoJobsContentSoyuz.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" }, refreshingText));
@@ -5450,172 +5239,151 @@
     if (copyAllLogsBtn.dataset.busy === "true") return;
     copyAllLogsBtn.dataset.busy = "true";
     copyAllLogsBtn.textContent = "\u23F3";
-    copyAllLogsBtn.title = "Collecting logs...";
+    setPopupAttribute(copyAllLogsBtn, "title", "popup.collectingLogs", {}, "Collecting logs...");
     const MAX_COPY_BYTES = 10 * 1024 * 1024;
     try {
+      const scrubRows = globalThis.Cor3RunLog?.diagnosticRows;
+      if (typeof scrubRows !== "function") throw Error("COPY_LOG_SCRUBBER_UNAVAILABLE");
       const storageKeys = ["autoJobsDebugLogs", "valuableDebugLogs", "cor3_errors"];
       const storageData = await Cor3CenterStore.get(storageKeys);
       const tab = await getCor3Tab();
-      let wsLogs = [];
-      let idbAutoJobLogs = [];
-      let idbAutoValuableLogs = [];
-      let idbErrorLogs = [];
-      let idbPageConsoleLogs = [];
-      let idbExtConsoleLogs = [];
+      let indexed = {};
       try {
         if (tab) {
           const results = await Cor3CenterUi.execute({
             target: { tabId: tab.id },
             func: () => {
               return new Promise((resolve) => {
+                const rows = globalThis.Cor3RunLog?.diagnosticRows;
+                const errors = globalThis.Cor3RunLog?.errorRows;
+                const result = { ws: [], autoJobs: [], autoValuable: [], errors: [], pageConsole: [], extConsole: [] };
+                if (typeof rows !== "function" || typeof errors !== "function") {
+                  resolve(result);
+                  return;
+                }
+                let db, finished = false;
+                function finish() {
+                  if (finished) return;
+                  finished = true;
+                  clearTimeout(deadline);
+                  db?.close();
+                  for (const list of Object.values(result)) list.reverse();
+                  resolve(result);
+                }
+                const deadline = setTimeout(finish, 3500);
                 const req = indexedDB.open("cor3_ws_db");
-                req.onsuccess = (e) => {
-                  const db = e.target.result;
-                  const result = { ws: [], autoJobs: [], autoValuable: [], errors: [], pageConsole: [], extConsole: [] };
-                  const stores = [];
-                  if (db.objectStoreNames.contains("messages")) stores.push("messages");
-                  if (db.objectStoreNames.contains("logs")) stores.push("logs");
-                  if (stores.length === 0) {
+                req.onerror = finish;
+                req.onblocked = finish;
+                req.onupgradeneeded = () => req.transaction.abort();
+                req.onsuccess = () => {
+                  db = req.result;
+                  if (finished) {
                     db.close();
-                    resolve(result);
                     return;
                   }
-                  const tx = db.transaction(stores, "readonly");
-                  let pending = stores.length;
-                  const done = () => {
-                    if (--pending <= 0) {
-                      resolve(result);
-                      db.close();
+                  try {
+                    const stores = ["messages", "logs"].filter(name => db.objectStoreNames.contains(name));
+                    if (!stores.length) { finish(); return; }
+                    const tx = db.transaction(stores, "readonly");
+                    tx.oncomplete = finish;
+                    tx.onabort = finish;
+                    const categories = {
+                      "auto-jobs": "autoJobs", "auto-valuable": "autoValuable", "error-logs": "errors",
+                      "page-console": "pageConsole", "ext-console": "extConsole"
+                    };
+                    for (const name of stores) {
+                      const store = tx.objectStore(name);
+                      const source = store.indexNames.contains("timestamp") ? store.index("timestamp") : store;
+                      const cur = source.openCursor(null, "prev");
+                      const network = name === "messages";
+                      const maxScan = network ? 2000 : 4000;
+                      const maxRows = network ? 2000 : 500;
+                      let scanned = 0;
+                      let remaining = 4 * 1024 * 1024;
+                      cur.onsuccess = () => {
+                        const cursor = cur.result;
+                        if (!cursor || finished || remaining <= 0 || scanned >= maxScan) return;
+                        ++scanned;
+                        const row = cursor.value;
+                        const category = network ? "ws" : row && Object.hasOwn(categories, row.category) ? categories[row.category] : null;
+                        if (category && result[category].length < maxRows) {
+                          const [entry] = category === "errors" ? errors([row]) : rows([row], { network, limit: 1 });
+                          if (entry) {
+                            const cost = JSON.stringify(entry).length * 3 + 8;
+                            if (cost <= remaining) {
+                              remaining -= cost;
+                              result[category].push(entry);
+                            } else {
+                              remaining = 0;
+                            }
+                          }
+                        }
+                        if (remaining > 0 && scanned < maxScan) cursor.continue();
+                      };
                     }
-                  };
-                  if (stores.includes("messages")) {
-                    const idx = tx.objectStore("messages").index("timestamp");
-                    const cur = idx.openCursor();
-                    cur.onsuccess = (ev) => {
-                      const c = ev.target.result;
-                      if (!c) {
-                        done();
-                        return;
-                      }
-                      result.ws.push({ timestamp: c.value.timestamp, direction: c.value.direction, message: c.value.message });
-                      c.continue();
-                    };
-                    cur.onerror = () => done();
-                  }
-                  if (stores.includes("logs")) {
-                    const idx2 = tx.objectStore("logs").index("timestamp");
-                    const cur2 = idx2.openCursor();
-                    cur2.onsuccess = (ev) => {
-                      const c = ev.target.result;
-                      if (!c) {
-                        done();
-                        return;
-                      }
-                      const v = c.value;
-                      const entry = { timestamp: v.timestamp, level: v.level, message: v.message };
-                      if (v.category === "auto-jobs") result.autoJobs.push(entry);
-                      else if (v.category === "auto-valuable") result.autoValuable.push(entry);
-                      else if (v.category === "error-logs") result.errors.push(entry);
-                      else if (v.category === "page-console") result.pageConsole.push(entry);
-                      else if (v.category === "ext-console") result.extConsole.push(entry);
-                      c.continue();
-                    };
-                    cur2.onerror = () => done();
+                  } catch {
+                    finish();
                   }
                 };
-                req.onerror = () => resolve({ ws: [], autoJobs: [], autoValuable: [], errors: [], pageConsole: [], extConsole: [] });
               });
             },
             args: []
           });
-          if (results && results[0] && results[0].result) {
-            const r = results[0].result;
-            wsLogs = r.ws || [];
-            idbAutoJobLogs = r.autoJobs || [];
-            idbAutoValuableLogs = r.autoValuable || [];
-            idbErrorLogs = r.errors || [];
-            idbPageConsoleLogs = r.pageConsole || [];
-            idbExtConsoleLogs = r.extConsole || [];
-          }
+          indexed = results?.[0]?.result || {};
         }
       } catch (e) {
-        console.log("[COR3 Helper] Could not read logs from IndexedDB:", e);
+        cor3LogError("popup.js", e, { action: "readExportLogs" });
       }
-      const mergedAutoJobLogs = idbAutoJobLogs.length > 0 ? idbAutoJobLogs : storageData.autoJobsDebugLogs || [];
-      const mergedAutoValuableLogs = idbAutoValuableLogs.length > 0 ? idbAutoValuableLogs : storageData.valuableDebugLogs || [];
-      const mergedErrors = idbErrorLogs.length > 0 ? idbErrorLogs : storageData.cor3_errors || [];
+      const section = (fromIndex, fromStorage) => {
+        const recent = scrubRows(fromIndex);
+        return recent.length ? recent : scrubRows(fromStorage);
+      };
+      const idbErrorLogs = Array.isArray(indexed.errors) ? indexed.errors : [];
+      const mergedErrors = await cor3GetErrors(idbErrorLogs.length > 0 ? idbErrorLogs : storageData.cor3_errors || []);
       const payload = {
         exportedAt: (/* @__PURE__ */ new Date()).toISOString(),
         extensionVersion: chrome.runtime.getManifest().version,
-        autoJobSolverLogs: mergedAutoJobLogs,
-        autoValuableSellerLogs: mergedAutoValuableLogs,
+        autoJobSolverLogs: section(indexed.autoJobs, storageData.autoJobsDebugLogs),
+        autoValuableSellerLogs: section(indexed.autoValuable, storageData.valuableDebugLogs),
         extensionErrors: mergedErrors,
-        wsLogs,
-        pageConsoleLogs: idbPageConsoleLogs,
-        extensionConsoleLogs: idbExtConsoleLogs
+        wsLogs: scrubRows(indexed.ws, { network: true }),
+        pageConsoleLogs: scrubRows(indexed.pageConsole),
+        extensionConsoleLogs: scrubRows(indexed.extConsole)
       };
-      let json = JSON.stringify(payload, null, 2);
-      if (json.length > MAX_COPY_BYTES) {
-        const trimmableKeys = ["wsLogs", "autoJobSolverLogs", "autoValuableSellerLogs", "extensionErrors", "pageConsoleLogs", "extensionConsoleLogs"];
-        const getTs = (entry) => entry.timestamp || entry.ts || "";
-        const allTs = [];
-        for (const key of trimmableKeys) {
-          const arr = payload[key];
-          if (arr && arr.length > 0) allTs.push(getTs(arr[0]));
+      const sections = ["wsLogs", "autoJobSolverLogs", "autoValuableSellerLogs", "extensionErrors", "pageConsoleLogs", "extensionConsoleLogs"];
+      const encoder = new TextEncoder();
+      for (const key of sections) {
+        const entries = payload[key];
+        let available = Math.floor((MAX_COPY_BYTES - 1024) / sections.length);
+        let first = entries.length;
+        while (first > 0) {
+          const row = JSON.stringify(entries[first - 1], null, 2);
+          const cost = encoder.encode(row).byteLength + row.split("\n").length * 4 + 2;
+          if (cost > available) break;
+          available -= cost;
+          --first;
         }
-        if (allTs.length > 0) {
-          allTs.sort();
-          let lo = allTs[0];
-          let hi = (/* @__PURE__ */ new Date()).toISOString();
-          for (let i = 0; i < 20 && json.length > MAX_COPY_BYTES; i++) {
-            const loMs = new Date(lo).getTime();
-            const hiMs = new Date(hi).getTime();
-            const midMs = loMs + Math.floor((hiMs - loMs) / 2);
-            const cutoff = new Date(midMs).toISOString();
-            for (const key of trimmableKeys) {
-              const arr = payload[key];
-              if (!arr || arr.length === 0) continue;
-              const idx = arr.findIndex((e) => getTs(e) >= cutoff);
-              if (idx > 0) arr.splice(0, idx);
-            }
-            json = JSON.stringify(payload, null, 2);
-            if (json.length > MAX_COPY_BYTES) lo = cutoff;
-            else break;
-          }
-          while (json.length > MAX_COPY_BYTES) {
-            let largest = null, largestLen = 0;
-            for (const key of trimmableKeys) {
-              if (payload[key] && payload[key].length > largestLen) {
-                largest = key;
-                largestLen = payload[key].length;
-              }
-            }
-            if (!largest || largestLen <= 1) break;
-            const removeCount = Math.max(1, Math.floor(largestLen * 0.3));
-            payload[largest].splice(0, removeCount);
-            json = JSON.stringify(payload, null, 2);
-          }
-        }
-        console.log("[COR3 Helper] Trimmed logs to " + (json.length / 1024 / 1024).toFixed(2) + " MB");
+        payload[key] = entries.slice(first);
       }
-      const wrapped = "```json\n" + json + "\n```";
+      const wrapped = "```json\n" + JSON.stringify(payload, null, 2) + "\n```";
+      const bytes = encoder.encode(wrapped).byteLength;
+      if (bytes > MAX_COPY_BYTES) throw Error("COPY_LOG_LIMIT");
       await navigator.clipboard.writeText(wrapped);
-      const sizeMB = (wrapped.length / 1024 / 1024).toFixed(1);
+      const sizeMB = (bytes / 1024 / 1024).toFixed(1);
       copyAllLogsBtn.textContent = "\u2705";
-      copyAllLogsBtn.title = "Logs copied (" + sizeMB + " MB)";
+      setPopupAttribute(copyAllLogsBtn, "title", "popup.logsCopiedSize", { size: sizeMB }, `Logs copied (${sizeMB} MB)`);
       setTimeout(() => {
         copyAllLogsBtn.textContent = "\u{1F4CB}";
-        copyAllLogsBtn.title = "Copy all debug logs to clipboard";
+        setPopupAttribute(copyAllLogsBtn, "title", "popup.copyAllDebugLogsToClipboard", {}, "Copy all debug logs to clipboard");
         copyAllLogsBtn.dataset.busy = "false";
       }, 2e3);
     } catch (e) {
-      console.log("[COR3 Helper] Copy all logs failed:", e);
       cor3LogError("popup.js", e, { action: "copyAllLogs" });
       copyAllLogsBtn.textContent = "\u274C";
-      copyAllLogsBtn.title = "Failed to copy logs";
+      setPopupAttribute(copyAllLogsBtn, "title", "popup.failedToCopyLogs", {}, "Failed to copy logs");
       setTimeout(() => {
         copyAllLogsBtn.textContent = "\u{1F4CB}";
-        copyAllLogsBtn.title = "Copy all debug logs to clipboard";
+        setPopupAttribute(copyAllLogsBtn, "title", "popup.copyAllDebugLogsToClipboard", {}, "Copy all debug logs to clipboard");
         copyAllLogsBtn.dataset.busy = "false";
       }, 2e3);
     }
@@ -5623,7 +5391,7 @@
   autoJobsStartBtn.addEventListener("click", async () => {
     if (autoJobsRunning) {
       autoJobsRunning = false;
-      autoJobsStartBtn.textContent = t("\u25B6 Start Auto Jobs", "\u25B6 \u5F00\u59CB\u81EA\u52A8\u4EFB\u52A1");
+      setPopupMessage(autoJobsStartBtn, "popup.startAutoJobs", undefined, "▶ Start Auto Jobs");
       autoJobsStartBtn.className = "auto-jobs-btn-start start";
       addAutoJobLog("Auto Jobs stopped by user.", "warn");
       try {
@@ -5634,7 +5402,7 @@
       await Cor3CenterStore.set({ autoJobsRunning: false });
     } else {
       autoJobsRunning = true;
-      autoJobsStartBtn.textContent = t("\u25A0 Stop Auto Jobs", "\u25A0 \u505C\u6B62\u81EA\u52A8\u4EFB\u52A1");
+      setPopupMessage(autoJobsStartBtn, "popup.stopAutoJobs", undefined, "■ Stop Auto Jobs");
       autoJobsStartBtn.className = "auto-jobs-btn-start stop";
       const { marketData, darkMarketData, soyuzMarketData, usolMarketData } = await Cor3CenterStore.get(["marketData", "darkMarketData", "soyuzMarketData", "usolMarketData"]);
       const jobsToRun = [];
@@ -5699,7 +5467,7 @@
       if (jobsToRun.length === 0) {
         addAutoJobLog("No jobs selected or available to run.", "warn");
         autoJobsRunning = false;
-        autoJobsStartBtn.textContent = t("\u25B6 Start Auto Jobs", "\u25B6 \u5F00\u59CB\u81EA\u52A8\u4EFB\u52A1");
+        setPopupMessage(autoJobsStartBtn, "popup.startAutoJobs", undefined, "▶ Start Auto Jobs");
         autoJobsStartBtn.className = "auto-jobs-btn-start start";
         return;
       }
@@ -5761,11 +5529,8 @@
   }
   function updateAutoFinishAllTypesCount() {
     if (!autoFinishAllTypesCount) return;
-    const n = normalizeAutoFinishAllJobTypes(autoFinishAllJobTypes).length;
-    autoFinishAllTypesCount.textContent = t(
-      `${n}/${SUPPORTED_JOB_TYPES.length} types enabled`,
-      `\u5DF2\u542F\u7528 ${n}/${SUPPORTED_JOB_TYPES.length} \u79CD\u7C7B\u578B`
-    );
+    const count = normalizeAutoFinishAllJobTypes(autoFinishAllJobTypes).length, total = SUPPORTED_JOB_TYPES.length;
+    setPopupMessage(autoFinishAllTypesCount, "popup.jobTypesEnabled", { count, total }, `${count}/${total} types enabled`);
   }
   function getAutoFinishAllTypeCheckboxes() {
     return [...autoFinishAllTypesList.querySelectorAll("input[data-auto-finish-job-type]")];
@@ -5818,7 +5583,6 @@
     autoFinishAllJobTypes = normalizeAutoFinishAllJobTypes(data[AUTO_FINISH_ALL_JOB_TYPES_KEY]);
     renderAutoFinishAllTypes();
   });
-  onLangChange(updateAutoFinishAllTypesCount);
   Cor3CenterStore.get("autoFinishAllJobsEnabled", (data) => {
     autoFinishAllActive = !!data.autoFinishAllJobsEnabled;
     autoFinishAllJobsToggle.checked = autoFinishAllActive;
@@ -5860,11 +5624,19 @@
       return;
     }
     if (resp && (resp.queueResult === "queued" || resp.queueResult === "already-running")) {
-      const activeType = resp.queueStatus && resp.queueStatus.active ? resp.queueStatus.active : "another automation";
-      const friendlyNames = { "auto-jobs": "Auto Job Solver", "auto-valuable": "Auto Valuable Seller", "auto-update-markets": "Auto Update Markets", "auto-send": "Mercenary Auto Expedition", "clear-failed-jobs": "Clear Failed Jobs" };
-      const activeName = friendlyNames[activeType] || activeType;
+      const activeType = resp.queueStatus?.active;
+      const labels = {
+        "auto-jobs": ["popup.autoJobSolver", "Auto Job Solver"],
+        "auto-valuable": ["popup.autoValuableSeller", "Auto Valuable Seller"],
+        "auto-update-markets": ["popup.autoUpdateMarkets", "Auto Update Markets"],
+        "auto-send": ["popup.mercenaryAutoExpeditionQueue", "Mercenary Auto Expedition"],
+        "clear-failed-jobs": ["popup.clearFailedJobsQueue", "Clear Failed Jobs"],
+      };
+      const label = activeType && Object.hasOwn(labels, activeType) ? labels[activeType] : null;
+      const activeName = label ? popupMessage(label[0], undefined, label[1])
+        : activeType || popupMessage("popup.otherAutomationQueue", undefined, "another automation");
       if (btn) {
-        btn.title = 'Delayed \u2014 waiting for "' + activeName + '" to finish';
+        setPopupAttribute(btn, "title", "popup.waitForActiveJob", { name: activeName }, `Delayed — waiting for "${activeName}" to finish`);
         btn.style.cursor = "help";
       }
     }
@@ -5909,11 +5681,11 @@
     if (!ts) return "";
     var date = new Date(ts);
     if (isNaN(date.getTime())) return String(ts).slice(11, 19);
-    return date.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return date.toLocaleTimeString(popupLocaleTag(), { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
   function renderDebugLogs() {
     if (autoJobsDebugLogs.length === 0) {
-      debugLogsBody.replaceChildren(_h("div", { style: "color:var(--text-dim);" }, t("No logs yet.", "\u6682\u65E0\u65E5\u5FD7\u3002")));
+      debugLogsBody.replaceChildren(_h("div", { style: "color:var(--text-dim);" , "data-i18n-key": "popup.noLogsYet"}, popupMessage("popup.noLogsYet", undefined, "No logs yet.")));
       return;
     }
     const frag = document.createDocumentFragment();
@@ -5935,8 +5707,13 @@
   var _renderDebugJobsId = 0;
   async function renderDebugJobs() {
     const renderId = ++_renderDebugJobsId;
-    const storageData = await Cor3CenterStore.get(["autoJobsCompletedResults", "marketData", "darkMarketData", "soyuzMarketData", "usolMarketData", "autoJobsTracker"]);
+    const storageData = await Cor3CenterStore.get(["autoJobsCompletedResults", "marketData", "darkMarketData", "soyuzMarketData", "usolMarketData", "autoJobsTracker", "autoJobsRunning", "autoJobsRunDocumentId", "networkRuntimeStatus"]);
+    const scope = await globalThis.Cor3CenterUi?.pinnedBinding();
     if (renderId !== _renderDebugJobsId) return;
+    const queue = storageData.networkRuntimeStatus;
+    const trackerIsRunning = storageData.autoJobsRunning === true && scope?.documentId &&
+      storageData.autoJobsRunDocumentId === scope.documentId && queue?.documentId === scope.documentId &&
+      queue.active === "auto-jobs";
     const { autoJobsCompletedResults, marketData, darkMarketData, soyuzMarketData, usolMarketData } = storageData;
     if (storageData.autoJobsTracker) {
       autoJobsTracker = storageData.autoJobsTracker;
@@ -5965,7 +5742,9 @@
         if (completed) return { status: completed.status, reward: completed.reward, error: completed.error, lockExpiresAt: completed.lockExpiresAt || null, maintenanceEndsAt: completed.maintenanceEndsAt || null };
         const tracked = trackerMap[jobId];
         if (tracked && tracked.status && tracked.status !== "pending") {
-          return { status: tracked.status, reward: tracked.reward || null, error: tracked.error || null, lockExpiresAt: tracked.lockExpiresAt || null, maintenanceEndsAt: tracked.maintenanceEndsAt || null };
+          const status = tracked.status === "running" && !trackerIsRunning ?
+            (fallbackStatus === "done" ? "done" : "unconfirmed") : tracked.status;
+          return { status, reward: tracked.reward || null, error: tracked.error || null, lockExpiresAt: tracked.lockExpiresAt || null, maintenanceEndsAt: tracked.maintenanceEndsAt || null };
         }
         return { status: fallbackStatus, reward: tracked && tracked.reward || null, error: tracked && tracked.error || null, lockExpiresAt: tracked && tracked.lockExpiresAt || null, maintenanceEndsAt: tracked && tracked.maintenanceEndsAt || null };
       };
@@ -6034,7 +5813,7 @@
     if (!hasAny) {
       const empty = document.createElement("div");
       empty.style.color = "var(--text-dim)";
-      empty.textContent = t("No job data yet.", "\u6682\u65E0\u4EFB\u52A1\u6570\u636E\u3002");
+      setPopupMessage(empty, "popup.noJobDataYet", undefined, "No job data yet.");
       frag.appendChild(empty);
     }
     debugJobsBody.replaceChildren(frag);
@@ -6046,13 +5825,16 @@
     let st = job.status || "open";
     if (st === "open" && isJobBugged(job)) st = "bugged";
     statusEl2.className = "debug-job-status " + st;
-    statusEl2.textContent = st.toUpperCase();
+    statusEl2.textContent = st === "unconfirmed" ? popupMessage("popup.outcomeUnconfirmed", undefined, "Outcome unconfirmed") : st.toUpperCase();
     if (job.lockExpiresAt || job.maintenanceEndsAt) {
       const expiryDate = job.lockExpiresAt || job.maintenanceEndsAt;
-      const label = job.lockExpiresAt ? "Minigame lock" : "Maintenance";
       const diff = new Date(expiryDate).getTime() - Date.now();
-      const mins = diff > 0 ? Math.ceil(diff / 6e4) : 0;
-      statusEl2.title = mins > 0 ? `${label} (~${mins}m remaining)` : `${label} (expired)`;
+      const minutes = diff > 0 ? Math.ceil(diff / 6e4) : 0;
+      if (job.lockExpiresAt) {
+        if (minutes > 0) setPopupAttribute(statusEl2, "title", "popup.minigameLockRemaining", { minutes }, `Minigame lock (~${minutes}m remaining)`);
+        else setPopupAttribute(statusEl2, "title", "popup.minigameLockExpired", {}, "Minigame lock (expired)");
+      } else if (minutes > 0) setPopupAttribute(statusEl2, "title", "popup.maintenanceRemaining", { minutes }, `Maintenance (~${minutes}m remaining)`);
+      else setPopupAttribute(statusEl2, "title", "popup.maintenanceExpired", {}, "Maintenance (expired)");
       statusEl2.style.cursor = "help";
     } else if (job.error) {
       statusEl2.title = job.error;
@@ -6099,6 +5881,8 @@
     if (area !== "local") return;
     if (changes.autoJobsTracker) {
       autoJobsTracker = changes.autoJobsTracker.newValue || [];
+    }
+    if (changes.autoJobsTracker || changes.autoJobsRunning) {
       renderDebugJobs();
     }
     if (changes.autoJobsDebugLogs) {
@@ -6112,10 +5896,10 @@
       const running = changes.autoJobsRunning.newValue;
       autoJobsRunning = !!running;
       if (autoJobsRunning) {
-        autoJobsStartBtn.textContent = t("\u25A0 Stop Auto Jobs", "\u25A0 \u505C\u6B62\u81EA\u52A8\u4EFB\u52A1");
+        setPopupMessage(autoJobsStartBtn, "popup.stopAutoJobs", undefined, "■ Stop Auto Jobs");
         autoJobsStartBtn.className = "auto-jobs-btn-start stop";
       } else {
-        autoJobsStartBtn.textContent = t("\u25B6 Start Auto Jobs", "\u25B6 \u5F00\u59CB\u81EA\u52A8\u4EFB\u52A1");
+        setPopupMessage(autoJobsStartBtn, "popup.startAutoJobs", undefined, "▶ Start Auto Jobs");
         autoJobsStartBtn.className = "auto-jobs-btn-start start";
       }
     }
@@ -6184,7 +5968,7 @@
     }
     if (data.autoJobsRunning) {
       autoJobsRunning = true;
-      autoJobsStartBtn.textContent = t("\u25A0 Stop Auto Jobs", "\u25A0 \u505C\u6B62\u81EA\u52A8\u4EFB\u52A1");
+      setPopupMessage(autoJobsStartBtn, "popup.stopAutoJobs", undefined, "■ Stop Auto Jobs");
       autoJobsStartBtn.className = "auto-jobs-btn-start stop";
     }
   });
@@ -6209,7 +5993,7 @@
   var valuableDebugLogs = [];
   var VALUABLE_MAX_LOGS = 200;
   function updateValuableStatus(enabled) {
-    valuableStatus.textContent = enabled ? "Active" : "Off";
+    valuableStatus.textContent = enabled ? popupMessage("popup.active", undefined, "Active") : popupMessage("popup.off", undefined, "Off");
     valuableStatus.style.color = enabled ? "var(--accent-green)" : "var(--text-dim)";
     valuableSection.style.display = enabled ? "" : "none";
     var card = valuableSection.closest(".popout-card");
@@ -6247,7 +6031,7 @@
   function renderValuableServers(data) {
     _clearEl(valuableContentServers);
     if (!data || !data.servers || data.servers.length === 0) {
-      valuableContentServers.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" }, t('No valuable data yet. Click "Start Valuable Search" to scan servers.', "\u6682\u65E0\u8D35\u91CD\u7269\u54C1\u6570\u636E\u3002\u70B9\u51FB\u201C\u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1\u201D\u626B\u63CF\u670D\u52A1\u5668\u3002")));
+      valuableContentServers.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" , "data-i18n-key": "popup.noValuableDataYetClickStartValuableSearch"}, popupMessage("popup.noValuableDataYetClickStartValuableSearch", undefined, "No valuable data yet. Click \"Start Valuable Search\" to scan servers.")));
       return;
     }
     const selectAllDiv = document.createElement("div");
@@ -6258,10 +6042,10 @@
     const selectAllLabel = document.createElement("label");
     selectAllLabel.className = "job-type-label";
     selectAllLabel.setAttribute("for", selectAllCb.id);
-    selectAllLabel.textContent = t("Select All Results", "\u5168\u9009\u7ED3\u679C");
+    setPopupMessage(selectAllLabel, "popup.selectAllResults", undefined, "Select All Results");
     const selectAllCount = document.createElement("span");
     selectAllCount.className = "job-type-count";
-    selectAllCount.textContent = `(${data.servers.length} servers)`;
+    setPopupMessage(selectAllCount, "popup.serverResultCount", { count: data.servers.length }, `(${data.servers.length} servers)`);
     selectAllDiv.appendChild(selectAllLabel);
     selectAllDiv.appendChild(selectAllCount);
     selectAllDiv.appendChild(selectAllCb);
@@ -6281,7 +6065,7 @@
       const countSpan = document.createElement("span");
       countSpan.className = "valuable-count";
       const totalValuables = (server.files || []).length + (server.logs || []).length;
-      countSpan.textContent = `(${totalValuables})`;
+      countSpan.textContent = `(${_escapeMarkupValue(totalValuables)})`;
       const statusSpan = document.createElement("span");
       const statusClass = (server.status || "open").toLowerCase().replace(/\s+/g, "-");
       statusSpan.className = "valuable-status " + statusClass;
@@ -6303,17 +6087,17 @@
       const detailDiv = document.createElement("div");
       detailDiv.className = "valuable-detail-table";
       if (totalValuables > 0) {
-        let tableHtml = "<table><tr><th>Type</th><th>Name</th><th>Tags</th><th>Base Price</th><th>Detect Rate</th></tr>";
+        let tableHtml = "<table><tr><th data-i18n-key=\"popup.type\">Type</th><th data-i18n-key=\"popup.name\">Name</th><th data-i18n-key=\"popup.tags\">Tags</th><th data-i18n-key=\"popup.basePrice2\">Base Price</th><th data-i18n-key=\"popup.detectRate\">Detect Rate</th></tr>";
         for (const f of server.files || []) {
           const tags = (f.tags || []).map((t2) => t2.label || t2.key || t2).join(", ");
-          tableHtml += `<tr><td>\u{1F4C4} File</td><td>${f.name || "\u2014"}</td><td>${tags || "\u2014"}</td><td>${f.basePrice || 0}</td><td>${f.detectRate || 0}</td></tr>`;
+          tableHtml += `<tr><td data-i18n-key="popup.file">📄 File</td><td>${_escapeMarkupValue(f.name || "\u2014")}</td><td>${_escapeMarkupValue(tags || "\u2014")}</td><td>${_escapeMarkupValue(f.basePrice || 0)}</td><td>${_escapeMarkupValue(f.detectRate || 0)}</td></tr>`;
         }
         for (const l of server.logs || []) {
           const tags = (l.tags || []).map((t2) => t2.label || t2.key || t2).join(", ");
-          tableHtml += `<tr><td>\u{1F4CB} Log</td><td>${l.message || "\u2014"}</td><td>${tags || "\u2014"}</td><td>${l.basePrice || 0}</td><td>${l.detectRate || 0}</td></tr>`;
+          tableHtml += `<tr><td data-i18n-key="popup.log">📋 Log</td><td>${_escapeMarkupValue(l.message || "\u2014")}</td><td>${_escapeMarkupValue(tags || "\u2014")}</td><td>${_escapeMarkupValue(l.basePrice || 0)}</td><td>${_escapeMarkupValue(l.detectRate || 0)}</td></tr>`;
         }
         tableHtml += "</table>";
-        _safeSetHtml(detailDiv, tableHtml);
+        _setTrustedMarkup(detailDiv, tableHtml);
       }
       header.addEventListener("click", (e) => {
         if (e.target.tagName === "INPUT") return;
@@ -6357,7 +6141,7 @@
   function renderValuableDownloads(data) {
     _clearEl(valuableContentDownloads);
     if (!data || !data.files || data.files.length === 0) {
-      valuableContentDownloads.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" }, t('No download data yet. Click "Start Valuable Search" to scan.', "\u6682\u65E0\u4E0B\u8F7D\u6570\u636E\u3002\u70B9\u51FB\u201C\u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1\u201D\u626B\u63CF\u3002")));
+      valuableContentDownloads.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" , "data-i18n-key": "popup.noDownloadDataYetClickStartValuableSearch"}, popupMessage("popup.noDownloadDataYetClickStartValuableSearch", undefined, "No download data yet. Click \"Start Valuable Search\" to scan.")));
       return;
     }
     const selectAllDiv = document.createElement("div");
@@ -6368,10 +6152,10 @@
     const selectAllLabel = document.createElement("label");
     selectAllLabel.className = "job-type-label";
     selectAllLabel.setAttribute("for", selectAllCb.id);
-    selectAllLabel.textContent = t("Select All Results", "\u5168\u9009\u7ED3\u679C");
+    setPopupMessage(selectAllLabel, "popup.selectAllResults", undefined, "Select All Results");
     const selectAllCount = document.createElement("span");
     selectAllCount.className = "job-type-count";
-    selectAllCount.textContent = `(${data.files.length} files)`;
+    setPopupMessage(selectAllCount, "popup.fileResultCount", { count: data.files.length }, `(${data.files.length} files)`);
     selectAllDiv.appendChild(selectAllLabel);
     selectAllDiv.appendChild(selectAllCount);
     selectAllDiv.appendChild(selectAllCb);
@@ -6448,7 +6232,7 @@
       _maintTimerInterval = null;
     }
     if (!data || !data.servers || data.servers.length === 0) {
-      valuableContentMaintenance.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" }, t('Run "Start Valuable Search" to see the maintenance status of servers. If no servers are shown after the search, there is no upcoming or active maintenance.', "\u8FD0\u884C\u201C\u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1\u201D\u4EE5\u67E5\u770B\u670D\u52A1\u5668\u7EF4\u62A4\u72B6\u6001\u3002\u5982\u679C\u641C\u7D22\u540E\u6CA1\u6709\u663E\u793A\u670D\u52A1\u5668\uFF0C\u5219\u6CA1\u6709\u5373\u5C06\u8FDB\u884C\u6216\u6B63\u5728\u8FDB\u884C\u7684\u7EF4\u62A4\u3002")));
+      valuableContentMaintenance.replaceChildren(_h("div", { className: "auto-jobs-no-jobs" , "data-i18n-key": "popup.runStartValuableSearchToSeeTheMaintenance"}, popupMessage("popup.runStartValuableSearchToSeeTheMaintenance", undefined, "Run \"Start Valuable Search\" to see the maintenance status of servers. If no servers are shown after the search, there is no upcoming or active maintenance.")));
       return;
     }
     const timerEls = [];
@@ -6469,10 +6253,10 @@
       statusEl2.dataset.serverId = srv.id;
       if (srv.maintenanceEndsAt) {
         statusEl2.classList.add("in-maintenance");
-        statusEl2.textContent = "IN MAINTENANCE";
+        setPopupMessage(statusEl2, "popup.inMaintenance", {}, "IN MAINTENANCE");
       } else {
         statusEl2.classList.add("upcoming");
-        statusEl2.textContent = "UPCOMING";
+        setPopupMessage(statusEl2, "popup.upcoming", {}, "UPCOMING");
       }
       row.appendChild(nameEl);
       row.appendChild(timerEl);
@@ -6497,12 +6281,12 @@
       const batchBtn = document.createElement("button");
       batchBtn.className = "maint-force-selected-btn";
       batchBtn.id = "maintForceSelectedBtn";
-      batchBtn.textContent = "Force selected!";
-      batchBtn.title = "Force maintenance on all checked servers (furthest first)";
+      setPopupMessage(batchBtn, "popup.forceSelected", {}, "Force selected!");
+      setPopupAttribute(batchBtn, "title", "popup.forceMaintenanceOnAllCheckedServersFurthestFirst", {}, "Force maintenance on all checked servers (furthest first)");
       const all = document.createElement("input");
       all.type="checkbox";
       const allLabel=document.createElement("label");
-      allLabel.append(all,document.createTextNode(t("Select all available", "全选可维护目标")));
+      allLabel.append(all,document.createTextNode(popupMessage("popup.selectAllAvailable", undefined, "Select all available")));
       const review=document.createElement("p");
       review.setAttribute("aria-live","polite");
       let reviewed=null;
@@ -6514,7 +6298,7 @@
         all.checked=boxes.length>0&&count===boxes.length;
         all.indeterminate=count>0&&count<boxes.length;
         batchBtn.disabled=!count;
-        batchBtn.textContent=t("Review selected","核对所选目标");
+        setPopupMessage(batchBtn, "popup.reviewSelected", undefined, "Review selected");
       };
       all.addEventListener("change",()=>{for(const box of choices())box.checked=all.checked;reset();});
       for(const box of choices())box.addEventListener("change",reset);
@@ -6525,7 +6309,7 @@
         if(reviewed===ids){reviewed=null;void handleForceMaintenanceBatch();return;}
         reviewed=ids;
         review.textContent=selected.map(box=>box.dataset.serverName).join(" · ");
-        batchBtn.textContent=t("Confirm maintenance","确认维护")+" ("+selected.length+")";
+        setPopupMessage(batchBtn, "popup.confirmMaintenanceCount", { count: selected.length }, `Confirm maintenance (${selected.length})`);
       });
       reset();
       bottomRow.append(allLabel,review,batchBtn);
@@ -6533,20 +6317,21 @@
     }
     function updateTimers() {
       for (const el of timerEls) {
-        const target = el.dataset.target;
-        if (!target) {
-          el.textContent = "\u2014";
+        const diff = new Date(el.dataset.target).getTime() - Date.now();
+        if (!Number.isFinite(diff)) {
+          setClockText(el, "\u2014");
           continue;
         }
-        const diff = new Date(target).getTime() - Date.now();
         if (diff <= 0) {
-          el.textContent = "now";
+          setPopupMessage(el, "popup.now", {}, "now");
           continue;
         }
-        const h = Math.floor(diff / 36e5);
-        const m = Math.floor(diff % 36e5 / 6e4);
-        const s = Math.floor(diff % 6e4 / 1e3);
-        el.textContent = (h > 0 ? h + "h " : "") + m + "m " + s + "s";
+        const hours = Math.floor(diff / 36e5);
+        const minutes = Math.floor(diff % 36e5 / 6e4);
+        const seconds = Math.floor(diff % 6e4 / 1e3);
+        setClockText(el, hours > 0
+          ? popupMessage("popup.rentalClock", { hours, minutes, seconds }, `${hours}h ${minutes}m ${seconds}s`)
+          : popupMessage("popup.minutesAndSeconds", { minutes, seconds }, `${minutes}m ${seconds}s`));
       }
     }
     updateTimers();
@@ -6562,7 +6347,7 @@
         if (batchBtn) {
           batchBtn.disabled = true;
           batchBtn.classList.add("in-progress");
-          batchBtn.textContent = "In-progress...";
+          setPopupMessage(batchBtn, "popup.inProgress", {}, "In-progress...");
         }
         const batchIds = fm.serverIds || [];
         const currentId = fm.currentServerId || null;
@@ -6576,7 +6361,7 @@
             statusEl2.style.textAlign = "center";
             statusEl2.style.justifySelf = "end";
             statusEl2.style.width = "80px";
-            statusEl2.textContent = sid === currentId ? "FORCING..." : "QUEUED";
+            statusEl2.textContent = sid === currentId ? popupMessage("popup.forcing", undefined, "FORCING...") : popupMessage("popup.queued", undefined, "QUEUED");
           }
         });
       }
@@ -6606,7 +6391,7 @@
     if (batchBtn) {
       batchBtn.disabled = true;
       batchBtn.classList.add("in-progress");
-      batchBtn.textContent = "In-progress...";
+      setPopupMessage(batchBtn, "popup.inProgress", {}, "In-progress...");
     }
     serverIds.forEach((sid) => {
       const statusEl2 = valuableContentMaintenance.querySelector(`.maint-status[data-server-id="${sid}"]`);
@@ -6618,7 +6403,7 @@
         statusEl2.style.textAlign = "center";
         statusEl2.style.justifySelf = "end";
         statusEl2.style.width = "80px";
-        statusEl2.textContent = "QUEUED";
+        setPopupMessage(statusEl2, "popup.queued", {}, "QUEUED");
       }
     });
     await Cor3CenterStore.set({ forceMaintenanceInProgress: { batch: true, serverIds, servers: selected, startedAt: Date.now() } });
@@ -6639,7 +6424,7 @@
       if (batchBtn) {
         batchBtn.disabled = false;
         batchBtn.classList.remove("in-progress");
-        batchBtn.textContent = "Force selected!";
+        setPopupMessage(batchBtn, "popup.forceSelected", {}, "Force selected!");
       }
       await Cor3CenterStore.remove("forceMaintenanceInProgress");
     }
@@ -6662,18 +6447,18 @@
   }
   function updateValuableButtons() {
     if (valuableSearchRunning) {
-      valuableSearchBtn.textContent = t("\u25A0 Stop Valuable Search", "\u25A0 \u505C\u6B62\u641C\u7D22\u8D35\u91CD\u7269\u54C1");
+      setPopupMessage(valuableSearchBtn, "popup.stopValuableSearch", undefined, "■ Stop Valuable Search");
       valuableSearchBtn.className = "valuable-btn stop";
       valuableSellerBtn.disabled = true;
     } else if (valuableSellerRunning) {
-      valuableSellerBtn.textContent = t("\u25A0 Stop Valuable Seller", "\u25A0 \u505C\u6B62\u81EA\u52A8\u51FA\u552E");
+      setPopupMessage(valuableSellerBtn, "popup.stopValuableSeller", undefined, "■ Stop Valuable Seller");
       valuableSellerBtn.className = "valuable-btn stop";
       valuableSearchBtn.disabled = true;
     } else {
-      valuableSearchBtn.textContent = t("\u25B6 Start Valuable Search", "\u25B6 \u5F00\u59CB\u641C\u7D22\u8D35\u91CD\u7269\u54C1");
+      setPopupMessage(valuableSearchBtn, "popup.startValuableSearch", undefined, "▶ Start Valuable Search");
       valuableSearchBtn.className = "valuable-btn start";
       valuableSearchBtn.disabled = false;
-      valuableSellerBtn.textContent = t("\u25B6 Start Valuable Seller", "\u25B6 \u5F00\u59CB\u81EA\u52A8\u51FA\u552E");
+      setPopupMessage(valuableSellerBtn, "popup.startValuableSeller", undefined, "▶ Start Valuable Seller");
       valuableSellerBtn.className = "valuable-btn start";
       valuableSellerBtn.disabled = false;
     }
@@ -6765,11 +6550,11 @@
     if (!ts) return "";
     var date = new Date(ts);
     if (isNaN(date.getTime())) return String(ts).slice(11, 19);
-    return date.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return date.toLocaleTimeString(popupLocaleTag(), { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
   function renderValuableDebugLogs() {
     if (valuableDebugLogs.length === 0) {
-      valuableDebugLogsBody.replaceChildren(_h("div", { style: "color:var(--text-dim);" }, t("No logs yet.", "\u6682\u65E0\u65E5\u5FD7\u3002")));
+      valuableDebugLogsBody.replaceChildren(_h("div", { style: "color:var(--text-dim);" , "data-i18n-key": "popup.noLogsYet"}, popupMessage("popup.noLogsYet", undefined, "No logs yet.")));
       return;
     }
     const frag = document.createDocumentFragment();
@@ -6811,7 +6596,7 @@
             statusEl2.style.textAlign = "center";
             statusEl2.style.justifySelf = "end";
             statusEl2.style.width = "80px";
-            statusEl2.textContent = sid === fm.currentServerId ? "FORCING..." : "QUEUED";
+            statusEl2.textContent = sid === fm.currentServerId ? popupMessage("popup.forcing", undefined, "FORCING...") : popupMessage("popup.queued", undefined, "QUEUED");
           }
         });
       }
@@ -6827,7 +6612,7 @@
         statusEl2.style.textAlign = "";
         statusEl2.style.justifySelf = "";
         statusEl2.style.width = "";
-        statusEl2.textContent = "IN MAINTENANCE";
+        setPopupMessage(statusEl2, "popup.inMaintenance", {}, "IN MAINTENANCE");
       }
     }
     if (changes.valuableForceMaintenanceDone) {
@@ -6841,7 +6626,7 @@
       if (batchBtn) {
         batchBtn.disabled = false;
         batchBtn.classList.remove("in-progress");
-        batchBtn.textContent = "Force selected!";
+        setPopupMessage(batchBtn, "popup.forceSelected", {}, "Force selected!");
       }
     }
     if (changes.valuableSearchRunning) {
@@ -6884,7 +6669,7 @@
             statusEl2.style.textAlign = "center";
             statusEl2.style.justifySelf = "end";
             statusEl2.style.width = "80px";
-            statusEl2.textContent = sid === fm.currentServerId ? "FORCING..." : "QUEUED";
+            statusEl2.textContent = sid === fm.currentServerId ? popupMessage("popup.forcing", undefined, "FORCING...") : popupMessage("popup.queued", undefined, "QUEUED");
           }
         });
         const allCbs = valuableContentMaintenance.querySelectorAll(".maint-checkbox");
@@ -6895,7 +6680,7 @@
         if (batchBtn) {
           batchBtn.disabled = true;
           batchBtn.classList.add("in-progress");
-          batchBtn.textContent = "Forcing...";
+          setPopupMessage(batchBtn, "popup.forcing2", {}, "Forcing...");
         }
       }, 100);
     }
@@ -6915,18 +6700,24 @@
   } catch (_) {} });
   var helperModeToggle = document.getElementById("helperModeToggle");
   var helperStatus = document.getElementById("helperMasterStatus");
+  if (helperStatus) setPopupMessage(helperStatus, "popup.settingsNotRead", {}, "Settings not read");
   function renderMasterUnknown(message, preserveMessage = false) {
     centerPreferenceReady=false;
     if(helperModeToggle){helperModeToggle.indeterminate=true;helperModeToggle.disabled=true;const parent=helperModeToggle.closest('label');if(parent)parent.style.filter='grayscale(1)';}
     for(const [id,label] of [['autoDecryptToggle','decryptStatus'],['autoIceWallToggle','iceWallStatus'],['autoSimpleDecryptToggle','simpleDecryptStatus']])showCenterPreferenceUnknown(document.getElementById(id),document.getElementById(label));
     document.querySelectorAll('.auto-decrypt-row input, .auto-choose-row input, .pinned-auto-refresh input').forEach(el=>el.disabled=true);
-    if(helperStatus&&!preserveMessage){helperStatus.textContent=message;helperStatus.style.color='var(--text-secondary)';}
+    if (helperStatus && !preserveMessage) {
+      setPopupMessage(helperStatus, ...message);
+      helperStatus.style.color = 'var(--text-secondary)';
+    }
   }
   function renderMaster(paused, message, failed) {
     state.isHelper = paused;
     if (helperModeToggle) { helperModeToggle.checked = paused; helperModeToggle.indeterminate=false; helperModeToggle.closest("label")?.style.removeProperty("filter"); }
     if (helperStatus) {
-      helperStatus.textContent = message || (paused ? "当前总闸为暂停；三个破解偏好可保存，但不会启动。已提交的游戏动作无法撤回。" : "三个解密功能按当前页面偏好运行，无需账号探测；其他功能仍单独核验账号。");
+      if (message) setPopupMessage(helperStatus, ...message);
+      else if (paused) setPopupMessage(helperStatus, "popup.automationIsPausedPuzzlePreferencesCanBeSaved", {}, "Automation is paused. Puzzle preferences can still be saved. Game actions already submitted cannot be undone.");
+      else setClockText(helperStatus, "");
       helperStatus.style.color = failed ? "var(--accent-red)" : "var(--text-secondary)";
     }
     document.querySelectorAll(".auto-decrypt-row input, .auto-choose-row input, .pinned-auto-refresh input").forEach(el => { el.disabled = paused || !centerFullPreferenceReady; });
@@ -6947,7 +6738,7 @@
       if(helperModeToggle)helperModeToggle.disabled=false;
       return true;
     } catch (_) {
-      renderMasterUnknown('当前游戏页面未确认，设置尚未读取；不代表关闭或暂停。',preserveMessage);
+      renderMasterUnknown(["popup.pageSettingsUnconfirmed", {}, "The game page is unconfirmed. Settings have yet to be read."], preserveMessage);
       if (!masterReadRetry && masterReadAttempts++ < 8) masterReadRetry = setTimeout(() => {
         masterReadRetry = null; void refreshMasterAdmission();
       }, Math.min(4000, masterReadAttempts * 500));
@@ -6962,23 +6753,26 @@
     const paused = helperModeToggle.checked;
     if (!await refreshMasterAdmission()) return;
     helperModeToggle.disabled = true;
-    renderMaster(paused, paused ? "正在保存暂停设置…" : "正在保存恢复设置…");
+    renderMaster(paused, paused ? ["popup.savingPause", {}, "Saving pause settings…"] : ["popup.savingResume", {}, "Saving resume settings…"]);
     try {
       const response = await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("后台核对超时，结果未知。")), 12000);
+        const timeout = setTimeout(() => reject(new Error(popupMessage("popup.masterCheckTimedOut", {}, "Background verification timed out. The outcome is unknown."))), 12000);
         Cor3SolverPopup.master(paused).then(value => { clearTimeout(timeout); resolve(value); }, error => { clearTimeout(timeout); reject(error); });
       });
-      if (!response) throw new Error("后台未应答，无法确认总开关。");
+      if (!response) throw new Error(popupMessage("popup.masterCheckNoResponse", {}, "The background process did not respond. The main switch is unconfirmed."));
       const missing = response.unconfirmed || [];
       const issues = response.issues || [];
       if (!response.ok) {
-        const detail = issues.join(" ") || response.error || (missing.length + " 个游戏上下文未确认，请检查页面状态后重新打开插件。");
-        renderMasterUnknown("尚未全部确认：" + detail);
+        const count = missing.length;
+        const detail = issues.join(" ") || response.error || popupMessage("popup.gameContextsNotConfirmed", { count }, `${count} game contexts are unconfirmed. Check the page and open the extension again.`);
+        renderMasterUnknown(["popup.masterPartlyConfirmed", { detail }, `Some changes are unconfirmed: ${detail}`]);
       } else {
-        renderMaster(response.paused, response.paused ? "已保存暂停设置；已经提交的游戏动作无法撤回。" : "三个解密功能已允许按当前页面偏好运行，无需再次刷新；其他功能仍需账号核验。");
+        renderMaster(response.paused, response.paused
+          ? ["popup.pauseSaved", {}, "Pause settings saved. Game actions already submitted cannot be undone."]
+          : ["popup.resumeSaved", {}, "Puzzle automation can run using this page’s preferences. Other features verify the account separately."]);
       }
       if(centerFullPreferenceReady)await loadPinnedState();
-    } catch (error) { renderMasterUnknown("停止/保存结果未知：" + error.message + "。不要把未知当作保存成功。"); }
+    } catch (error) { renderMasterUnknown(["popup.masterSaveUnconfirmed", { detail: error.message }, `The change is unconfirmed: ${error.message}`]); }
     finally { await refreshMasterAdmission(true); }
   });
 
@@ -7050,51 +6844,70 @@
       patch: pickNewer(bundled.patch, remote.patch)
     };
   }
+  let renderUpdateResult;
+  function setUpdateResult(render) {
+    renderUpdateResult = render;
+    render();
+  }
+  function showUpdateMessage(key, english, color) {
+    setUpdateResult(() => {
+      const text = document.createElement("span");
+      setPopupMessage(text, key, {}, english);
+      updateResult.replaceChildren(text);
+      updateResult.style.color = color;
+    });
+  }
+  updateResult.setAttribute("role", "status");
+  onLangChange(() => renderUpdateResult?.());
   checkUpdateBtn.addEventListener("click", async () => {
-    updateResult.textContent = t("Checking...", "\u68C0\u67E5\u4E2D...");
-    updateResult.style.color = "var(--text-dim)";
+    if (checkUpdateBtn.disabled) return;
+    checkUpdateBtn.disabled = true;
+    showUpdateMessage("popup.releaseChecking", "Checking GitHub releases…", "var(--text-dim)");
     try {
-      const localManifest = chrome.runtime.getManifest();
-      const localExtVersion = localManifest.version;
-      const localExtVersionName = localManifest.version_name || localExtVersion;
-      const versionsResp = await fetch(`https://raw.githubusercontent.com/${FORK_REPO}/main/versions.json`, { cache: "no-store" });
-      if (!versionsResp.ok) throw new Error("Failed to fetch remote versions");
-      const remote = await versionsResp.json();
-      let remoteExtVersion = null;
-      try {
-        const pkgResp = await fetch(`https://raw.githubusercontent.com/${FORK_REPO}/main/package.json`, { cache: "no-store" });
-        if (pkgResp.ok) {
-          const remotePkg = await pkgResp.json();
-          remoteExtVersion = remotePkg.version || null;
-        }
-      } catch (e) {
+      const response = await fetch(`https://api.github.com/repos/${FORK_REPO}/releases/latest`, {
+        credentials: "omit",
+        signal: AbortSignal.timeout(10000)
+      });
+      if (response.status === 403 || response.status === 429) {
+        showUpdateMessage("popup.releaseRateLimited", "GitHub rejected the update check. Try again later.", "var(--accent-orange)");
+        return;
       }
-      const { webVersion, systemVersion } = await Cor3CenterStore.get(["webVersion", "systemVersion"]);
-      let messages = [];
-      let extBehind = false;
-      if (remoteExtVersion && compareVersions(localExtVersion, remoteExtVersion) < 0) {
-        messages.push(`${t("Extension", "\u6269\u5C55")}: <b>v${localExtVersionName}</b> \u2192 <b>v${remoteExtVersion}</b>`);
-        extBehind = true;
+      if (!response.ok) throw new Error("Release lookup failed");
+      const release = await response.json();
+      const tag = typeof release?.tag_name === "string" ? release.tag_name : "";
+      const match = /^v(\d{1,5}\.\d{1,5}\.\d{1,5})(?:-relay)?$/.exec(tag);
+      if (!match || release.draft !== false || release.prerelease !== false) {
+        throw new Error("Invalid public release metadata");
       }
-      if (messages.length > 0) {
-        let html = `${t("Updates detected:", "\u68C0\u6D4B\u5230\u66F4\u65B0\uFF1A")}<br>${messages.join("<br>")}`;
-        if (extBehind) {
-          html += `<br><a href="${FORK_RELEASES_URL}" target="_blank" style="color:var(--accent-cyan);">${t("Download from " + FORK_DISPLAY_NAME, "\u4ECE " + FORK_DISPLAY_NAME + " \u4E0B\u8F7D")}</a><br><span style="font-size:9px;color:var(--text-muted);">${t("Download ZIP, extract, and reload on chrome://extensions", "\u4E0B\u8F7D ZIP\uFF0C\u89E3\u538B\u540E\u5728 chrome://extensions \u91CD\u65B0\u52A0\u8F7D")}</span>`;
-        }
-        html += `<br><span style="font-size:9px;color:var(--text-muted);">${t("Fork", "\u5206\u652F")}: ${FORK_DISPLAY_NAME} \xB7 ${t("Upstream", "\u4E0A\u6E38")}: <a href="${UPSTREAM_URL}" target="_blank" style="color:var(--accent-cyan);">${UPSTREAM_REPO}</a></span>`;
-        _safeSetHtml(updateResult, html);
-        updateResult.style.color = "var(--accent-orange)";
-      } else {
-        const localWeb = webVersion || null;
-        const localSys = systemVersion || null;
-        updateResult.textContent = t(`You're up to date! (${FORK_DISPLAY_NAME})`, `\u5DF2\u662F\u6700\u65B0\u7248\u672C\uFF01\uFF08${FORK_DISPLAY_NAME}\uFF09`);
-        updateResult.style.color = "var(--accent-green)";
-      }
+      const manifest = chrome.runtime.getManifest();
+      const display = /^(\d+(?:\.\d+){1,2})(-beta(?:\.\d+)?)?$/.exec(manifest.version_name || "");
+      const installed = display?.[1] || manifest.version;
+      const installedLabel = display?.[0] || installed;
+      const published = match[1];
+      const order = compareVersions(installed, published) || (display?.[2] ? -1 : 0);
+      setUpdateResult(() => {
+        const status = order < 0
+          ? popupMessage("popup.updateAvailable", undefined, "Update available")
+          : order > 0
+            ? popupMessage("popup.installedVersionIsNewerThanThePublicRelease", undefined, "Installed version is newer than the public release")
+            : popupMessage("popup.installedVersionMatchesThePublicRelease", undefined, "Installed version matches the public release");
+        const link = document.createElement("a");
+        link.href = `${FORK_RELEASES_URL}/tag/${tag}`;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        setPopupMessage(link, "popup.viewPublicRelease", undefined, "View public release");
+        updateResult.replaceChildren(
+          document.createTextNode(status + " · " + popupMessage("popup.installedAndPublicVersions", { installed: installedLabel, published }, `Installed v${installedLabel} / Public v${published}`)),
+          document.createElement("br"),
+          link
+        );
+        updateResult.style.color = order < 0 ? "var(--accent-orange)" : "var(--text-dim)";
+      });
     } catch (e) {
-      console.log("[COR3 Helper] Check for updates error:", e);
       cor3LogError("popup.js", e, { action: "checkForUpdates" });
-      updateResult.textContent = t("Could not check for updates. Check your connection.", "\u65E0\u6CD5\u68C0\u67E5\u66F4\u65B0\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u8FDE\u63A5\u3002");
-      updateResult.style.color = "var(--accent-red)";
+      showUpdateMessage("popup.releaseUnconfirmed", "Could not verify the public release. Try again later.", "var(--accent-red)");
+    } finally {
+      checkUpdateBtn.disabled = false;
     }
   });
   async function displayVersionInfo(retryCount) {
@@ -7132,13 +6945,23 @@
         console.log("[COR3 Helper] Could not get version fallbacks:", e);
       }
     }
-    let parts = [`${t("Extension", "\u6269\u5C55")}: v${extVersionName} <span style="color:var(--accent-cyan);">(${FORK_DISPLAY_NAME})</span>`];
-    if (finalWebVersion) parts.push(`${t("Web", "\u7F51\u9875")}: ${finalWebVersion}`);
-    if (finalSystemVersion) parts.push(`${t("System", "\u7CFB\u7EDF")}: ${finalSystemVersion}`);
-    if (finalPatchVersion) parts.push(`${t("Patch", "\u8865\u4E01")}: ${finalPatchVersion}`);
-    let html = parts.join(" \xB7 ");
-    html += `<br><span style="font-size:9px;color:var(--text-muted);">${t("Fork", "\u5206\u652F")}: <a href="${FORK_REPO_URL}" target="_blank" style="color:var(--accent-cyan);">${FORK_REPO}</a> \xB7 ${t("Upstream", "\u4E0A\u6E38")}: <a href="${UPSTREAM_URL}" target="_blank" style="color:var(--accent-cyan);">${UPSTREAM_REPO}</a></span>`;
-    _safeSetHtml(versionSection, html);
+    const parts = [];
+    const forkName = _h("span", { style: "color:var(--accent-cyan);" }, `(${FORK_DISPLAY_NAME})`);
+    const versions = [
+      [popupMessage("popup.web", undefined, "Web"), finalWebVersion],
+      [popupMessage("popup.system", undefined, "System"), finalSystemVersion],
+      [popupMessage("popup.patch", undefined, "Patch"), finalPatchVersion]
+    ];
+    for (const [label, value] of versions) {
+      if (typeof value === "string" && value || Number.isFinite(value)) parts.push(` · ${label}: ${value}`);
+    }
+    const linkAttrs = { target: "_blank", rel: "noopener noreferrer", style: "color:var(--accent-cyan);" };
+    versionSection.replaceChildren(
+      document.createTextNode(`${popupMessage("popup.extension", undefined, "Extension")}: v${extVersionName} `), forkName, document.createTextNode(parts.join("")),
+      _h("br"), _h("span", { style: "font-size:9px;color:var(--text-muted);" },
+        popupMessage("popup.fork", undefined, "Fork") + ": ", _h("a", { ...linkAttrs, href: FORK_REPO_URL }, FORK_REPO),
+        " · " + popupMessage("popup.upstream", undefined, "Upstream") + ": ", _h("a", { ...linkAttrs, href: UPSTREAM_URL }, UPSTREAM_REPO))
+    );
     versionSection.style.display = "block";
     if ((!finalWebVersion || !finalSystemVersion || !finalPatchVersion) && retryCount < 5) {
       setTimeout(() => displayVersionInfo(retryCount + 1), 2e3);
@@ -7160,27 +6983,27 @@
       if (webVersion && remote.web) {
         const comparison = compareVersions(webVersion, remote.web);
         if (comparison > 0) {
-          webVersionNotice.textContent = t("\u26A0\uFE0F Game website version is newer than the extension reference", "\u26A0\uFE0F \u6E38\u620F\u7F51\u9875\u7248\u672C\u9AD8\u4E8E\u63D2\u4EF6\u53C2\u8003\u7248\u672C");
+          setPopupMessage(webVersionNotice, "popup.gameWebsiteVersionIsNewerThanTheExtension", undefined, "⚠️ Game website version is newer than the extension reference");
           webVersionNotice.style.display = "block";
-          webVersionData.textContent = t("Detected: " + webVersion + " \xB7 Reference: " + remote.web, "\u68C0\u6D4B\u5230\uFF1A" + webVersion + " \xB7 \u53C2\u8003\u7248\u672C\uFF1A" + remote.web);
+          setPopupMessage(webVersionData, "popup.detectedAndReference", { detected: webVersion, reference: remote.web }, `Detected: ${webVersion} · Reference: ${remote.web}`);
           webVersionData.style.display = "block";
         }
       }
       if (systemVersion && remote.system) {
         const comparison = compareVersions(systemVersion, remote.system);
         if (comparison < 0) {
-          systemVersionNotice.textContent = t("\u26A0\uFE0F Your System version is behind the extension reference!", "\u26A0\uFE0F \u4F60\u7684 System \u8FDB\u5EA6\u4F4E\u4E8E\u63D2\u4EF6\u53C2\u8003\u7248\u672C\uFF01");
+          setPopupMessage(systemVersionNotice, "popup.yourSystemVersionIsBehindTheExtensionReference", undefined, "⚠️ Your System version is behind the extension reference!");
           systemVersionNotice.style.display = "block";
-          systemVersionData.textContent = t("Aim for " + remote.system + " system version!", "\u76EE\u6807\u7CFB\u7EDF\u7248\u672C\uFF1A" + remote.system + "\uFF01");
+          setPopupMessage(systemVersionData, "popup.targetSystemVersion", { reference: remote.system }, `Aim for ${remote.system} system version!`);
           systemVersionData.style.display = "block";
         }
       }
       if (patchVersion && remote.patch && patchVersionNotice && patchVersionData) {
         const comparison = compareVersions(patchVersion, remote.patch);
         if (comparison > 0) {
-          patchVersionNotice.textContent = t("\u26A0\uFE0F Game patch version differs from the extension reference. Check patch notes!", "\u26A0\uFE0F \u6E38\u620F\u8865\u4E01\u7248\u672C\u4E0E\u63D2\u4EF6\u53C2\u8003\u7248\u672C\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u67E5\u770B\u66F4\u65B0\u8BF4\u660E\uFF01");
+          setPopupMessage(patchVersionNotice, "popup.gamePatchVersionDiffersFromTheExtensionReference", undefined, "⚠️ Game patch version differs from the extension reference. Check patch notes!");
           patchVersionNotice.style.display = "block";
-          patchVersionData.textContent = t("Detected: " + patchVersion + " \xB7 Reference: " + remote.patch, "\u68C0\u6D4B\u5230\uFF1A" + patchVersion + " \xB7 \u53C2\u8003\u7248\u672C\uFF1A" + remote.patch);
+          setPopupMessage(patchVersionData, "popup.detectedAndReference", { detected: patchVersion, reference: remote.patch }, `Detected: ${patchVersion} · Reference: ${remote.patch}`);
           patchVersionData.style.display = "block";
         }
       }
@@ -7202,24 +7025,13 @@
   var refreshExpeditionsBtn = document.getElementById("refreshExpeditionsBtn");
   var inventoryContainer2 = document.getElementById("inventoryContainer");
   var spaceInfo2 = document.getElementById("spaceInfo");
-  var expeditionInfoContainer2 = document.getElementById("expeditionInfoContainer");
   var isRefreshing = false;
-  refreshExpeditionsBtn.addEventListener("click", () => requestExpeditions());
+  refreshExpeditionsBtn.addEventListener("click", () => void requestExpeditions());
   async function refreshExpeditionsOnly() {
-    expeditionInfoContainer2.replaceChildren(_noData("Loading expedition data..."));
-    await Cor3CenterStore.remove(["expeditionsData", "expeditionDecisions"]);
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestExpeditions" });
-    } catch (e) {
-    }
-    await waitForStorageKey("expeditionsData", 8e3);
-    await loadExpeditions();
-    refreshAllTimestamps();
-    resetExpeditionUpdateTimer();
+    if (!await requestExpeditions()) throw Error("EXPEDITION_REFRESH_UNCONFIRMED");
   }
   async function refreshInventoryOnly() {
-    inventoryContainer2.replaceChildren(_noData("Requesting inventory..."));
+    inventoryContainer2.replaceChildren(_noData(["popup.requestingInventory", "Requesting inventory..."]));
     spaceInfo2.textContent = "-- / --";
     try {
       const tab = await getCor3Tab();
@@ -7288,12 +7100,6 @@
       cor3LogError("popup.js", error, { action: "refreshStep-" + name });
     }
   }
-  function resetExpeditionUpdateTimer() {
-    const now = Date.now();
-    Cor3CenterStore.set({ expeditionsDataUpdatedAt: now });
-    console.log("[COR3 Helper] Expedition update timer reset");
-  }
-
   // src/popup/auto-refresh.js
   async function sendAutoRefreshToContent2() {
     const tab = await getCor3Tab();
@@ -7312,49 +7118,61 @@
   function checkAutoRefreshFromPopup() {
   }
   var { marketContainer: marketContainer2, darkMarketContainer: darkMarketContainer2, soyuzMarketContainer: soyuzMarketContainer2, usolMarketContainer: usolMarketContainer2 } = getMarketContainers();
-  setInterval(() => {
-    updateDailyTimer();
-    if (state.coreNextJobsResetAt) {
-      const homeResetEl = marketContainer2.querySelector(".home-reset-timer");
-      if (homeResetEl) {
-        homeResetEl.textContent = `\u23F3 Jobs Reset: ${formatTimeRemaining(state.coreNextJobsResetAt)}`;
-      }
-    }
-    if (state.bmiNextJobsResetAt) {
-      const darkResetEl = darkMarketContainer2.querySelector(".dark-reset-timer");
-      if (darkResetEl) {
-        darkResetEl.textContent = `\u23F3 Jobs Reset: ${formatTimeRemaining(state.bmiNextJobsResetAt)}`;
-      }
-    }
-    if (state.soyuzNextJobsResetAt) {
-      const soyuzResetEl = soyuzMarketContainer2.querySelector(".soyuz-reset-timer");
-      if (soyuzResetEl) {
-        soyuzResetEl.textContent = `\u23F3 Jobs Reset: ${formatTimeRemaining(state.soyuzNextJobsResetAt)}`;
-      }
-    }
-    if (state.usolNextJobsResetAt) {
-      const usolResetEl = usolMarketContainer2.querySelector(".usol-reset-timer");
-      if (usolResetEl) {
-        usolResetEl.textContent = `\u23F3 Jobs Reset: ${formatTimeRemaining(state.usolNextJobsResetAt)}`;
-      }
+  function updatePopupCountdowns() {
+    if (document.hidden) return;
+    const now = Date.now();
+    const readings = new Map();
+    const remaining = deadline => {
+      if (!readings.has(deadline)) readings.set(deadline, formatTimeRemaining(deadline, now));
+      return readings.get(deadline);
+    };
+    const visible = element => element && !element.closest(".expandable-body:not(.open)");
+    const setReset = (element, deadline) => {
+      if (!visible(element) || !deadline) return;
+      const countdown = remaining(deadline);
+      setPopupMessage(element, "popup.jobsResetRemaining", { remaining: countdown }, `⏳ Jobs Reset: ${countdown}`);
+    };
+    updateDailyTimer(now);
+    for (const [container, selector, deadline] of [
+      [marketContainer2, ".home-reset-timer", state.coreNextJobsResetAt],
+      [darkMarketContainer2, ".dark-reset-timer", state.bmiNextJobsResetAt],
+      [soyuzMarketContainer2, ".soyuz-reset-timer", state.soyuzNextJobsResetAt],
+      [usolMarketContainer2, ".usol-reset-timer", state.usolNextJobsResetAt]
+    ]) {
+      if (visible(container) && deadline) setReset(container.querySelector(selector), deadline);
     }
     document.querySelectorAll(".exp-timer").forEach((el) => {
-      const expId = el.dataset.expId;
-      const endTime = state.expeditionEndTimes[expId];
-      if (endTime) el.textContent = formatTimeRemaining(endTime);
+      if (!visible(el)) return;
+      const endTime = state.expeditionEndTimes[el.dataset.expId];
+      if (endTime) setClockText(el, remaining(endTime));
     });
-    document.querySelectorAll(".auto-jobs-reset-timer").forEach((el) => {
-      const resetAt = el.dataset.resetAt;
-      if (resetAt) el.textContent = "\u23F3 Jobs Reset: " + formatTimeRemaining(resetAt);
-    });
-    updatePinnedTimerValues();
+    document.querySelectorAll(".auto-jobs-reset-timer").forEach(el => setReset(el, el.dataset.resetAt));
+    updatePinnedTimerValues(now, remaining);
+    expeditionRetryClock?.(now);
+    if (inventorySectionBody.classList.contains("open")) specialistClock?.(now);
+  }
+  setInterval(() => {
+    updatePopupCountdowns();
     checkAutoRefreshFromPopup();
   }, 1e3);
-  setInterval(() => refreshAllTimestamps(), 3e4);
+  setInterval(() => {
+    if (!document.hidden) refreshAllTimestamps();
+  }, 3e4);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      expeditionWarningRevision++;
+      renderExpeditionWarning();
+      return;
+    }
+    updatePopupCountdowns();
+    refreshAllTimestamps();
+    observeCenterRead(loadExpeditionWarning());
+  });
 
   // src/popup/storage-listeners.js
   Cor3CenterStore.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    expeditionWarningChanged(changes.expeditionLaunchError);
     if (changes.expeditionsData) {
       observeCenterRead(loadExpeditions());
       refreshAllTimestamps();

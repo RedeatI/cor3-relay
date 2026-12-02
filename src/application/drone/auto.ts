@@ -76,8 +76,9 @@ export class DroneAutoService {
             if (option) {
                 let missionId = event.value.missionId;
                 if (!missionId) {
-                    const view = await this.drone.view();
-                    if (view.ok) missionId = view.value.activeMissionId ?? '';
+                    const view = await this.drone.view({ allowCached: false });
+                    if (!view.ok) return view;
+                    missionId = view.value.activeMissionId ?? '';
                 }
                 const resolved = await this.drone.resolve(event.value.eventId, option.id, missionId || undefined);
                 return resolved.ok
@@ -85,7 +86,7 @@ export class DroneAutoService {
                     : { ok: false, error: resolved.error };
             }
         }
-        const view = await this.drone.view();
+        const view = await this.drone.view({ allowCached: false });
         if (!view.ok) return view;
         const state = view.value;
         this.trace?.('Drone state', {
@@ -130,6 +131,9 @@ export class DroneAutoService {
             }
         }
 
+        if (!settings.autoSendEnabled) {
+            return ok({ status: 'idle', message: 'Automatic drone dispatch is disabled', missionId: null });
+        }
         const targetLocation = settings.targetLocationConfigId ?? null;
         const targetMission = settings.targetMissionConfigId ?? null;
         let mission: DroneMission | null;

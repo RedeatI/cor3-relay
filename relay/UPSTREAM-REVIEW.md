@@ -1,3 +1,57 @@
+# Community feature review for Relay 2.3.34
+
+| Feature reviewed | Relay outcome |
+| --- | --- |
+| Companion market equipment preview | The toolbar market item details compare the lot with the current account's loadout cache. Software shows spare capacity and demand ranges. Hardware shows estimated usage against replacement capacity. Incomplete figures stay unknown. Only opening a supported item's details reads the cache. |
+| Companion expedition probabilities, market countdown, and lightweight rendering | The runtime has no verified whole-expedition probabilities. Relay already uses reported market deadlines and confirmed refresh receipts for catch-up. Existing cosmetic toggles already cover backgrounds and map fog. Game-wide style overrides need evidence that they improve performance and preserve timed UI. |
+| Nightingale13 minimum retained quantities | C3 accepts account-scoped keep rules keyed by the full item name. Sale candidates retain the existing single-stack quantity and value limits and the warehouse placement check. An item can be sold only if its sale leaves the minimum across all matching stacks. |
+| Nightingale13 and Azd325 equipment planners | The C3 preset section can request a bounded, read-only suggestion for a supported role in current owned inventory. It uses Relay's optimizer and verifies the proposed steps through the existing preset planner. Saved presets still cover applying and restoring a chosen kit. |
+| UnSpoty module lifecycle and logs | Status can filter recent events by module without a new game request or additional log writes. Writes still go through Relay's bounded log and shared queue. |
+| SaltApocalypse expedition reserve and preparation timer | The ordinary and smart mercenary modes now check that the reserve survives the verified charge. Relay uses its existing admission and final transport boundary, with no added delay before dispatch. |
+| huoyan1231 partial status, retry, and forced reload | A transient Status read failure retains last verified settings or cache for the same page, with a stale marker. Live queue state stays unconfirmed. Mercenary configuration or endpoint timeouts accompanied by an explicit not-sent receipt can schedule one earlier list read within the normal check interval. Active work and unknown dispatch results keep their existing protection. |
+| Melaviryas mail and warehouse handling | Relay already preserves unresolved mail and correlates the claim and sale replies. The new quantity rule adds a narrower inventory protection to the existing warehouse geometry. |
+| RecepDev drone economics, Firefox/Windows/Android variants, and language forks | Estimated repair expense needs verified attribution to be useful as net proceeds. Extra platform ports and new localization catalogs do not change the functionality of the current targets. |
+
+Sources reviewed include [Companion market previews](https://github.com/nvanderwaal/cor3-companion/blob/e02b4f8035ee4bb3d457027126534563c6e1aea2/src/helpers/loadout/loadout.js),
+[Nightingale13 inventory protection](https://github.com/Nightingale13/cor3-helper/blob/v1.8.2/src/shared/inventory-protection.js),
+[UnSpoty logging](https://github.com/UnSpoty/cor3-helper-auto-job-solver/blob/main/src/core/logger.js),
+[Salta dispatch](https://github.com/SaltApocalypse/cor3-helper/blob/v2/src/contexts/background/automation/expedition-launch.ts),
+[huoyan1231 workspace reads](https://github.com/huoyan1231/cor3-helper-v2/blob/v2.5.16/src/application/workspace/bootstrap-service.ts),
+[Melaviryas mail selection](https://github.com/Melaviryas/cor3-helper/blob/main/src/shared/expedition-mail-policy.js),
+[RecepDev drone accounting](https://github.com/RecepDev/cor3-helper-birlesik/blob/main/src/popup/drone-ekonomi.js),
+and [Azd325 loadout calculations](https://github.com/Azd325/coregg-solver/blob/main/public/loadout.js).
+
+# Upstream UI review for Relay 2.3.25
+
+Checked SaltApocalypse [v2.0.15-salta](https://github.com/SaltApocalypse/cor3-helper/releases/tag/v2.0.15-salta)
+and the current [v2 head](https://github.com/SaltApocalypse/cor3-helper/commit/ba680d18211bbe56b87311688fc67c11a8f945e3).
+Adapted the market [reputation presentation](https://github.com/SaltApocalypse/cor3-helper/blob/ba680d18211bbe56b87311688fc67c11a8f945e3/src/ui/pages/ProgressPage.tsx)
+and [faction mapping](https://github.com/SaltApocalypse/cor3-helper/blob/ba680d18211bbe56b87311688fc67c11a8f945e3/src/ui/market-icons.ts)
+to C3's layout. Its icon assets are already included in the Relay package.
+The [bounded history layout](https://github.com/SaltApocalypse/cor3-helper/commit/ca1cd1a9afca14559ef0ff8b29f8a559f215c7cc)
+informed the keyboard-accessible history viewport.
+
+# Upstream review for Relay 2.3.13
+
+Compared the installed Relay 2.3.12 with SaltApocalypse
+[v2.0.15-salta](https://github.com/SaltApocalypse/cor3-helper/releases/tag/v2.0.15-salta)
+(`530f4d3`), the `v2` tip (`ba680d1`), and the community fork
+[v2.5.16](https://github.com/huoyan1231/cor3-helper-v2/releases/tag/v2.5.16)
+(`2605417`).
+
+- Adapted the published-release check from `4ab6844` to Relay's own release
+  channel. The existing check button shows the installed and published versions.
+- Adapted the section preference behavior from the community fork
+  (`238320b`, `d5d7f35`, `8525f17`, `5c2fa8a`). C3 restores only the
+  current tab's open sections using session storage. Game settings use the
+  existing account-scoped store.
+- The credit-floor policy in `49c323a` uses the balance after payment. Relay's
+  existing slider describes a pause below the current balance. This update
+  surfaces the existing retry deadline in Operations.
+- The game-tab restriction in `c7d6c7b` already exists in Relay's binding
+  runtime. The warehouse, expedition policy, and typed lifecycle changes use
+  their upstream contracts and need separate compatibility testing.
+
 # Relay 2.3.1 upstream adaptations
 
 The review compared SaltApocalypse v2.0.7-salta (already integrated below)

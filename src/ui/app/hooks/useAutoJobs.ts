@@ -116,12 +116,14 @@ export function useAutoJobs(portal: PopupPortal, deps: AutoJobsDeps): AutoJobsSt
         if (autoDismissCountdown === null) return;
         if (autoDismissCountdown <= 0) {
             setAutoDismissCountdown(null);
-            void runAutoDismissNow();
+            void portal.getSettings().then((status) => {
+                if (status.ok && status.value.autoDismissFailedJobsEnabled) return runAutoDismissNow();
+            }).catch(() => {});
             return;
         }
         const timer = setTimeout(() => setAutoDismissCountdown((value) => value === null ? null : value - 1), 1000);
         return () => clearTimeout(timer);
-    }, [autoDismissCountdown, runAutoDismissNow]);
+    }, [autoDismissCountdown, portal, runAutoDismissNow]);
 
     usePolling(loadSnapshot, 1000, { enabled: autoJobs?.running ?? false, immediate: false });
 

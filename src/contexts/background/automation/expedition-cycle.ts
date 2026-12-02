@@ -23,15 +23,15 @@ export class ExpeditionCycle {
 
     async run(): Promise<void> {
         if (this.state.running) return;
-        this.state.running = true;
         const owner = `auto-expedition:${crypto.randomUUID()}`;
-        const lease = await this.deps.state.acquireLease('auto-expedition', owner, 10 * 60_000);
-        if (!lease) {
-            this.state.running = false;
-            this.deps.logger.info('auto-expedition', 'Auto Expedition skipped: lease held by another worker');
-            return;
-        }
+        this.state.running = true;
+        let lease = false;
         try {
+            lease = await this.deps.state.acquireLease('auto-expedition', owner, 10 * 60_000);
+            if (!lease) {
+                this.deps.logger.info('auto-expedition', 'Auto Expedition skipped: lease held by another worker');
+                return;
+            }
             const current = await this.deps.settings.get();
             if (!current.autoExpeditionEnabled || current.helperMode) return;
             const storedExpedition = await this.deps.state.get('auto-expedition');
@@ -351,9 +351,11 @@ export class ExpeditionCycle {
             });
         } finally {
             this.state.running = false;
-            await this.deps.state.releaseLease('auto-expedition', owner);
-            if (expeditionConnectionError(this.state.last?.error)) {
-                this.deps.scheduler.create(AUTO_EXPEDITION_RETRY_ALARM, { when: this.deps.clock.now() + AUTO_EXPEDITION_CONNECTION_RETRY_MS });
+            if (lease) {
+                await this.deps.state.releaseLease('auto-expedition', owner);
+                if (expeditionConnectionError(this.state.last?.error)) {
+                    this.deps.scheduler.create(AUTO_EXPEDITION_RETRY_ALARM, { when: this.deps.clock.now() + AUTO_EXPEDITION_CONNECTION_RETRY_MS });
+                }
             }
         }
     }

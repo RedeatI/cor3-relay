@@ -1,22 +1,38 @@
 /* Ordinary in-page UI backed by isolated extension code. Mutation requires a trusted click. */
 (() => {'use strict';
+ function c3Copy(id,fallback,values){
+  const localized=globalThis.Cor3UiLanguage?.message?.(id,values);
+  if(typeof localized==='string'&&localized!==id)return localized;
+  return values?fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,key)=>Object.hasOwn(values,key)?String(values[key]):token):fallback;
+ }
+
  function createInlineChoice(control,list,beforeOpen=()=>{}){
-  const label=control.getAttribute('aria-label')||'',doc=control.ownerDocument;
+  const label=control.getAttribute('aria-label')||'',labelKey=control.getAttribute('data-i18n-aria-label-key'),doc=control.ownerDocument;
   let rows=[],signature='',renderedSignature='',renderCount=0;
   const disabled=()=>control.disabled||control.closest('fieldset')?.disabled===true;
   function close(){list.hidden=true;control.setAttribute('aria-expanded','false');}
   function sync(){
    const selected=rows.find(x=>x.value===control.value);
    if(!selected)control.value=rows[0]?.value||'';
-   const text=rows.find(x=>x.value===control.value)?.label||label;
-   if(globalThis.Cor3UiLanguage?.setText)globalThis.Cor3UiLanguage.setText(control,text);else if(control.textContent!==text)control.textContent=text;
-   if(control.dataset.value!==control.value)control.dataset.value=control.value;const aria=globalThis.Cor3UiLanguage?.text?.(label+'：'+text)||label+'：'+text;if(control.getAttribute('aria-label')!==aria)control.setAttribute('aria-label',aria);
+   const baseLabel=labelKey?c3Copy(labelKey,label):label;
+   const text=rows.find(x=>x.value===control.value)?.label||baseLabel;
+   if(control.textContent!==text)control.textContent=text;
+   if(control.dataset.value!==control.value)control.dataset.value=control.value;
+   const values={label:baseLabel,value:text},language=globalThis.Cor3UiLanguage;
+   if(language?.setMessageAttribute)language.setMessageAttribute(control,'aria-label','c3.choice.caption',values);
+   else{
+    const aria=c3Copy('c3.choice.caption','{label}：{value}',values);
+    if(control.getAttribute('aria-label')!==aria)control.setAttribute('aria-label',aria);
+   }
    if(!list.hidden)for(const option of list.children){const pressed=String(option.value===control.value);if(option.getAttribute?.('aria-pressed')!==pressed)option.setAttribute('aria-pressed',pressed);}
    if(disabled())close();
   }
   function renderOptions(){if(renderedSignature===signature)return;const scroll=list.scrollTop;list.replaceChildren();++renderCount;for(const row of rows){const option=doc.createElement('button');option.type='button';option.className='choice-option';option.dataset.choiceOption='';option.dataset.value=row.value;option.value=row.value;option.textContent=row.label;list.append(option);}list.scrollTop=scroll;renderedSignature=signature;}
   function set(items,empty){
-   const next=[...(empty?[{value:'',label:empty}]:[]),...items.map(item=>({value:String(item.id),label:item.name+(item.category?' · '+item.category:'')+(item.installed?'（已安装）':'')}))];
+   const next=[...(empty?[{value:'',label:empty}]:[]),...items.map(item=>{
+    const name=item.name+(item.category?' · '+item.category:'');
+    return {value:String(item.id),label:item.installed?c3Copy('c3.choice.installed','{name}（已安装）',{name}):name};
+   })];
    const key=JSON.stringify(next);
    if(key!==signature){
     signature=key;rows=next;renderedSignature='';if(list.hidden)list.replaceChildren();else renderOptions();
@@ -30,7 +46,9 @@
    const changed=control.value!==option.value;control.value=option.value;sync();close();
    if(changed)control.dispatchEvent(new Event('change',{bubbles:true}));
   });
-  for(const node of [control,list])node.addEventListener('keydown',event=>{if(event.key==='Escape'){close();event.preventDefault();event.stopPropagation();}});
+  for(const node of [control,list])node.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&!list.hidden){close();event.preventDefault();event.stopPropagation();}
+  });
   close();return Object.freeze({set,sync,close,isOpen:()=>!list.hidden,renderCount:()=>renderCount});
  }
 
@@ -56,60 +74,416 @@
   return {read,invalidate(){active=null;}};
  }
 
+ function rememberSections(sections, storage){
+  const key='cor3.relay.ui.sections';
+  let saved={};
+  try{saved=JSON.parse(storage().getItem(key)||'null')||{};}catch{}
+  const choices=Object.create(null);
+  for(const section of sections){
+   if(Object.hasOwn(saved,section.id)&&typeof saved[section.id]==='boolean')section.open=saved[section.id];
+   choices[section.id]=section.open;
+   section.addEventListener('toggle',()=>{
+    if(choices[section.id]===section.open)return;
+    choices[section.id]=section.open;
+    try{storage().setItem(key,JSON.stringify(choices));}catch{}
+   });
+  }
+ }
+
  if(window.top!==window||!document.body||document.getElementById('cor3-helper-controls'))return;
  const shell=globalThis.Cor3HelperUi;if(!shell)return;
  const host=document.createElement('div');host.id='cor3-helper-controls';
  host.style.cssText='display:block';
  const shadow=host.attachShadow({mode:'open'});
  shadow.innerHTML=`<style>
- :host{all:initial;display:block;min-width:0;max-width:100%;overflow-wrap:anywhere;container-type:inline-size;color-scheme:dark;font:12px/1.5 system-ui,sans-serif;color:#d7eef2}*{box-sizing:border-box}button,input,select{font:inherit;color:inherit;background:#16252c;border:1px solid #47717d;border-radius:4px}button{padding:5px 9px;cursor:pointer}button:hover{background:#243b45}button:disabled,input:disabled,select:disabled{opacity:.5;cursor:default}section{position:relative;width:100%;padding:0;background:transparent}#open,header{display:none}.primary{width:100%;background:#83cbd9;color:#04151e;font-weight:700;border-color:#83cbd9;padding:8px}.task-grid{display:grid;grid-template-columns:1fr 1fr;gap:3px 10px}.task-grid label{margin:2px 0;font-size:11px}progress{width:100%;height:5px;accent-color:#83cbd9}.market-times{font-size:11px}.market-times div{display:flex;justify-content:space-between;border-bottom:1px solid #294650;padding:3px 0}.row.end{justify-content:flex-end}.row.end button{padding:3px 8px}section[hidden]{display:none}header,.row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:8px}h2{font-size:14px;margin:0}p{margin:7px 0}details{border-top:1px solid #304650;margin-top:10px;padding-top:8px}summary{font-weight:600;cursor:pointer;color:#8dd6e4}label{display:block;margin:7px 0}label.check{display:flex;align-items:center;gap:6px}input[type=number],select{min-width:0;max-width:100%;width:100%;padding:5px}input[type=checkbox]{accent-color:#55d995}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 ui-monospace,monospace;margin:7px 0;color:#b5cbd2}.equipment-info{margin:8px 0 10px;min-width:0}.equipment-info>small{display:block;margin:4px 0}.equipment-state{font-size:11px;color:#8dd6e4}.equipment-stats{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;margin:6px 0}.equipment-stats th,.equipment-stats td{padding:6px 5px;border-bottom:1px solid #294650;overflow-wrap:anywhere;text-align:right;font-variant-numeric:tabular-nums}.equipment-stats th:first-child,.equipment-stats td:first-child{width:44%;text-align:left}.equipment-stats th{font-weight:500;color:#92b8c4;background:#14262e}.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.status{padding:7px;background:#192b34;border-radius:4px}.notice{color:#f1ca7a;min-height:18px}small{color:#93aeb9}fieldset{border:0;padding:0;margin:0;min-width:0}legend{font-weight:600;color:#b5dce6;margin-top:8px}
- .choice-trigger{width:100%;padding:6px 8px;text-align:left;white-space:normal}.choice-trigger::after{content:' ▾';float:right;color:#8dd6e4}.choice-list{max-height:min(260px,38vh);overflow-y:auto;border:1px solid #47717d;border-radius:4px;background:#101f27;padding:0;margin-top:3px}.choice-list[hidden]{display:none}.choice-option{display:block;width:100%;text-align:left;white-space:normal;padding:8px;border:0;border-bottom:1px solid #29434d;border-radius:0}.choice-option:last-child{border-bottom:0}.type-filter{display:flex;gap:0;margin:5px 0}.type-filter:empty{display:none}.type-filter button{flex:1;min-width:0;border-radius:0;padding:4px 2px;font-size:11px}.type-filter button:first-child{border-radius:3px 0 0 3px}.type-filter button:last-child{border-radius:0 3px 3px 0}.type-filter button[aria-pressed=true]{background:#28515f;color:#c2edf4}.choice-option[aria-pressed=true]{background:#28515f;color:#b8edf4}.choice-option:focus-visible,.choice-trigger:focus-visible{outline:2px solid #8dd6e4;outline-offset:-2px}
- .choice-trigger{padding:8px 10px;background:#10212a;border-color:#416571}.choice-trigger[aria-expanded=true]{background:#18343e;border-color:#83cbd9}.choice-trigger[aria-expanded=true]::after{content:'▴'}.choice-list{border-color:#416571}.choice-option{border-left:3px solid transparent;padding:8px 9px}.choice-option:hover{background:#1b3540}.choice-option[aria-pressed=true]{background:#244956;border-left-color:#83cbd9;color:#d5f3f6}.type-filter{margin:6px 0}.type-filter button{min-height:28px;padding:4px 3px;background:#10212a}.type-filter button+button{margin-left:-1px}.type-filter button[aria-pressed=true]{position:relative;background:#2a5a68;border-color:#72bccb;color:#e1faff;font-weight:600}.equipment-actions{display:flex;justify-content:flex-end;gap:6px;margin:7px 0 10px}.equipment-actions:has(button:not([hidden])){min-height:28px}.equipment-state{color:#93aeb9}.equipment-state.installed{color:#9bd0ba}.hardware-comparison td:last-child{color:#b5e8f1}
- @container (max-width:300px){.type-filter button{font-size:10px;padding:4px 1px}.grid,.task-grid{grid-template-columns:1fr}.market-times div{flex-wrap:wrap;gap:0 6px}}
+ :host{
+  all:initial;display:block;min-width:0;max-width:100%;overflow-wrap:anywhere;
+  container-type:inline-size;color-scheme:dark;color:#dcecf0;font:12px/1.45 var(--c3-ui-font,system-ui,sans-serif);
+  --muted:#a5bdc8;--ink:#e4f3f6;--accent:#89d2df;--rule:#2b4651;
+  --input:#142832;--hover:#1b3540;--focus:#a9ecf2;
+  --feedback:130ms ease-out;
+ }
+ *{box-sizing:border-box}
+ [hidden]{display:none!important}
+ section{position:relative;width:100%;min-width:0}
+ p{margin:6px 0}
+ button,input,select{font:inherit;color:inherit}
+ button,input[type=number],select{
+  border:1px solid #395763;background:var(--input);border-radius:8px;
+ }
+ button{padding:6px 10px;cursor:pointer;transition:background-color var(--feedback),border-color var(--feedback),color var(--feedback)}
+ button:not(:disabled):hover{background:var(--hover);border-color:#63919e}
+ button:disabled,input:disabled,select:disabled{opacity:.55;cursor:default}
+ button:focus-visible,input:focus-visible,details>summary:focus-visible{
+  outline:2px solid var(--focus);outline-offset:2px
+ }
+ label{display:block;margin:6px 0}
+ label.check{display:flex;align-items:center;gap:7px}
+ input[type=number],select{min-width:0;max-width:100%;width:100%;padding:6px 7px}
+ input[type=checkbox]{accent-color:#88d6db}
+ small{color:var(--muted)}
+ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 ui-monospace,monospace;margin:6px 0;color:#b5cbd2}
+ fieldset{border:0;padding:0;margin:0;min-width:0}
+ legend{font-weight:600;color:#b5dce6;margin-top:8px}
+ details{border-top:1px solid var(--rule);margin-top:9px;padding-top:7px}
+ summary{font-weight:620;cursor:pointer;color:#a7d8e4}
+ .grid,.task-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 9px}
+ .task-grid{gap:0 9px}
+ .task-grid .task-type{
+  margin:0;padding:5px 3px;min-height:28px;border-bottom:1px solid #253d48;font-size:11px
+ }
+ .task-grid .task-type:hover{color:var(--accent)}
+ .task-grid .task-type input{flex:none;margin:0}
+ .task-grid .task-type span{min-width:0}
+ .equipment-info>small{display:block;margin:4px 0}
+ .equipment-stats{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px;margin:6px 0}
+ .equipment-stats th,.equipment-stats td{
+  padding:6px 5px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;text-align:right;font-variant-numeric:tabular-nums
+ }
+ .equipment-stats th:first-child,.equipment-stats td:first-child{width:44%;text-align:left}
+ .equipment-stats thead th{font-weight:600;color:#a5c7d1}
+ .equipment-stats tbody tr:last-child td{border-bottom:0}
+ .equipment-state{font-size:11px;color:var(--muted)}
+ .equipment-state.installed{color:#a9dfc5}
+ .hardware-comparison :is(th,td):last-child{color:#b5e8f1}
+ .choice-trigger{
+  display:flex;justify-content:space-between;align-items:center;gap:7px;min-width:0;width:100%;min-height:32px;
+  padding:6px 9px;text-align:start;white-space:normal;overflow-wrap:anywhere
+ }
+ .choice-trigger[aria-expanded=true]{background:var(--hover);border-color:#73bac9}
+ .choice-list{max-height:min(250px,38vh);overflow-y:auto;border:1px solid var(--rule);border-radius:11px;background:#0d1f29;padding:3px}
+ .choice-option{display:block;width:100%;text-align:start;white-space:normal;overflow-wrap:anywhere;min-height:29px;padding:5px 8px;border:0;background:transparent}
+ .choice-option[aria-pressed=true]{background:#254653;color:#d2f2f4}
+ .choice-option:focus-visible,.choice-trigger:focus-visible{outline-offset:-2px}
+ .type-filter{display:flex;gap:4px;margin:5px 0}
+ .type-filter:empty{display:none}
 
- #identity{border:1px solid #2f4b58;border-inline-start:2px solid #75c9d8;padding:8px 10px;background:#132731}
- #threeState{color:#abdce5}
- #queue,#cache,#logs{padding:7px 8px;border-radius:4px;background:#091720;border:1px solid #233a45}
- .operation-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:5px}
- .operation-actions button{min-width:0;min-height:36px;padding:6px 4px;line-height:1.35;text-align:center;text-wrap:balance;overflow-wrap:anywhere}
- .operation-actions button:focus-visible{outline:2px solid #a1e6ef;outline-offset:-3px}
- #jobProgress:not(:empty),#autoMarketState:not(:empty){color:#c5e1e9}
- #jobBar{display:block;margin:9px 0;border-radius:3px;overflow:hidden}
- #jobBar[hidden]{display:none}
- #jobResults p{padding:6px 8px;margin:3px 0;background:#12252e;border-radius:4px}
- .market-times div:nth-child(odd){background:#142630}
- .market-times div{padding-inline:7px}
- .loadout{margin-top:14px}
+ .c3-context{display:grid;gap:2px;margin:0 0 9px;padding:3px 4px 8px;border-bottom:1px solid var(--rule)}
+ .c3-context p,.c3-context pre{margin:0}
+ #identity{color:var(--ink);font-weight:650}
+ #threeState,#queue{color:var(--muted);font:inherit;font-size:11px}
+ #queue[data-tone=wait]{color:#f1ce94}
+ #notice:not(:empty){padding:7px 9px;margin:0 0 8px;border-inline-start:2px solid #b5874d;border-radius:0 8px 8px 0;background:#2a231a;color:#f1ce94}
+ .job-card{
+  --task-accent:#8fd8e5;--task-edge:#416476;--task-shadow:#253d52;
+  padding:10px 11px;margin:0 0 10px;border:1px solid var(--task-edge);border-inline-start:3px solid var(--task-accent);
+  border-radius:5px 13px 13px 5px;
+  background:radial-gradient(ellipse at 100% 0%,var(--task-shadow) 0%,transparent 74%),#111f2c;
+ }
+ .job-card[data-phase=active]{--task-accent:#83e1d0;--task-edge:#406e70;--task-shadow:#1d4a4e}
+ .job-card[data-phase=review]{--task-accent:#e2b77a;--task-edge:#69543f;--task-shadow:#44352d}
+ .job-card h2{
+  display:flex;align-items:center;gap:6px;font-size:15px;font-weight:690;letter-spacing:-.016em;
+  margin:0;color:#f0f8fc;
+ }
+ .job-card h2::before{
+  content:'';flex:0 0 14px;height:12px;border:1px solid var(--task-accent);border-radius:3px;
+  background:linear-gradient(var(--task-accent),var(--task-accent)) center 35%/6px 1px no-repeat,
+   linear-gradient(var(--task-accent),var(--task-accent)) center 65%/6px 1px no-repeat;
+ }
+ #jobProgress{margin:3px 0 8px;color:#c0d5df;font-size:12px;font-variant-numeric:tabular-nums}
+ #jobBar{display:block;width:100%;height:5px;margin:0 0 8px;border:0;border-radius:8px;overflow:hidden;background:#2b4657;appearance:none}
+ #jobBar::-webkit-progress-bar{background:#2b4657}
+ #jobBar::-webkit-progress-value{background:var(--task-accent);border-radius:8px}
+ #jobBar::-moz-progress-bar{background:var(--task-accent);border-radius:8px}
+ .job-actions{display:flex;justify-content:flex-end;gap:7px}
+ .job-actions button{min-height:32px;border-radius:7px}
+ .job-actions .primary{
+  width:100%;background:linear-gradient(155deg,#a3e4ec,#74becf);
+  color:#081e2b;font-weight:740;border-color:transparent;padding:6px 10px;
+ }
+ .job-actions .primary:disabled{opacity:1;color:#b3cbd6;background:#264351;border-color:#385763}
+ #runJobs:not(:disabled):hover{background:#b2edf2}
+ #stopJobs{padding-inline:12px;background:#10303e;border-color:#628390;color:#dcf1f4}
+ #runJobsReason{display:block;margin:5px 0 0;line-height:1.4}
+ #runJobsReason:empty,#notice:empty{display:none}
+ #autoMarketState{color:var(--muted);font-size:11px;margin:3px 0 0}
+ .job-schedule{margin:9px 0 7px;padding:8px 0 4px;border-top:1px solid var(--rule)}
+ .job-schedule .check{margin:0;color:var(--ink);font-weight:590}
+ #marketHeading{margin:12px 0 5px;font-size:12px;color:var(--ink);font-weight:670}
+ .market-times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;font-size:11px;font-variant-numeric:tabular-nums}
+ .market-entry{
+  --faction-accent:#94d3e3;
+  min-width:0;display:grid;align-content:start;gap:4px;padding:6px 7px;
+  border:1px solid #2d4959;border-radius:8px;background:#11212d;
+ }
+ .market-entry:nth-child(2){--faction-accent:#c6afe8}
+ .market-entry:nth-child(3){--faction-accent:#eca992}
+ .market-entry:nth-child(4){--faction-accent:#9fbee9}
+ .market-label,.market-reputation{display:flex;align-items:baseline;flex-wrap:wrap;gap:1px 6px}
+ .market-label{align-items:center}
+ .market-icon{width:20px;height:20px;object-fit:contain;flex:none}
+ .market-label strong{color:var(--faction-accent);font:700 11px ui-monospace,Consolas,monospace}
+ .market-flag{color:#e5c595;font-size:10px}
+ .market-flag[data-max]{color:#a7d8c4}
+ .market-reputation{color:#d5e5ec}
+ .market-level,.market-xp{max-width:100%}
+ .market-progress{display:block;width:100%;height:3px;border:0;border-radius:9px;overflow:hidden;background:#2a4050;appearance:none}
+ .market-progress::-webkit-progress-bar{background:#2a4050}
+ .market-progress::-webkit-progress-value{background:var(--faction-accent)}
+ .market-progress::-moz-progress-bar{background:var(--faction-accent)}
+ .market-reset{color:var(--muted);font-size:10px}
+ .task-disclosure,.ops-section{margin:0;padding:0;border-top:1px solid var(--rule)}
+ .task-disclosure>summary,.ops-section>summary{
+  display:flex;align-items:center;gap:8px;list-style:none;min-height:34px;padding:6px 4px;
+  color:var(--ink);border-radius:7px;transition:background-color var(--feedback),color var(--feedback);
+ }
+ .task-disclosure>summary::-webkit-details-marker,.ops-section>summary::-webkit-details-marker{display:none}
+ .task-disclosure>summary::after,.ops-section>summary::after{
+  content:'';flex:none;margin-inline-start:auto;width:6px;height:6px;margin-inline-end:3px;
+  border:solid #81b8c7;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform var(--feedback);
+ }
+ .task-disclosure[open]>summary::after,.ops-section[open]>summary::after{transform:rotate(45deg)}
+ .task-disclosure>summary:hover,.ops-section>summary:hover{background:#172d38}
+ .task-disclosure>div{padding:2px 4px 6px}
+ #jobResults{max-height:min(260px,44vh);overflow:auto;scrollbar-width:thin;scrollbar-color:#456673 transparent}
+ #jobResults:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:6px}
+ #jobResults p{
+  position:relative;margin:0;padding:5px 0 5px 13px;border-bottom:1px solid #223b46;color:#c4dce4;
+  --result-color:#607c89
+ }
+ #jobResults p::before{
+  content:'';position:absolute;inset-block-start:.9em;inset-inline-start:1px;
+  width:5px;height:5px;background:var(--result-color);border-radius:50%;
+ }
+ #jobResults p[data-result=running]{--result-color:#86d9e4}
+ #jobResults p[data-result=done]{--result-color:#8cd1ad}
+ #jobResults p[data-result=failed]{--result-color:#f08a87}
+ #jobResults p:is([data-result=unconfirmed],[data-result=start-unconfirmed],[data-result=unknown]){--result-color:#dfb57c}
+ #jobResults p:last-child{border:0}
+ @media (max-height:380px){
+  :host([data-view=tasks]) #panel:not([hidden]){display:flex;flex-direction:column}
+  :host([data-view=tasks]) #jobsArea:not([hidden]){display:contents}
+  :host([data-view=tasks]) #jobCard{order:-1}
+  :host([data-view=tasks]) #notice{order:-2}
+ }
+ @container (max-width:255px){
+  .market-times{grid-template-columns:1fr}
+ }
+ @container (max-width:300px){.grid,.task-grid{grid-template-columns:1fr}}
+
+ .ops-refresh{
+  min-width:0;margin:0 0 9px;padding:8px;
+  background:linear-gradient(155deg,#162f3a,#101f2a 68%);
+  border:1px solid #2b4956;border-radius:11px;
+ }
+ .ops-refresh h2{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink);margin:0 0 7px}
+ .ops-refresh h2::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,#486976,transparent)}
+ .operation-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:1fr;gap:4px}
+ .operation-actions button{
+  display:grid;grid-template-columns:12px minmax(0,1fr);align-items:center;gap:5px;min-width:0;min-height:35px;
+  padding:5px 6px;border:1px solid #284653;border-radius:7px;background:#142a35;color:#cfe5eb;
+  font-size:11px;line-height:1.3;text-align:start;overflow-wrap:anywhere
+ }
+ .operation-actions button:not(:disabled):hover{background:#1e3a48;border-color:#5d8999}
+ .operation-actions button:focus-visible{outline-offset:-2px}
+ .operation-actions button::before{
+  content:'';height:10px;width:10px;justify-self:center;color:#95cbd9;
+  border:1px solid currentColor;border-radius:2px
+ }
+ .operation-actions #state::before{
+  border-radius:50%;background:radial-gradient(circle,currentColor 0 1.5px,transparent 2px)
+ }
+ .operation-actions [data-refresh=markets]::before{
+  background:linear-gradient(90deg,transparent 41%,currentColor 42% 57%,transparent 58%),
+   linear-gradient(0deg,transparent 41%,currentColor 42% 57%,transparent 58%)
+ }
+ .operation-actions [data-refresh=loadout]::before{box-shadow:inset 0 0 0 2px #142a35,inset 0 0 0 3px currentColor}
+ .operation-actions [data-refresh=expeditions]::before{height:8px;width:8px;transform:rotate(45deg);border-radius:1px}
+ .operation-actions [data-refresh=drone]::before{height:7px;border-inline-width:2px;transform:skewX(-12deg)}
+ .operation-actions [data-refresh=daily]::before{
+  background:linear-gradient(currentColor,currentColor) left 1px top 2px / 6px 1px no-repeat
+ }
+ #autoRead{color:var(--muted);margin:6px 0 0}
+ #autoRead:empty{display:none}
+ #operationsArea .ops-section{
+  --ops-edge:#8ac5d4;
+  margin:0 0 6px;
+  background:linear-gradient(150deg,#172c38,#101f29 76%);
+  border:1px solid #29434f;border-radius:10px;
+ }
+ #operationsArea #mercSection{--ops-edge:#ddbf8e}
+ #operationsArea #droneSection{--ops-edge:#a4cadf}
+ #operationsArea #cacheSection{--ops-edge:#91a6bd}
+ #operationsArea .ops-section>summary{
+  min-height:35px;padding:5px 8px;gap:6px;border-radius:9px;
+ }
+ #operationsArea .ops-section>summary::before{
+  content:'';flex:0 0 11px;height:11px;color:var(--ops-edge);
+  border:1px solid currentColor;border-radius:3px;
+  background:radial-gradient(circle,currentColor 0 1.5px,transparent 2px)
+ }
+ #operationsArea #mercSection>summary::before{width:8px;flex-basis:8px;height:8px;margin-inline:1.5px;transform:rotate(45deg);border-radius:1px}
+ #operationsArea #droneSection>summary::before{height:7px;transform:skewX(-12deg);border-inline-width:2px}
+ #operationsArea #cacheSection>summary::before{
+  background:repeating-linear-gradient(to bottom,transparent 0 2px,currentColor 2px 3px,transparent 3px 5px)
+ }
+ #operationsArea .ops-section[open]>summary{
+  border-radius:9px 9px 0 0;border-bottom:1px solid #335161;background:#1a3340;
+ }
+ #operationsArea .ops-section>summary:focus-visible{outline-offset:-2px}
+ .ops-section-body{min-width:0;padding:7px 8px 8px}
+ .ops-summary-name{flex:1 1 auto;min-width:0;font-weight:665}
+ .ops-saved,.equipment-badge{
+  border-radius:999px;background:#263845;color:#b9cdd6;padding:2px 7px;font-size:10px;font-weight:650;line-height:1.35;
+ }
+ .ops-saved{flex:0 1 auto;max-width:56%;min-width:0;text-align:center}
+ .ops-saved[data-tone=enabled],.equipment-badge{color:#ace0c6;background:#1b3b38}
+ .ops-saved[data-tone=paused]{color:#f3d19c;background:#392e24}
+ .ops-fields{min-width:0;padding:8px 0;border-top:1px solid var(--rule)}
+ .ops-fields h3{margin:0 0 3px;color:#c1dee6;font-size:11px;font-weight:680}
+ .ops-fields .grid{gap:1px 8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ops-fields .grid>.check{min-width:0;margin:2px 0;min-height:25px;align-items:flex-start;line-height:1.35}
+ .ops-fields input[type=checkbox]{flex:none}
+ .ops-fields label:not(.check){min-width:0;color:#bdd0d8}
+ .ops-fields .choice{display:grid;grid-template-columns:minmax(55px,30%) minmax(0,1fr);align-items:center;gap:4px 7px;margin-top:6px}
+ .ops-fields .choice label{margin:0;color:var(--muted)}
+ .ops-fields .choice-list{grid-column:2}
+ .ops-fields.ops-budget .grid{align-items:end}
+ .ops-budget label:not(.check){font-size:11px;line-height:1.4}
+ .ops-budget small{display:block}
+ .ops-budget small:empty{display:none}
+ .ops-budget input[type=number]{min-height:32px;margin-top:4px;color:var(--ink);font-variant-numeric:tabular-nums}
+ .ops-budget input[type=number]:focus-visible{outline-offset:-2px}
+ .ops-main-switch{
+  padding:7px 8px;margin:0 0 5px;font-weight:665;color:var(--ink);
+  border-inline-start:2px solid var(--ops-edge,var(--accent));border-radius:0 6px 6px 0;background:#172f3a
+ }
+ :is(.ops-main-switch,.job-schedule .check,.ops-background .check) input[type=checkbox]{
+  appearance:none;display:inline-flex;align-items:center;flex:none;width:27px;height:16px;margin:0;padding:2px;
+  border:1px solid #6a8592;border-radius:20px;background:#1c343f;cursor:pointer;
+  transition:background-color var(--feedback),border-color var(--feedback)
+ }
+ :is(.ops-main-switch,.job-schedule .check,.ops-background .check) input[type=checkbox]::before{
+  content:'';width:10px;height:10px;border-radius:50%;background:#a9bbc3;transform:translateX(0);transition:transform var(--feedback)
+ }
+ :is(.ops-main-switch,.job-schedule .check,.ops-background .check) input[type=checkbox]:checked:not(:indeterminate){
+  border-color:#8dd3db;background:#8dd3db
+ }
+ :is(.ops-main-switch,.job-schedule .check,.ops-background .check) input[type=checkbox]:checked:not(:indeterminate)::before{
+  background:#173740;transform:translateX(11px)
+ }
+ :is(.ops-main-switch,.job-schedule .check,.ops-background .check) input[type=checkbox]:indeterminate::before{
+  height:2px;transform:translateX(5px);background:#b4c9d0
+ }
+ :is(.ops-main-switch,.job-schedule .check,.ops-background .check) input[type=checkbox]:disabled{cursor:default}
+ .ops-availability{margin:0 0 7px;color:var(--muted);font-size:11px}
+ .ops-form-footer{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px 8px;padding-top:8px;border-top:1px solid var(--rule)}
+ .ops-form-footer button,.equipment-actions button{
+  min-width:0;min-height:31px;padding-inline:12px;border-radius:999px;background:#234653;border-color:#477281;color:#e4f5f7
+ }
+ .ops-form-footer:has(.ops-draft:not(:empty)) button:not(:disabled){background:#91dce6;border-color:transparent;color:#0b2430;font-weight:650}
+ .ops-form-footer:has(.ops-draft:not(:empty)) button:not(:disabled):hover{background:#b2edf2}
+ .ops-draft{min-width:0;flex:1 1 auto;margin:0;color:#f1ca89;line-height:1.35}
+ .ops-draft:empty,.ops-background p:empty{display:none}
+ .ops-background{
+  margin:8px 0;padding:6px 7px 7px;
+  border-block:1px solid #263f4c;background:linear-gradient(90deg,#122632,transparent);
+ }
+ .ops-background label{margin:0 0 3px}
+ .ops-background small,.ops-background p{margin-block:4px 0}
+ .ops-background p:not(:empty){color:#b4d4dd}
+ .reward-keep-fields{padding:1px 5px 4px}
+ .reward-keep-fields label,.reward-keep-fields small{display:block}
+ .reward-keep-fields textarea{
+  display:block;box-sizing:border-box;inline-size:100%;min-block-size:4.8em;resize:vertical;
+  margin-block:6px;padding:6px 8px;border:1px solid #395763;border-radius:8px;
+  color:var(--ink);background:var(--input);font:inherit;line-height:1.45
+ }
+ .reward-keep-fields textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
  .loadout>summary{font-size:13px}
- #loadoutAt{display:block;margin:4px 0 10px}
- .equipment-section{padding:10px 0;border-top:1px solid #263c46}
- .equipment-section h3{color:#bce9f0;font-size:12px;margin:0 0 7px}
- .equipment-list{display:grid;align-content:start;gap:5px;max-height:min(330px,42vh);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
- .equipment-list[hidden],.equipment-actions button[hidden]{display:none}
- .equipment-card{display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:start;gap:8px;width:100%;min-height:52px;padding:8px;text-align:left;background:#10212a;border:1px solid #355361;border-radius:5px;scroll-margin-block:3px}
- .equipment-card:not(:disabled):hover{background:#172e39;border-color:#557d8b}
- .equipment-card[aria-pressed=true],.equipment-card[aria-pressed=true]:not(:disabled):hover{background:#193945;border-color:#73c5d5;box-shadow:inset 2px 0 #83dbe9}
- .equipment-card:focus-visible,.type-filter button:focus-visible,.equipment-actions button:focus-visible,details>summary:focus-visible{outline:2px solid #a1e6ef;outline-offset:2px}
- .equipment-card:focus-visible{outline-offset:-2px}
- .equipment-icon{display:grid;place-items:center;width:100%;aspect-ratio:1;background:#0c1b24;border-radius:4px;color:#90c6d3;overflow:hidden}
+ #loadoutAt{display:block;margin:0 0 7px;color:var(--muted);font-variant-numeric:tabular-nums}
+ .equipment-section{padding:7px 0;border-top:1px solid var(--rule)}
+ .equipment-section:first-of-type{border-top:0;padding-top:1px}
+ .equipment-section .type-filter{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,46px),1fr));gap:3px;
+  padding:3px;background:#0c202a;border:1px solid #29424e;border-radius:8px
+ }
+ .equipment-section .type-filter:empty{display:none}
+ .equipment-section .type-filter button{
+  min-width:0;min-height:26px;margin:0;padding:3px 2px;border:1px solid transparent;
+  border-radius:5px;background:transparent;color:#b1c8d2;line-height:1.25;overflow-wrap:anywhere
+ }
+ .equipment-section .type-filter button[aria-pressed=true]{background:#224451;color:#e3f8fa;border-color:#4c7f8e;font-weight:650}
+ #operation:not(:empty){margin:7px 0;padding:5px 7px;background:#142b35;border-inline-start:2px solid var(--accent);border-radius:0 7px 7px 0;color:#bddbe3}
+ .equipment-section h3{color:#c5e9ef;font-size:12px;margin:0 0 5px}
+ .equipment-list{display:grid;align-content:start;gap:3px;max-height:min(281px,39vh);overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable}
+ .equipment-card{
+  display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:start;gap:8px;width:100%;min-height:47px;
+  padding:6px 7px;text-align:left;background:#142a34;border:1px solid #233d49;border-radius:8px;scroll-margin-block:3px
+ }
+ .equipment-card[aria-pressed=true],.equipment-card[aria-pressed=true]:not(:disabled):hover{
+  background:linear-gradient(110deg,#204551,#18333e 72%);border-color:#598f9d;box-shadow:inset 2px 0 #a4dbe3
+ }
+ .equipment-card:focus-visible,.type-filter button:focus-visible{outline-offset:-2px}
+ .equipment-icon{display:grid;place-items:center;width:100%;aspect-ratio:1;background:#0c1f29;border-radius:6px;color:#a1ceda;overflow:hidden}
  .equipment-icon>img,.equipment-icon>svg{grid-area:1/1;pointer-events:none}
  .equipment-icon>img{width:100%;height:100%;object-fit:contain}
  .equipment-icon>svg{width:72%;height:72%}
- .equipment-name{display:block;font-weight:650;color:#e1f2f5}
+ .equipment-name{display:block;font-weight:650;color:var(--ink)}
  .equipment-metrics{display:flex;flex-wrap:wrap;gap:2px 8px;margin-top:2px;color:#aac7d1;font-size:11px;font-variant-numeric:tabular-nums}
  .equipment-metrics span{max-width:100%}
- .equipment-badge{align-self:start;border-radius:3px;background:#1b3838;padding:2px 4px;color:#aed9ca;font-size:10px;line-height:1.3;max-width:100%}
- .equipment-empty{padding:10px;border:1px dashed #3e5c68;border-radius:5px;color:#9fbac6;margin:6px 0 0}
- .equipment-actions{margin:6px 0 0}
- .equipment-actions button:not([hidden]){min-height:28px;padding-inline:12px;background:#22505e;border-color:#5a9caa;color:#d8f7fb}
- .equipment-actions button:hover:not(:disabled){background:#306371}
- .equipment-actions #unequipSoftware:not([hidden]){background:#182b34;border-color:#49606c}
- .equipment-info{margin:0}
+ .equipment-badge{align-self:start;max-width:100%}
+ .equipment-empty{padding:4px 0;color:var(--muted);margin:4px 0}
+ .equipment-actions{display:flex;justify-content:flex-end;gap:6px;margin:6px 0 0}
+ .equipment-actions #unequipSoftware{background:#162a34;border-color:#49606c}
+ .equipment-info{margin:0;min-width:0}
  .equipment-info:empty,#operation:empty{display:none}
- .equipment-info details{margin:7px 0 0;border:0;padding:0}
+ .ops-subsection{margin:6px 0 0;padding:0;border-top:1px solid #263f4a}
+ .ops-subsection>summary{
+  display:flex;justify-content:space-between;align-items:center;gap:7px;min-height:30px;padding:4px 5px;
+  border-radius:7px;color:#bbdce5;list-style:none;transition:background-color var(--feedback)
+ }
+ .ops-subsection>summary::-webkit-details-marker{display:none}
+ .ops-subsection>summary::after,.choice-trigger::after{
+  content:'';flex:none;width:6px;height:6px;margin-inline:2px;border:solid #81b8c7;
+  border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform var(--feedback)
+ }
+ .ops-subsection[open]>summary::after,.choice-trigger[aria-expanded=true]::after{transform:rotate(45deg)}
+ .ops-subsection>summary:focus-visible{outline-offset:-2px}
+ @media (hover:hover){.ops-subsection>summary:hover{background:#172d38}}
+ .preset-panel{display:grid;gap:6px;padding:3px 5px 9px}
+ .preset-save{display:flex;align-items:stretch;flex-wrap:wrap;gap:5px}
+ .preset-save label{margin:0;flex:1 1 134px}
+ .preset-save input{display:block;min-width:0;width:100%;padding:6px 8px;margin-top:3px;border:1px solid #395763;background:var(--input);border-radius:8px}
+ .preset-save button{align-self:flex-end}
+ .preset-options{max-height:min(150px,28vh)}
+ .preset-options:empty,.preset-steps:empty,.preset-status:empty{display:none}
+ .preset-status,.preset-steps{margin:0;color:var(--muted)}
+ .preset-steps{
+  max-height:min(175px,32vh);overflow:auto;scrollbar-width:thin;list-style:none;
+  padding:0 6px;border-inline-start:1px solid #4a7383;background:#102630;border-radius:0 6px 6px 0
+ }
+ .preset-steps li{display:grid;grid-template-columns:minmax(67px,37%) minmax(0,1fr);align-items:start;gap:7px;padding:4px 0;border-bottom:1px solid var(--rule)}
+ .preset-steps li:last-child{border-bottom:0}
+ .preset-steps .action-label{color:#abdce6}
+ .preset-actions{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+ .preset-actions #presetDelete{color:#edb29f}
+ .preset-actions #presetApply{font-weight:650;background:#1f4450}
+ .preset-suggestion{display:grid;gap:5px;padding-block:5px}
+ .preset-suggestion .choice-option{overflow-wrap:anywhere;text-align:start;white-space:normal}
+ .preset-suggestion .choice-option span+span{margin-inline-start:5px;color:var(--muted)}
+ .preset-suggestion-output{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;overflow-wrap:anywhere}
  .equipment-info summary{font-size:11px}
- .resource-rows{margin-top:6px;padding:1px 8px;background:#0a1923;border:1px solid #365663;border-radius:5px}
- .resource-row{display:grid;grid-template-columns:minmax(67px,25%) minmax(38px,1fr) minmax(76px,30%);gap:6px;padding:5px 1px;align-items:center;font-size:11px;line-height:1.32}
+ .equipment-info .equipment-stats,.resource-rows{margin-top:2px}
+ .resource-rows{padding:1px 5px;border-block:1px solid #213b48}
+ .ops-records h3{margin:6px 0 3px;color:#b6d5df;font-size:11px;font-weight:650}
+ .ops-records pre{
+  margin:0 0 7px;padding:2px 7px;border-inline-start:1px solid #345360;color:#acc5d0;
+  font:11px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums
+ }
+ .ops-records pre:empty{display:none}
+ .ops-records #logs{background:#0d1e28;border-radius:0 8px 8px 0;padding-block:5px}
+ @container (max-width:240px){
+  .ops-fields .choice{grid-template-columns:minmax(0,1fr)}
+  .ops-fields .choice-list{grid-column:1}
+ }
+ @media (prefers-reduced-motion:no-preference){
+  :is(.ops-section,.task-disclosure)[open]>div{animation:c3-disclose 150ms ease-out both}
+  @keyframes c3-disclose{from{opacity:.55;transform:translateY(-3px)}to{opacity:1;transform:none}}
+ }
+ @media (prefers-reduced-motion:reduce){:host{--feedback:0ms}}
+ .resource-row{display:grid;grid-template-columns:minmax(78px,28%) minmax(30px,1fr) clamp(91px,43%,125px);gap:6px;padding:5px 1px;align-items:center;font-size:11px;line-height:1.32}
  .resource-row+.resource-row{border-top:1px solid #213b48}
  .resource-label{color:#b7d1da}
  .resource-value{grid-column:3;grid-row:1;text-align:right;color:#e0f3f7;font:500 11px/1.3 ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -121,62 +495,509 @@
  .resource-track .resource-range{background:var(--range)}
  .resource-track[data-level=unknown]{height:1px;background:#436570}
  @container (max-width:280px){.resource-track{--step:calc(100% / 16)}.resource-row{grid-template-columns:minmax(0,1fr) auto;gap:3px 6px}.resource-track{grid-column:1/-1;grid-row:2}.resource-value{grid-column:2;max-width:100%}.operation-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
- @container (max-width:285px){.equipment-card{grid-template-columns:27px minmax(0,1fr);gap:4px 7px}.equipment-badge{grid-column:2;justify-self:start}}
+ @container (max-width:285px){
+  .equipment-card{grid-template-columns:27px minmax(0,1fr);gap:4px 7px}
+  .equipment-badge{grid-column:2;justify-self:start}
+  .ops-fields .grid{grid-template-columns:1fr}
+  .ops-summary-name{flex-basis:38%}
+ }
+ @media (max-height:380px){
+  .ops-refresh{padding:6px;margin-bottom:7px}
+  .operation-actions button{min-height:32px}
+  #operationsArea .ops-section>summary{min-height:32px}
+ }
+ :host(:lang(zh)){
+  color:#e8f2f5;font-size:14px;line-height:1.55;--muted:#b5cbd4;
+ }
+ :host(:lang(zh)) .job-card h2{font-size:17px;letter-spacing:normal}
+ :host(:lang(zh)) :is(#threeState,#queue,#jobProgress,#marketHeading,.ops-refresh h2,.ops-fields h3,.equipment-section h3,.ops-records h3,.loadout>summary){font-size:13px}
+ :host(:lang(zh)) :is(small,pre,#autoMarketState,.task-grid .task-type,.market-times,.market-flag,.market-reset,.operation-actions button,.ops-saved,.equipment-badge,.ops-budget label:not(.check),.ops-availability,.equipment-stats,.equipment-state,.equipment-metrics,.equipment-info summary,.resource-row,.resource-value){font-size:12px}
+ :host(:lang(zh)) :is(pre,#queue,.ops-records pre){font-family:var(--c3-ui-font,system-ui,sans-serif);line-height:1.55}
+ :host(:lang(zh)) #queue{font-variant-numeric:tabular-nums}
+ :host(:lang(zh)) .market-label strong{font-size:12px}
+ :host(:lang(zh)) .equipment-actions{flex-wrap:wrap}
 
- header{display:none!important}
  </style>
- <button id="open" type="button" aria-expanded="false">Helper 操作</button>
- <section id="panel" aria-label="COR3 Helper 页内面板" hidden>
- <header><h2>COR3 Helper <span id="version"></span></h2><button id="close" aria-label="关闭 Helper 面板">×</button></header>
- <p id="identity" class="status">账号未读取</p><p id="threeState">解密许可未读取</p><pre id="queue">操作状态未读取</pre>
- <div id="jobsArea"><label><input id="autoMarket" type="checkbox" checked> 市场刷新后自动运行</label><p id="autoMarketState" role="status"></p><div id="marketTimes" class="market-times"></div><p><button id="runJobs" class="primary">运行一轮市场任务</button></p><p id="jobProgress" role="status" aria-live="polite">等待手动运行</p><progress id="jobBar" max="1" value="0" hidden></progress><div class="row end"><button id="stopJobs" hidden>停止本轮</button></div><details id="resultDetails" hidden><summary id="resultTitle">本轮明细</summary><div id="jobResults"></div></details><details><summary>任务类型</summary><div id="jobTypes" class="task-grid"></div></details></div>
- <div id="operationsArea" hidden><div class="operation-actions"><button id="state">更新状态</button><button data-refresh="markets">刷新四市场</button><button data-refresh="loadout">刷新配装</button><button data-refresh="expeditions">刷新远征</button><button data-refresh="drone">刷新无人机</button><button data-refresh="daily">刷新日常</button></div>
+ <section id="panel" aria-label="COR3 Helper 页内面板" data-i18n-aria-label-key="c3.panel.controls" hidden>
+ <header class="c3-context">
+  <p id="identity" data-i18n-key="c3.label.account-not-read">账号未读取</p>
+  <p id="threeState" data-i18n-key="c3.label.puzzle-permission-not-read">解密许可未读取</p>
+  <pre id="queue" data-i18n-key="c3.label.operation-status-not-read">操作状态未读取</pre>
+ </header>
+ <p id="notice" class="notice" role="status" aria-live="polite"></p>
+ <div id="jobsArea">
+  <section id="jobCard" class="job-card" aria-labelledby="jobHeading">
+   <h2 id="jobHeading" data-i18n-key="c3.heading.contracts">市场委托</h2>
+   <p id="jobProgress" role="status" aria-live="polite" data-i18n-key="c3.label.current-progress-is-unconfirmed">当前进度未确认</p>
+   <progress id="jobBar" aria-label="本轮任务进度" data-i18n-aria-label-key="c3.label.market-batch-progress" max="1" value="0" hidden></progress>
+   <div class="job-actions"><button id="runJobs" class="primary" aria-describedby="runJobsReason" disabled data-i18n-key="c3.label.run-one-market-batch">运行一轮市场任务</button><button id="stopJobs" hidden data-i18n-key="c3.label.stop-this-batch">停止本轮</button></div>
+   <small id="runJobsReason"></small>
+  </section>
+  <details id="resultDetails" class="task-disclosure" hidden><summary id="resultTitle" data-i18n-key="c3.label.batch-results">本轮明细</summary><div id="jobResults" role="region" aria-labelledby="resultTitle" tabindex="0"></div></details>
+  <section class="job-schedule" aria-labelledby="marketHeading">
+   <label class="check"><input id="autoMarket" type="checkbox" disabled> <span data-i18n-key="c3.label.run-automatically-after-a-market-refresh">市场刷新后自动运行</span></label>
+   <p id="autoMarketState" role="status" data-i18n-key="c3.label.market-scheduling-status-will-appear-once-the-account-is-verified">账号确认后显示自动调度状态</p>
+   <h3 id="marketHeading" data-i18n-key="c3.heading.marketExperience">市场等级与经验</h3>
+   <div id="marketTimes" class="market-times" aria-labelledby="marketHeading"></div>
+  </section>
+  <details id="taskTypeSection" class="task-disclosure" data-remember><summary data-i18n-key="c3.label.task-types">任务类型</summary><div id="jobTypes" class="task-grid"></div></details>
+ </div>
+ <div id="operationsArea" hidden>
+ <section class="ops-refresh" aria-labelledby="opsRefreshTitle">
+ <h2 id="opsRefreshTitle" data-i18n-key="c3.heading.refresh">刷新数据</h2>
+ <div class="operation-actions"><button id="state" data-i18n-key="c3.label.update-status">更新状态</button><button data-refresh="markets" data-i18n-key="c3.label.refresh-all-markets">刷新四市场</button><button data-refresh="loadout" data-i18n-key="c3.label.refresh-loadout">刷新配装</button><button data-refresh="expeditions" data-i18n-key="c3.label.refresh-expeditions">刷新远征</button><button data-refresh="drone" data-i18n-key="c3.label.refresh-drone">刷新无人机</button><button data-refresh="daily" data-i18n-key="c3.label.refresh-daily">刷新日常</button></div>
  <p id="autoRead" aria-live="polite"></p>
- <details id="loadoutSection" class="loadout"><summary>配装</summary><small id="loadoutAt"></small>
+ </section>
+ <details id="loadoutSection" class="loadout ops-section" data-remember><summary><span class="ops-summary-name" data-i18n-key="c3.label.loadout">配装</span></summary>
+ <div class="ops-section-body"><small id="loadoutAt"></small><p id="operation" role="status"></p>
+ <details id="loadoutPresetsSection" class="ops-subsection" data-remember>
+ <summary data-i18n-key="c3.label.loadout-presets">配装方案</summary>
+ <div class="preset-panel">
+  <div class="preset-save"><label for="presetName"><span data-i18n-key="c3.label.preset-name">方案名称</span><input id="presetName" type="text" maxlength="48" autocomplete="off" spellcheck="false"></label><button id="presetSave" type="button" disabled data-i18n-key="c3.label.save-current-loadout">保存当前配装</button></div>
+  <div id="presetChoices" class="choice-list preset-options" role="group" aria-label="已保存的配装方案" data-i18n-aria-label-key="c3.label.saved-loadout-presets"></div>
+  <p id="presetStatus" class="preset-status" role="status" aria-live="polite"></p>
+  <ul id="presetSteps" class="preset-steps" aria-label="预览配装变更" data-i18n-aria-label-key="c3.label.preview-equipment-changes"></ul>
+  <div class="preset-actions"><button id="presetRestore" type="button" hidden data-i18n-key="c3.label.previous-loadout">上次配装</button><button id="presetDelete" type="button" hidden data-i18n-key="c3.label.delete-preset">删除方案</button><button id="presetApply" type="button" disabled data-i18n-key="c3.label.apply-preset">应用方案</button></div>
+  <details id="presetSuggestSection" class="ops-subsection"><summary data-i18n-key="c3.label.loadout-suggestions">配装建议</summary><div class="preset-suggestion">
+   <div id="presetSuggestRoles" class="choice-list preset-options" role="group" aria-label="选择配装用途" data-i18n-aria-label-key="c3.label.choose-a-loadout-role"></div>
+   <p id="presetSuggestStatus" class="preset-status" role="status"></p>
+   <div class="preset-suggestion-output"><strong id="presetSuggestName" data-language-raw></strong><small id="presetSuggestPower"></small></div>
+   <ul id="presetSuggestSteps" class="preset-steps" aria-label="建议的配装变更" data-i18n-aria-label-key="c3.label.suggested-equipment-changes"></ul>
+  </div></details>
+ </div></details>
  <section class="equipment-section" aria-labelledby="hardwareHeading">
- <h3 id="hardwareHeading">硬件</h3>
- <div id="hardwareTypes" class="type-filter" role="group" aria-label="硬件类型"></div>
- <input id="hardware" type="hidden"><div id="hardwareChoices" class="equipment-list" role="group" aria-label="已有硬件" hidden></div><p id="hardwareEmpty" class="equipment-empty" role="status">未读取</p>
- <div id="hardwareInfo" class="equipment-info"></div><div class="equipment-actions"><button id="equipHardware">更换硬件</button></div>
+ <h3 id="hardwareHeading" data-i18n-key="c3.label.hardware">硬件</h3>
+ <div id="hardwareTypes" class="type-filter" role="group" aria-label="硬件类型" data-i18n-aria-label-key="c3.label.hardware-types"></div>
+ <input id="hardware" type="hidden"><div id="hardwareChoices" class="equipment-list" role="group" aria-label="已有硬件" data-i18n-aria-label-key="c3.label.owned-hardware" hidden></div><p id="hardwareEmpty" class="equipment-empty" role="status" data-i18n-key="c3.label.not-read">未读取</p>
+ <div id="hardwareInfo" class="equipment-info"></div><div class="equipment-actions"><button id="equipHardware" data-i18n-key="c3.label.equip-hardware">更换硬件</button></div>
  </section>
  <section class="equipment-section" aria-labelledby="softwareHeading">
- <h3 id="softwareHeading">软件</h3>
- <div id="softwareTypes" class="type-filter" role="group" aria-label="软件类型"></div>
- <input id="software" type="hidden"><div id="softwareChoices" class="equipment-list" role="group" aria-label="已有软件" hidden></div><p id="softwareEmpty" class="equipment-empty" role="status">未读取</p>
- <div id="softwareInfo" class="equipment-info"></div><div class="equipment-actions"><button id="equipSoftware">安装软件</button><button id="unequipSoftware">卸下软件</button></div>
+ <h3 id="softwareHeading" data-i18n-key="c3.label.software">软件</h3>
+ <div id="softwareTypes" class="type-filter" role="group" aria-label="软件类型" data-i18n-aria-label-key="c3.label.software-types"></div>
+ <input id="software" type="hidden"><div id="softwareChoices" class="equipment-list" role="group" aria-label="已有软件" data-i18n-aria-label-key="c3.label.owned-software" hidden></div><p id="softwareEmpty" class="equipment-empty" role="status" data-i18n-key="c3.label.not-read">未读取</p>
+ <div id="softwareInfo" class="equipment-info"></div><div class="equipment-actions"><button id="equipSoftware" data-i18n-key="c3.label.install-software">安装软件</button><button id="unequipSoftware" data-i18n-key="c3.label.uninstall-software">卸下软件</button></div>
  </section>
- <details id="systemOverview"><summary>系统概览</summary><div id="systemUsage"></div></details>
- <p id="operation" role="status"></p></details>
- <details><summary>雇佣兵远征</summary><fieldset id="mercForm"><label class="check"><input id="mercEnabled" type="checkbox">雇佣兵自动远征</label>
- <div class="grid"><label class="check"><input id="mercClaim" type="checkbox">自动领取</label><label class="check"><input id="mercDecide" type="checkbox">自动决策</label><label class="check"><input id="mercUsol" type="checkbox">USOL 优先</label><label class="check"><input id="mercCheapest" type="checkbox">优先最便宜</label></div>
- <p id="mercAvailability"></p><div class="choice"><label>雇佣兵</label><button id="mercenary" type="button" class="choice-trigger" aria-label="远征雇佣兵" aria-controls="mercenaryChoices" aria-expanded="false"></button><div id="mercenaryChoices" class="choice-list" role="group" aria-label="远征雇佣兵" hidden></div></div><div class="choice"><label>目的地</label><button id="destination" type="button" class="choice-trigger" aria-label="远征目的地" aria-controls="destinationChoices" aria-expanded="false"></button><div id="destinationChoices" class="choice-list" role="group" aria-label="远征目的地" hidden></div></div>
- <div class="grid"><label>每次总费用上限（CR）<input id="maxCost" type="number" min="0" max="999999" step="1"></label><label>低于此余额暂停（CR）<input id="minCredits" type="number" min="0" max="999999999" step="1"></label></div><small>启用时保存费用上限与余额下限；保险等其他设置保留。</small>
- <label>远征兜底检查间隔（分钟）<input id="mercInterval" type="number" min="5" max="1440" step="1" value="30"></label><small id="mercRetry"></small>
- <p id="mercDirty"></p><button id="saveMerc">保存雇佣兵设置</button></fieldset></details>
- <details><summary>无人机远征</summary><fieldset id="droneForm"><p id="droneAvailability">无人机未读取</p><label class="check"><input id="droneEnabled" type="checkbox">无人机自动远征</label>
- <div class="grid"><label class="check"><input id="dronePaused" type="checkbox">暂停无人机</label><label class="check"><input id="droneAuto" type="checkbox">自动选择任务</label><label class="check"><input id="droneClaim" type="checkbox">无人机自动领取</label><label class="check"><input id="droneDecide" type="checkbox">无人机自动决策</label><label class="check"><input id="droneCharge" type="checkbox">满电后派遣</label></div><p id="droneDirty"></p><button id="saveDrone">保存无人机设置</button></fieldset>
- <details id="wingsSection" hidden><summary>无人机建造进度</summary><pre id="wingsData"></pre><details id="wingsGuide"><summary>各阶段材料参考</summary><pre id="wingsMaterials"></pre></details></details></details>
- <label class="check"><input id="autoReload" type="checkbox">自动刷新游戏页</label><small id="reloadHelp"></small><p id="dailyCache"></p>
- <details><summary>缓存与日志</summary><pre id="savedSettings"></pre><pre id="cache">未读取</pre><pre id="logs">当前页面暂无运行日志</pre></details>
- </div><p id="notice" class="notice" role="status" aria-live="polite"></p></section>`;
+ <details id="systemOverview" class="ops-subsection" data-remember><summary data-i18n-key="c3.label.system-overview">系统概览</summary><div id="systemUsage"></div></details>
+ </div></details>
+ <details id="mercSection" class="ops-section" data-remember>
+ <summary><span class="ops-summary-name" data-i18n-key="c3.label.mercenary-expeditions">雇佣兵远征</span><small id="mercSaved" class="ops-saved" data-i18n-key="c3.label.not-read">未读取</small></summary>
+ <div class="ops-section-body"><fieldset id="mercForm">
+ <label class="check ops-main-switch"><input id="mercEnabled" type="checkbox"><span data-i18n-key="c3.label.automatic-mercenary-expeditions">雇佣兵自动远征</span></label>
+ <p id="mercAvailability" class="ops-availability"></p>
+ <div class="ops-fields" role="group" aria-labelledby="mercOptionsTitle"><h3 id="mercOptionsTitle" data-i18n-key="c3.label.automation-options">自动选项</h3>
+ <div class="grid"><label class="check"><input id="mercClaim" type="checkbox"><span data-i18n-key="c3.label.auto-claim">自动领取</span></label><label class="check"><input id="mercDecide" type="checkbox"><span data-i18n-key="c3.label.auto-decide">自动决策</span></label><label class="check"><input id="mercInsurance" type="checkbox"><span data-i18n-key="c3.label.buy-expedition-insurance">购买远征保险</span></label></div>
+ </div>
+ <div class="ops-fields" role="group" aria-labelledby="mercSelectionTitle"><h3 id="mercSelectionTitle" data-i18n-key="c3.label.dispatch-preferences">派遣偏好</h3>
+ <div class="grid"><label class="check"><input id="mercUsol" type="checkbox"><span data-i18n-key="c3.label.prefer-usol">USOL 优先</span></label><label class="check"><input id="mercCheapest" type="checkbox"><span data-i18n-key="c3.label.prefer-the-lowest-cost">优先最便宜</span></label><label class="check"><input id="mercIgnoreElite" type="checkbox"><span data-i18n-key="c3.label.ignore-elite-mercenaries">忽略精英雇佣兵</span></label></div>
+ <div class="choice"><label id="mercGoalLabel" data-i18n-key="c3.label.expedition-goal">远征目标</label><button id="mercGoal" type="button" class="choice-trigger" aria-label="远征目标" data-i18n-aria-label-key="c3.label.expedition-goal" aria-controls="mercGoalChoices" aria-expanded="false"></button><div id="mercGoalChoices" class="choice-list" role="group" aria-labelledby="mercGoalLabel" hidden></div></div>
+ <div class="choice"><label id="mercenaryLabel" data-i18n-key="c3.label.mercenary">雇佣兵</label><button id="mercenary" type="button" class="choice-trigger" aria-label="远征雇佣兵" data-i18n-aria-label-key="c3.label.expedition-mercenary" aria-controls="mercenaryChoices" aria-expanded="false"></button><div id="mercenaryChoices" class="choice-list" role="group" aria-labelledby="mercenaryLabel" hidden></div></div>
+ <div class="choice"><label id="destinationLabel" data-i18n-key="c3.label.destination">目的地</label><button id="destination" type="button" class="choice-trigger" aria-label="远征目的地" data-i18n-aria-label-key="c3.label.expedition-destination" aria-controls="destinationChoices" aria-expanded="false"></button><div id="destinationChoices" class="choice-list" role="group" aria-labelledby="destinationLabel" hidden></div></div>
+ <small data-i18n-key="c3.label.a-pinned-mercenary-takes-priority-when-eligible-automatic-selection-considers-the">指定的雇佣兵符合预算和筛选时优先。自动选择先看远征目标，开启 USOL 优先也会影响费用排序。</small>
+ </div>
+ <div class="ops-fields ops-budget" role="group" aria-labelledby="mercBudgetTitle"><h3 id="mercBudgetTitle" data-i18n-key="c3.label.budget-and-interval">预算与间隔</h3>
+ <label class="check"><input id="mercSmartBudget" type="checkbox" aria-describedby="mercSmartBudgetHelp"><span data-i18n-key="c3.label.smart-expedition-budget">智能预算</span></label><small id="mercSmartBudgetHelp" data-i18n-key="c3.label.uses-more-of-your-available-credits-as-they-grow-up-to">根据可用余额分配单次预算，余额较高时可使用全部可支配额度。沿用远征目标，并遵守已启用的费用上限和余额保护。</small>
+ <div class="grid">
+ <div><label class="check"><input id="mercCostLimit" type="checkbox"><span data-i18n-key="c3.label.limit-cost-per-expedition">限制每次费用</span></label><label><span data-i18n-key="c3.label.total-cost-cap-per-expedition-cr">每次总费用上限（CR）</span><input id="maxCost" type="number" min="0" max="999999" step="1"></label></div>
+ <div><label class="check"><input id="mercBalanceGuard" type="checkbox"><span data-i18n-key="c3.label.protect-account-balance">保护账户余额</span></label><label><span data-i18n-key="c3.label.minimum-balance-after-dispatch-cr">派遣后最低余额（CR）</span><input id="minCredits" type="number" min="0" max="999999999" step="1"></label></div>
+ </div>
+ <small data-i18n-key="c3.label.enter-an-amount-for-each-protection-you-enable">开启相应保护后才需要填写金额。</small>
+ <label><span data-i18n-key="c3.label.expedition-fallback-check-interval-minutes">远征兜底检查间隔（分钟）</span><input id="mercInterval" type="number" min="5" max="1440" step="1" value="30"></label><small id="mercRetry"></small>
+ </div>
+ <div class="ops-fields ops-budget" role="group" aria-labelledby="mercDecisionTitle"><h3 id="mercDecisionTitle" data-i18n-key="c3.label.expedition-events">远征事件</h3>
+ <label class="check"><input id="mercWeights" type="checkbox"><span data-i18n-key="c3.label.custom-event-weights">自定义事件权重</span></label>
+ <div class="grid"><label><span data-i18n-key="c3.label.loot-weight">战利品权重</span><input id="mercLootWeight" type="number" min="-99" max="99" step="1"></label><label><span data-i18n-key="c3.label.risk-weight">风险权重</span><input id="mercRiskWeight" type="number" min="-99" max="99" step="1"></label></div>
+ <small data-i18n-key="c3.label.negative-weights-avoid-risk-positive-weights-favour-risk">风险权重为负时规避风险，为正时偏好风险。</small>
+ <label class="check"><input id="mercVeterans" type="checkbox"><span data-i18n-key="c3.label.favour-high-risk-choices-for-veteran-expeditions">老兵远征偏向高风险选项</span></label>
+ <small data-i18n-key="c3.label.veteran-events-use-loot-1-and-risk-10-overriding-custom-weights">老兵事件使用战利品 1、风险 +10，覆盖自定义权重。</small>
+ </div>
+ <div class="ops-form-footer"><p id="mercDirty" class="ops-draft" role="status"></p><button id="saveMerc" data-i18n-key="c3.label.save-mercenary-settings">保存雇佣兵设置</button></div>
+ </fieldset></div></details>
+ <details id="droneSection" class="ops-section" data-remember>
+ <summary><span class="ops-summary-name" data-i18n-key="c3.label.drone-expeditions">无人机远征</span><small id="droneSaved" class="ops-saved" data-i18n-key="c3.label.not-read">未读取</small></summary>
+ <div class="ops-section-body"><fieldset id="droneForm">
+ <label class="check ops-main-switch"><input id="droneEnabled" type="checkbox"><span data-i18n-key="c3.label.automatic-drone-expeditions">无人机自动远征</span></label>
+ <p id="droneAvailability" class="ops-availability" data-i18n-key="c3.label.drone-not-read">无人机未读取</p>
+ <div class="ops-fields" role="group" aria-labelledby="droneOptionsTitle"><h3 id="droneOptionsTitle" data-i18n-key="c3.label.automation-options">自动选项</h3>
+ <div class="grid"><label class="check"><input id="dronePaused" type="checkbox"><span data-i18n-key="c3.label.pause-drone">暂停无人机</span></label><label class="check"><input id="droneClaim" type="checkbox"><span data-i18n-key="c3.label.auto-claim-drone-rewards">无人机自动领取</span></label><label class="check"><input id="droneCharge" type="checkbox"><span data-i18n-key="c3.label.dispatch-when-fully-charged">满电后派遣</span></label></div>
+ </div>
+ <div class="ops-fields" role="group" aria-labelledby="droneSelectionTitle"><h3 id="droneSelectionTitle" data-i18n-key="c3.label.mission-selection">任务选择</h3>
+ <label class="check"><input id="droneAuto" type="checkbox"><span data-i18n-key="c3.label.automatically-select-missions">自动选择任务</span></label>
+ <div id="droneAutoChoices"><div class="choice"><label id="droneGoalLabel" data-i18n-key="c3.label.expedition-goal">远征目标</label><button id="droneGoal" type="button" class="choice-trigger" aria-label="远征目标" data-i18n-aria-label-key="c3.label.expedition-goal" aria-controls="droneGoalChoices" aria-expanded="false"></button><div id="droneGoalChoices" class="choice-list" role="group" aria-labelledby="droneGoalLabel" hidden></div></div><small data-i18n-key="c3.label.automatic-mission-selection-ranks-by-the-goal-and-checks-battery-current">自动选择时按目标排序，并核对电量。缺少可比数据时按原规则选。</small></div>
+ <div id="droneManualChoices" hidden>
+ <div class="choice"><label id="droneLocationLabel" data-i18n-key="c3.label.destination">目的地</label><button id="droneLocation" type="button" class="choice-trigger" aria-label="无人机目的地" data-i18n-aria-label-key="c3.label.drone-destination" aria-controls="droneLocationChoices" aria-expanded="false"></button><div id="droneLocationChoices" class="choice-list" role="group" aria-labelledby="droneLocationLabel" hidden></div></div>
+ <div class="choice"><label id="droneMissionLabel" data-i18n-key="c3.label.drone-mission">无人机任务</label><button id="droneMission" type="button" class="choice-trigger" aria-label="无人机任务" data-i18n-aria-label-key="c3.label.drone-mission" aria-controls="droneMissionChoices" aria-expanded="false"></button><div id="droneMissionChoices" class="choice-list" role="group" aria-labelledby="droneMissionLabel" hidden></div></div>
+ </div></div>
+ <div class="ops-fields ops-budget" role="group" aria-labelledby="droneRepairTitle"><h3 id="droneRepairTitle" data-i18n-key="c3.label.drone-repair">无人机维修</h3>
+ <div class="grid"><label class="check"><input id="droneRepair" type="checkbox"><span data-i18n-key="c3.label.auto-repair">自动维修</span></label><label class="check"><input id="droneRepairFail" type="checkbox"><span data-i18n-key="c3.label.pause-if-repair-fails">维修失败时暂停</span></label></div>
+ <div class="grid"><label><span data-i18n-key="c3.label.repair-durability-threshold-pts">维修耐久阈值（点）</span><input id="droneDurability" type="number" min="1" max="99" step="1" aria-describedby="droneRepairHelp"></label><label><span data-i18n-key="c3.label.repair-battery-threshold-pts">维修电量阈值（点）</span><input id="droneBattery" type="number" min="1" max="99" step="1" aria-describedby="droneRepairHelp"></label></div>
+ <label class="check"><input id="droneLowBattery" type="checkbox"><span data-i18n-key="c3.label.repair-when-battery-is-low">低电量时自动维修</span></label>
+ <small id="droneRepairHelp" data-i18n-key="c3.label.repair-at-or-below-the-durability-threshold-with-low-battery-repair">耐久不高于阈值时维修。开启低电量维修时，电量低于阈值且耐久未满也会维修。</small>
+ </div>
+ <div class="ops-fields ops-budget" role="group" aria-labelledby="droneDecisionTitle"><h3 id="droneDecisionTitle" data-i18n-key="c3.label.mission-events">任务事件</h3>
+ <div class="grid"><label class="check"><input id="droneDecide" type="checkbox"><span data-i18n-key="c3.label.auto-decide-drone-events">无人机自动决策</span></label><label class="check"><input id="droneWeights" type="checkbox"><span data-i18n-key="c3.label.custom-event-weights">自定义事件权重</span></label></div>
+ <div class="grid"><label><span data-i18n-key="c3.label.loot-weight">战利品权重</span><input id="droneLoot" type="number" min="-99" max="99" step="1" aria-describedby="droneDecisionHelp"></label><label><span data-i18n-key="c3.label.risk-weight">风险权重</span><input id="droneRisk" type="number" min="-99" max="99" step="1" aria-describedby="droneDecisionHelp"></label></div>
+ <small id="droneDecisionHelp" data-i18n-key="c3.label.higher-loot-weight-favours-loot-a-negative-risk-weight-avoids-risk">战利品权重越高越优先。风险权重为负时避险，为正时偏好风险。</small>
+ </div>
+ <div class="ops-form-footer"><p id="droneDirty" class="ops-draft" role="status"></p><button id="saveDrone" data-i18n-key="c3.label.save-drone-settings">保存无人机设置</button></div>
+ </fieldset>
+ </div></details>
+ <div class="ops-background"><label class="check"><input id="autoSellRewardSpace" type="checkbox"><span data-i18n-key="c3.label.sell-low-value-items-when-reward-storage-is-full">领奖满仓时出售低价值物品</span></label><small data-i18n-key="c3.label.sells-at-most-one-stack-of-common-expedition-loot-worth-up">只出售普通远征战利品，每次最多一组，总值不超过 500 CR。</small><p id="expeditionMailNotice" role="status" hidden></p>
+ <details id="rewardKeepSection" class="ops-subsection" data-remember><summary data-i18n-key="c3.label.minimum-quantities-to-keep">物品最低保留量</summary><div class="reward-keep-fields">
+ <label for="rewardKeepRules" data-i18n-key="c3.label.rules-by-full-item-name">按物品全名设置</label>
+ <small id="rewardKeepHint" data-i18n-key="c3.label.enter-one-rule-per-line-as-full-item-name-quantity-up">每行填写「物品全名 = 数量」，最多 20 条。同名物品跨堆计算。</small>
+ <textarea id="rewardKeepRules" maxlength="2000" rows="3" spellcheck="false" aria-describedby="rewardKeepHint rewardKeepStatus"></textarea>
+ <div class="ops-form-footer"><p id="rewardKeepStatus" class="ops-draft" role="status"></p><button id="saveRewardKeepRules" type="button" data-i18n-key="c3.label.save-keep-rules">保存保留规则</button></div>
+ </div></details></div>
+ <div class="ops-background"><label class="check"><input id="autoReload" type="checkbox"><span data-i18n-key="c3.label.automatically-reload-game-page">自动刷新游戏页</span></label><small id="reloadHelp"></small><p id="dailyCache"></p></div>
+ <details id="cacheSection" class="ops-section" data-remember><summary><span class="ops-summary-name" data-i18n-key="c3.label.cache-and-logs">缓存与日志</span></summary><div class="ops-section-body ops-records"><pre id="savedSettings"></pre><h3 data-i18n-key="c3.status.cache">数据缓存</h3><pre id="cache" data-i18n-key="c3.label.not-read">未读取</pre><h3 data-i18n-key="c3.label.runtime-logs">运行日志</h3><pre id="logs" data-i18n-key="c3.label.no-runtime-logs-for-this-page">当前页面暂无运行日志</pre></div></details>
+ </div></section>`;
  shell.mount('controls',host);
- const el=id=>shadow.getElementById(id),panel=el('panel');let current=null,stale=false,busy=false,dirtyMerc=false,dirtyDrone=false,timer=null,resultsKey=null,timesKey=null;
+ const el=id=>shadow.getElementById(id),panel=el('panel');let current=null,stale=false,busy=false,dirtyMerc=false,dirtyDrone=false,timer=null,resultsKey=null;
+ let actionGeneration=0,statusTimer=null,historyParked=false,disposed=false,dirtyRewardKeep=false;
+ host.dataset.view='closed';
+ rememberSections(shadow.querySelectorAll('details[data-remember]'),()=>window.sessionStorage);
  // An awaited panel action can be the very batch that is stuck on the connection screen.
- globalThis.Cor3ControlDraftOpen=(connectionWait=false)=>dirtyMerc||dirtyDrone||(!connectionWait&&busy);
- for(const name of globalThis.Cor3JobBatchFactory?.types||[]){const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=true;input.dataset.jobType=name;label.append(input,document.createTextNode(' '+name));shadow.getElementById('jobTypes').append(label);}
+ globalThis.Cor3ControlDraftOpen=(connectionWait=false)=>dirtyMerc||dirtyDrone||dirtyRewardKeep||(!connectionWait&&busy);
+ for(const name of globalThis.Cor3JobBatchFactory?.types||[]){
+  const label=document.createElement('label'),input=document.createElement('input'),caption=document.createElement('span');
+  label.className='check task-type';
+  input.type='checkbox';
+  input.checked=true;
+  input.dataset.jobType=name;
+  caption.textContent=name;
+  label.append(input,caption);
+  el('jobTypes').append(label);
+ }
  const client=()=>globalThis.Cor3InPageControls;
- function setText(node,value){const text=String(value??'');if(globalThis.Cor3UiLanguage?.setText)globalThis.Cor3UiLanguage.setText(node,text);else if(node.textContent!==text)node.textContent=text;}
- el('version').textContent=globalThis.chrome?.runtime?.getManifest?.().version||'2.3.8';
+ function setText(node,value){if(node.hasAttribute?.('data-i18n-key'))node.removeAttribute('data-i18n-key');const text=String(value??'');if(globalThis.Cor3UiLanguage?.setText)globalThis.Cor3UiLanguage.setText(node,text);else if(node.textContent!==text)node.textContent=text;}
  const dateFormats=new Map();
- const date=x=>{if(!Number.isFinite(x)||x<=0)return '未读取';const language=globalThis.Cor3UiLanguage?.get?.()==='en'?'en-GB':'zh-CN';let formatter=dateFormats.get(language);if(!formatter){formatter=new Intl.DateTimeFormat(language,{year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Shanghai'});dateFormats.set(language,formatter);}return formatter.format(new Date(x));};
- const errors={PAGE_JOB_BATCH_RUNNING:'本轮任务正在执行',PAGE_TASK_BUSY:'当前还有操作在运行，请等空闲后再启动',PAGE_QUEUE_UNREAD:'操作状态尚未读取',PAGE_JOB_LOOP_ENABLED:'请先关闭自动完成所有任务，再使用单轮模式',PAGE_JOB_TYPES_EMPTY:'请至少选择一种任务',PAGE_JOB_REFRESH_UNCONFIRMED:'市场刷新尚未确认，本轮没有启动任务',PAGE_JOB_START_UNCONFIRMED:'任务启动未确认，请查看状态',PAGE_CHANGED:'页面或账号已变化，请重新读取',PAGE_ACCOUNT_UNAVAILABLE:'当前页面账号未确认',PAGE_BINDING_UNAVAILABLE:'当前账号绑定尚未确认',PAGE_AUTOMATION_PAUSED:'自动操作已暂停，设置未更改',PAGE_BUDGET_REQUIRED:'启用前请设置费用上限和余额下限',PAGE_BUDGET_INVALID:'请输入有效的非负整数金额',PAGE_DRONE_UNAVAILABLE:'无人机尚未可用，未启用',PAGE_SELECTION_UNAVAILABLE:'选择已不可用，请重新读取远征',PAGE_EQUIPMENT_NOT_OWNED:'未在当前账号配装中找到所选装备',PAGE_EQUIPMENT_PENDING:'已有配装操作等待确认，请勿重复提交',PAGE_LOADOUT_UNAVAILABLE:'未收到新的配装状态',PAGE_ACTION_REJECTED:'插件未接受此操作',PAGE_ACTION_TIMEOUT:'操作等待超时，结果待核对',CENTER_STORE_TIMEOUT:'后台读取超时，正在重试…',PAGE_SAVE_UNCONFIRMED:'设置保存尚未确认，请读取状态核对'};
+ const fallbackFormatTags=Object.freeze({zh:'zh-CN',en:'en-GB'});
+ function setCopy(node,id,fallback,values){
+  const language=globalThis.Cor3UiLanguage;
+  if(language?.setMessage)language.setMessage(node,id,values);
+  else setText(node,c3Copy(id,fallback,values));
+ }
+ function formatTag(fallback,locale=globalThis.Cor3UiLanguage?.locale?.()){
+  if(locale?.formatTag)return locale.formatTag;
+  const selected=globalThis.Cor3UiLanguage?.get?.();
+  return Object.hasOwn(fallbackFormatTags,selected)?fallbackFormatTags[selected]:fallback;
+ }
+ function date(value){
+  if(!Number.isFinite(value)||value<=0||value>8.64e15)return c3Copy("c3.label.not-read","未读取");
+  const tag=formatTag('zh-CN');
+  if(!dateFormats.has(tag))dateFormats.set(tag,new Intl.DateTimeFormat(tag,{year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Shanghai'}));
+  return dateFormats.get(tag).format(value);
+ }
+ const errors={
+  get PAGE_JOB_ALREADY_RUNNING(){return c3Copy("c3.copy.jobs-are-already-running-or-their-status-is-unconfirmed","当前已有委托或执行状态尚未确认");},
+  get PAGE_JOB_BATCH_RUNNING(){return c3Copy("c3.copy.this-batch-is-running","本轮任务正在执行");},
+  get PAGE_TASK_BUSY(){return c3Copy("c3.copy.another-operation-is-running-wait-until-it-finishes","当前还有操作在运行，请等空闲后再启动");},
+  get PAGE_QUEUE_UNREAD(){return c3Copy("c3.copy.operation-status-has-not-been-read","操作状态尚未读取");},
+  get PAGE_JOB_LOOP_ENABLED(){return c3Copy("c3.copy.turn-off-continuous-jobs-before-starting-a-single-batch","请先关闭自动完成所有任务，再使用单轮模式");},
+  get PAGE_JOB_TYPES_EMPTY(){return c3Copy("c3.copy.select-at-least-one-task-type","请至少选择一种任务");},
+  get PAGE_JOB_REFRESH_UNCONFIRMED(){return c3Copy("c3.copy.market-refresh-is-unconfirmed-this-batch-has-not-started","市场刷新尚未确认，本轮没有启动任务");},
+  get PAGE_JOB_START_UNCONFIRMED(){return c3Copy("c3.copy.task-start-is-unconfirmed-check-status","任务启动未确认，请查看状态");},
+  get PAGE_CHANGED(){return c3Copy("c3.copy.the-page-or-account-changed-read-the-current-status-again","页面或账号已变化，请重新读取");},
+  get PAGE_ACCOUNT_UNAVAILABLE(){return c3Copy("c3.copy.current-page-account-is-unconfirmed","当前页面账号未确认");},
+  get PAGE_BINDING_UNAVAILABLE(){return c3Copy("c3.copy.account-binding-is-not-confirmed-yet","当前账号绑定尚未确认");},
+  get PAGE_AUTOMATION_PAUSED(){return c3Copy("c3.copy.automation-is-paused-settings-were-not-changed","自动操作已暂停，设置未更改");},
+  get PAGE_SETTING_INVALID(){return c3Copy("c3.copy.check-the-setting-and-its-allowed-range","设置格式有误，请检查输入范围");},
+  get PAGE_REWARD_KEEP_INVALID(){return c3Copy("c3.copy.check-the-keep-rules-for-format-quantities-and-duplicate-names","请核对保留规则的格式、数量和重复名称");},
+  get PAGE_BUDGET_REQUIRED(){return c3Copy("c3.copy.enter-an-amount-for-each-active-budget-protection","请填写已开启保护项的金额");},
+  get PAGE_BUDGET_INVALID(){return c3Copy("c3.copy.enter-a-valid-non-negative-whole-amount","请输入有效的非负整数金额");},
+  get PAGE_DRONE_UNAVAILABLE(){return c3Copy("c3.copy.the-drone-is-unavailable-and-was-not-enabled","无人机尚未可用，未启用");},
+  get PAGE_SELECTION_UNAVAILABLE(){return c3Copy("c3.copy.this-choice-is-unavailable-read-expeditions-again","选择已不可用，请重新读取远征");},
+  get PAGE_DRONE_LOCATION_CHANGED(){return c3Copy("c3.copy.the-destination-or-mission-changed-select-the-mission-again","目的地或任务已变化。请重新选择任务。");},
+  get PAGE_EQUIPMENT_NOT_OWNED(){return c3Copy("c3.copy.the-selected-item-was-not-found-in-this-account-s-loadout","未在当前账号配装中找到所选装备");},
+  get PAGE_EQUIPMENT_PENDING(){return c3Copy("c3.copy.an-equipment-change-is-awaiting-confirmation-do-not-submit-it-again","已有配装操作等待确认，请勿重复提交");},
+  get PAGE_LOADOUT_UNAVAILABLE(){return c3Copy("c3.copy.no-fresh-loadout-state-was-received","未收到新的配装状态");},
+  get PAGE_ACTION_REJECTED(){return c3Copy("c3.copy.the-extension-did-not-accept-this-operation","插件未接受此操作");},
+  get PAGE_ACTION_TIMEOUT(){return c3Copy("c3.copy.operation-timed-out-verify-the-result","操作等待超时，结果待核对");},
+  get CENTER_STORE_TIMEOUT(){return c3Copy("c3.copy.background-read-timed-out-retrying","后台读取超时，正在重试…");},
+  get PAGE_SAVE_UNCONFIRMED(){return c3Copy("c3.copy.saving-is-unconfirmed-read-status-to-check","设置保存尚未确认，请读取状态核对");}
+ };
+ const presetErrors={
+  get PAGE_PRESET_NOT_FOUND(){return c3Copy("c3.copy.loadout-preset-not-found","找不到配装方案");},
+  get PAGE_PRESET_NAME_INVALID(){return c3Copy("c3.copy.enter-a-valid-preset-name","请输入有效的方案名称");},
+  get PAGE_PRESET_LIMIT(){return c3Copy("c3.copy.the-preset-limit-has-been-reached","已达到方案数量上限");},
+  get PAGE_PRESET_LOADOUT_INCOMPLETE(){return c3Copy("c3.copy.refresh-loadout-to-get-complete-equipment-details","当前配装数据不完整，请先刷新配装");},
+  get PAGE_PRESET_LOADOUT_STALE(){return c3Copy("c3.copy.refresh-loadout-before-using-its-equipment-details","配装数据已过期，请先刷新配装");},
+  get PAGE_PRESET_RESTORE_UNAVAILABLE(){return c3Copy("c3.copy.there-is-no-previous-loadout-to-restore","暂无可恢复的上次配装");},
+  get PAGE_PRESET_ITEM_UNAVAILABLE(){return c3Copy("c3.copy.some-equipment-required-by-this-preset-is-unavailable","方案所需装备已不可用");},
+  get PAGE_PRESET_CAPACITY_UNKNOWN(){return c3Copy("c3.copy.cannot-verify-this-preset-s-resource-needs-yet","暂时无法确认方案的资源需求");},
+  get PAGE_PRESET_CAPACITY_INSUFFICIENT(){return c3Copy("c3.copy.the-preset-needs-more-resources-than-are-available","配装方案超出可用资源");},
+  get PAGE_PRESET_INTERMEDIATE(){return c3Copy("c3.copy.no-valid-order-for-the-equipment-changes","无法找到可依次完成的换装顺序");},
+  get PAGE_PRESET_CHANGED(){return c3Copy("c3.copy.the-preset-has-changed-review-it-again","方案已变化，请重新预览");},
+  get PAGE_PRESET_NAME_TAKEN(){return c3Copy("c3.copy.a-preset-with-this-name-already-exists-confirm-replacement","已有同名方案，请确认覆盖");},
+  get PAGE_PRESET_GAME_REJECTED(){return c3Copy("c3.copy.the-game-rejected-the-equipment-change","游戏拒绝了配装变更");},
+  get PAGE_PRESET_SUGGEST_UNAVAILABLE(){return c3Copy("c3.copy.no-suitable-loadout-found-in-owned-equipment","没有找到可用的已拥有配装");},
+  get PAGE_PRESET_SUGGEST_LIMIT(){return c3Copy("c3.copy.too-many-equipment-combinations-to-generate-a-suggestion","可组合的装备太多，暂时无法生成建议");},
+  get PAGE_ACTION_FAILED(){return c3Copy("c3.copy.equipment-change-failed-check-the-current-status","配装操作失败，请查看状态");},
+ };
+ Object.defineProperties(errors,Object.getOwnPropertyDescriptors(presetErrors));
+ let presetSelection=null,presetDeleteArmed=false,presetListKey='',presetPreviewRead=null,presetPreview=null;
+ let suggestionKey='',suggestionAt='',suggestionChoice=null,suggestionAttempt=null,suggestionWasPending=false;
+ function clearLoadoutSuggestion(){
+  suggestionAttempt=null;
+  suggestionChoice=null;
+  suggestionWasPending=false;
+  setText(el('presetSuggestStatus'),'');
+  if(el('presetSuggestName').textContent)el('presetSuggestName').textContent='';
+  setText(el('presetSuggestPower'),'');
+  if(el('presetSuggestSteps').firstChild)el('presetSuggestSteps').replaceChildren();
+ }
+ function invalidatePresetPreview(){
+  presetPreviewRead=null;
+  presetPreview=null;
+  if(el('presetSteps').firstChild)el('presetSteps').replaceChildren();
+  setText(el('presetStatus'),'');
+ }
+ function resetPresets(){
+  presetSelection=null;
+  presetDeleteArmed=false;
+  presetListKey='';
+  el('presetName').value='';
+  el('presetChoices').replaceChildren();
+  invalidatePresetPreview();
+  clearLoadoutSuggestion();
+ }
+ const presetDraftName=()=>el('presetName').value.normalize('NFC').trim();
+ const willReplacePreset=(name)=>current?.loadout.presets?.some(row=>row.name===name)===true;
+ const equipmentDetailKeys={
+  "配装方案已停止，游戏拒绝了上一步":"c3.equipment.detail.preset-rejected",
+  "配装方案已停止，上一步已确认":"c3.equipment.detail.preset-confirmed-step",
+  "游戏返回配装错误":"c3.equipment.detail.game-rejected",
+  "游戏配装已确认":"c3.equipment.detail.game-confirmed",
+  "当前配装已满足选择":"c3.equipment.detail.already-matches",
+  "配装请求已发出，等待游戏确认":"c3.equipment.detail.requested",
+  "配装结果未确认，保留端点占用；读取配装后再次核对":"c3.equipment.detail.result-reserved-read",
+  "配装结果未确认，端点仍被占用":"c3.equipment.detail.result-reserved",
+  "配装操作已排队":"c3.equipment.detail.queued",
+  "等待游戏确认方案配装步骤":"c3.equipment.detail.preset-wait-step",
+  "游戏已确认方案配装":"c3.equipment.detail.preset-confirmed",
+  "当前配装已满足方案":"c3.equipment.detail.preset-matches",
+  "配装方案已停止，等待上一步确认":"c3.equipment.detail.preset-wait-confirm",
+  "方案切换已排队":"c3.equipment.detail.preset-queued",
+ };
+ function renderEquipmentOperation(operation){
+  const phases={queued:c3Copy("c3.copy.equipment-change-queued","配装已排队"),requested:c3Copy("c3.copy.equipment-change-in-progress","配装处理中"),observed:c3Copy("c3.copy.equipment-change-confirmed","配装已确认"),failed:c3Copy("c3.copy.equipment-change-failed","配装未完成"),partial:c3Copy("c3.copy.equipment-change-partly-completed","配装部分完成"),unconfirmed:c3Copy("c3.copy.equipment-change-unconfirmed","配装结果待确认")};
+  const phase=phases[operation?.phase],raw=operation?.details;
+  const detail=Object.hasOwn(equipmentDetailKeys,raw)?c3Copy(equipmentDetailKeys[raw],raw):errors[raw]||raw;
+  setText(el('operation'),[phase,detail].filter(Boolean).join(' · '));
+ }
+ function presetEquipmentPending(){
+  const queue=current?.queue,phase=current?.operation?.phase;
+  return ['queued','requested','unconfirmed'].includes(phase)||queue?.active==='page-equip'||queue?.queued?.includes('page-equip');
+ }
+ function syncPresetControls(){
+  const writable=Boolean(canReadPresetPreview()&&!busy);
+  const pending=presetEquipmentPending();
+  if(pending&&presetSelection&&canReadPresetPreview()){
+   if(presetPreviewRead)invalidatePresetPreview();
+   setText(el('presetStatus'),errors.PAGE_EQUIPMENT_PENDING);
+  }
+  const hasLoadout=current?.loadout.available===true;
+  const saved=presetSelection?.kind==='saved';
+  const restore=presetSelection?.kind==='restore';
+  el('presetName').disabled=!writable;
+  const name=presetDraftName();
+  el('presetSave').disabled=!writable||!hasLoadout||pending||!name;
+  setText(el('presetSave'),willReplacePreset(name)?c3Copy("c3.copy.replace-matching-preset","覆盖同名方案"):c3Copy("c3.label.save-current-loadout","保存当前配装"));
+  el('presetRestore').hidden=!current?.loadout.canRestore;
+  el('presetRestore').disabled=!writable;
+  if(el('presetRestore').getAttribute('aria-pressed')!==String(restore))el('presetRestore').setAttribute('aria-pressed',String(restore));
+  el('presetDelete').hidden=!saved;
+  el('presetDelete').disabled=!writable||pending;
+  setText(el('presetDelete'),presetDeleteArmed?c3Copy("c3.copy.confirm-preset-deletion","确认删除方案"):c3Copy("c3.label.delete-preset","删除方案"));
+  el('presetApply').disabled=!writable||pending||!presetPreview?.steps?.length||!presetPreview.stamp||!!presetPreview.blocked;
+  setText(el('presetApply'),restore?c3Copy("c3.copy.restore-previous-loadout","恢复上次配装"):c3Copy("c3.label.apply-preset","应用方案"));
+  for(const row of el('presetChoices').children){
+   row.disabled=!writable;
+   const pressed=String(saved&&row.value===presetSelection.name);
+   if(row.getAttribute('aria-pressed')!==pressed)row.setAttribute('aria-pressed',pressed);
+  }
+  syncSuggestionControls();
+ }
+ function renderPresetSteps(steps,list=el('presetSteps')){
+  const rows=[];
+  for(const step of steps){
+   const row=document.createElement('li'),action=document.createElement('small'),name=document.createElement('span');
+   action.className='action-label';
+   if(step.kind==='hardware')setCopy(action,'c3.label.equip-hardware','更换硬件');
+   else if(step.install)setCopy(action,'c3.label.install-software','安装软件');
+   else setCopy(action,'c3.label.uninstall-software','卸下软件');
+   name.setAttribute('data-language-raw','');
+   name.textContent=step.name;
+   row.append(action,name);
+   rows.push(row);
+  }
+  list.replaceChildren(...rows);
+ }
+ function presetStamp(view,selection){
+  const {kind,name}=selection;
+  return JSON.stringify([view.scope.accountId,view.scope.documentId,view.loadout.at,kind,name,
+   kind==='saved'?view.loadout.presets?.find(preset=>preset.name===name)?.updatedAt:(view.loadout.restoreRevision??view.loadout.canRestore)]);
+ }
+ function canReadPresetPreview(){
+  return canPollPanel()&&host.dataset.view==='operations'&&el('loadoutSection').open&&el('loadoutPresetsSection').open&&
+   !stale&&current?.allowed&&samePageScope(current.scope,currentScope());
+ }
+ const suggestionStamp=view=>JSON.stringify([view?.scope.accountId,view?.scope.documentId,view?.loadout.at,view?.loadout.suggestionRevision,view?.loadout.suggestionReady]);
+ const canReadLoadoutSuggestion=()=>canReadPresetPreview()&&el('presetSuggestSection').open&&current?.loadout.suggestionReady===true;
+ function syncSuggestionControls(){
+  const pending=presetEquipmentPending(),ready=canReadLoadoutSuggestion()&&!pending;
+  if(!ready&&(suggestionAttempt||suggestionChoice!==null))clearLoadoutSuggestion();
+  if(pending&&canReadPresetPreview()&&el('presetSuggestSection').open){
+   suggestionWasPending=true;
+   setText(el('presetSuggestStatus'),errors.PAGE_EQUIPMENT_PENDING);
+  }
+  const writable=ready&&!busy&&!suggestionAttempt;
+  for(const row of el('presetSuggestRoles').children){
+   row.disabled=!writable;
+   const selected=String(row.value===suggestionChoice);
+   if(row.getAttribute('aria-pressed')!==selected)row.setAttribute('aria-pressed',selected);
+  }
+ }
+ function renderLoadoutSuggestion(view){
+  if(!el('presetSuggestSection').open)return;
+  const at=suggestionStamp(view),roles=view?.loadout.suggestionRoles||[],key=JSON.stringify(roles);
+  if(suggestionAt!==at){suggestionAt=at;clearLoadoutSuggestion();}
+  if(suggestionKey!==key){
+   suggestionKey=key;
+   clearLoadoutSuggestion();
+   const labels={HACK:['c3.copy.hack','入侵'],SEARCH:['c3.copy.search','搜索'],DECRYPT:['c3.copy.decrypt','解密']};
+   el('presetSuggestRoles').replaceChildren(...roles.map(({ability,target},index)=>{
+    const button=document.createElement('button'),label=document.createElement('span'),kind=document.createElement('span');
+    button.type='button';button.className='choice-option';button.value=String(index);
+    if(Object.hasOwn(labels,ability))setCopy(label,...labels[ability]);
+    else setText(label,ability);
+    kind.setAttribute('data-language-raw','');kind.textContent=target;
+    button.append(label,kind);
+    return button;
+   }));
+  }
+  const status=el('presetSuggestStatus');
+  if(!status.textContent||suggestionWasPending){
+   suggestionWasPending=false;
+   if(!view?.loadout.suggestionReady)setText(status,errors.PAGE_PRESET_LOADOUT_STALE);
+   else if(roles.length)setCopy(status,"c3.copy.choose-a-role-to-compare-equipment-you-own","按用途查看已有装备的搭配建议");
+   else setCopy(status,"c3.copy.no-comparable-roles-in-the-current-equipment-data","当前配装数据暂无可比较的用途");
+  }
+  syncSuggestionControls();
+ }
+ async function readLoadoutSuggestion(role,choice){
+  if(!role||!canReadLoadoutSuggestion()||busy||presetEquipmentPending()||suggestionAttempt)return;
+  clearLoadoutSuggestion();
+  suggestionChoice=choice;
+  const attempt={scope:current.scope,at:current.loadout.at,revision:current.loadout.suggestionRevision,key:suggestionStamp(current)};
+  suggestionAttempt=attempt;
+  setCopy(el('presetSuggestStatus'),"c3.copy.calculating-a-loadout-suggestion","正在计算配装建议…");
+  syncSuggestionControls();
+  const active=()=>suggestionAttempt===attempt&&canReadLoadoutSuggestion()&&suggestionStamp(current)===attempt.key&&!presetEquipmentPending();
+  try{
+   const result=await client().suggestLoadout(role,attempt.scope,attempt.at,attempt.revision);
+   if(!active())return;
+   if(result.blocked){setText(el('presetSuggestStatus'),errors[result.blocked]||errors.PAGE_PRESET_SUGGEST_UNAVAILABLE);return;}
+   el('presetSuggestName').textContent=result.softwareName;
+   setCopy(el('presetSuggestPower'),"c3.copy.estimated-power","预计能力：{value1}",{value1:result.power});
+   renderPresetSteps(result.steps,el('presetSuggestSteps'));
+   if(result.steps.length)setCopy(el('presetSuggestStatus'),"c3.label.suggested-equipment-changes","建议的配装变更");
+   else setCopy(el('presetSuggestStatus'),"c3.copy.the-current-loadout-matches-this-suggestion","当前配装已符合建议");
+  }catch(error){
+   if(active())setText(el('presetSuggestStatus'),errors[error?.code||error?.message]||errors.PAGE_PRESET_SUGGEST_UNAVAILABLE);
+  }finally{
+   if(suggestionAttempt===attempt){
+    if(!active())clearLoadoutSuggestion();
+    suggestionAttempt=null;
+    renderLoadoutSuggestion(current);
+   }
+  }
+ }
+ async function readPresetPreview(){
+  if(!canReadPresetPreview()||!presetSelection||busy||presetEquipmentPending())return;
+  const selection=presetSelection,scope=current.scope,api=client(),key=presetStamp(current,selection);
+  const previous=presetPreviewRead,sameRead=previous?.key===key;
+  if(sameRead&&(previous.retryAt===null||Date.now()<previous.retryAt))return;
+  const attempt={key,phase:'reading',retryAt:null};
+  presetPreviewRead=attempt;
+  presetPreview=null;
+  renderPresetSteps([]);
+  setText(el('presetStatus'),c3Copy("c3.copy.calculating-equipment-changes","正在计算配装变更…"));
+  syncPresetControls();
+  const active=()=>presetPreviewRead===attempt&&canReadPresetPreview()&&!presetEquipmentPending()&&
+   samePageScope(scope,current.scope)&&presetSelection===selection&&presetStamp(current,selection)===key;
+  try{
+   const result=await (selection.kind==='saved'?api.previewLoadoutPreset(selection.name,scope):api.previewLoadoutRestore(scope));
+   if(!active())return;
+   attempt.phase='ready';
+   presetPreview=result;
+   const steps=Array.isArray(result?.steps)?result.steps:[];
+   renderPresetSteps(steps);
+   setText(el('presetStatus'),result?.blocked?(errors[result.blocked]||c3Copy("c3.copy.the-loadout-preset-cannot-be-applied","当前配装方案无法应用")):
+    steps.length?c3Copy("c3.copy.these-changes-will-be-applied-in-order","以下变更将按顺序执行"):c3Copy("c3.copy.the-current-loadout-already-matches-this-preset","当前配装已符合方案"));
+  }catch(e){
+   if(!active())return;
+   const code=e?.code||e?.message;
+   attempt.phase='failed';
+   // Reuse the next visible panel read for one retry. Domain failures wait for new data or a new selection.
+   if(!sameRead&&['CENTER_STORE_TIMEOUT','CENTER_STORE_UNAVAILABLE'].includes(code))attempt.retryAt=Date.now()+1000;
+   setText(el('presetStatus'),attempt.retryAt===null
+    ?(code==='CENTER_STORE_TIMEOUT'?c3Copy("c3.copy.the-loadout-preview-failed-select-the-preset-again","配装方案预览失败，请重新选择"):errors[code]||c3Copy("c3.copy.the-loadout-preview-failed-select-the-preset-again","配装方案预览失败，请重新选择"))
+    :c3Copy("c3.copy.reading-failed-temporarily-retrying","读取暂时失败，正在重试…"));
+  }
+  syncPresetControls();
+ }
+ function renderLoadoutPresets(view,readPreview=true){
+  const rows=view?.loadout?.presets||[];
+  const listKey=JSON.stringify(rows.map(preset=>preset.name));
+  if(presetListKey!==listKey){
+   presetListKey=listKey;
+   el('presetChoices').replaceChildren(...rows.map(preset=>{
+    const row=document.createElement('button');
+    row.className='choice-option';
+    row.type='button';
+    row.value=preset.name;
+    row.setAttribute('data-language-raw','');
+    row.textContent=preset.name;
+    return row;
+   }));
+  }
+  if((presetSelection?.kind==='saved'&&!rows.some(row=>row.name===presetSelection.name))||
+      (presetSelection?.kind==='restore'&&!view?.loadout.canRestore)){
+   presetSelection=null;
+   presetDeleteArmed=false;
+   invalidatePresetPreview();
+  }
+  if(!presetSelection)setText(el('presetStatus'),!view?c3Copy("c3.copy.loadout-presets-not-read","配装方案未读取"):rows.length?c3Copy("c3.copy.select-a-preset-to-preview-its-changes","选择方案以预览变更"):c3Copy("c3.copy.no-loadout-presets-saved-yet","还没有配装方案"));
+  renderLoadoutSuggestion(view);
+  if(readPreview)void readPresetPreview();
+ }
+ function selectPreset(kind,name){
+  if(!canReadPresetPreview()||busy)return;
+  presetDeleteArmed=false;
+  if(presetSelection?.kind===kind&&presetSelection.name===name&&presetPreviewRead?.phase!=='failed'){
+   syncPresetControls();
+   return;
+  }
+  presetSelection={kind,name};
+  invalidatePresetPreview();
+  void readPresetPreview();
+  syncPresetControls();
+ }
  const choices=new Map();
- for(const name of ['mercenary','destination'])choices.set(name,createInlineChoice(el(name),el(name+'Choices'),()=>{for(const choice of choices.values())choice.close?.();}));
+ const expeditionGoals=()=>[
+  {id:'default',name:c3Copy("c3.copy.use-current-rules","沿用现有规则")},
+  {id:'fast',name:c3Copy("c3.copy.prefer-shorter-missions","优先短耗时")},
+  {id:'low-risk',name:c3Copy("c3.copy.prefer-lower-risk","优先低风险")},
+  {id:'economy',name:c3Copy("c3.copy.prefer-lower-cost","优先省资源")}
+ ];
+ for(const name of ['mercenary','destination','mercGoal','droneGoal','droneLocation','droneMission'])choices.set(name,createInlineChoice(el(name),el(name+'Choices'),()=>{for(const choice of choices.values())choice.close?.();}));
  shadow.addEventListener('click',event=>{for(const [name,choice]of choices)if(!event.composedPath().includes(el(name))&&!event.composedPath().includes(el(name+'Choices')))choice.close?.();});
- function options(control,items,empty){choices.get(control.id).set(items,empty);}
+ function options(control,items,empty,group){choices.get(control.id).set(items,empty,group);}
+ for(const kind of ['merc','drone'])options(el(kind+'Goal'),expeditionGoals());
  function createEquipmentList(control, list, emptyState) {
   const cards = new Map();
-  let previousIds = [], items = [];
+  let previousIds = [], items = [], previousGroup, lastLocale = null;
   const outlines = {
    CPU:'M6 6h12v12H6z M9 9h6v6H9z M9 3v3m6-3v3m-6 12v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3',
    GPU:'M3 6h18v11H3z M3 8H1v11m6-2v2h8v-2 M9 9a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5m7 0a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5',
@@ -259,7 +1080,7 @@
    details.className = 'equipment-metrics';
    const installed = document.createElement('span');
    installed.className = 'equipment-badge';
-   setText(installed,'已安装');
+   setCopy(installed,'c3.copy.installed','已安装');
    copy.append(name, details);
    button.append(icon, copy, installed);
    return {button, icon, name, details, installed, metricsKey:''};
@@ -267,16 +1088,17 @@
   function updateCard(card, item) {
    updateIcon(card,item);
    if (card.name.textContent !== item.name) card.name.textContent = item.name;
-   card.installed.hidden = item.installed !== true;
+   const hidden = item.installed !== true;
+   if (card.installed.hidden !== hidden) card.installed.hidden = hidden;
    const values = control.id === 'hardware' ? item.stats || [] : item.functions || [];
-   const key = JSON.stringify(values);
+   const key = JSON.stringify([formatTag('zh-CN'),values]);
    if (key === card.metricsKey) return;
    card.metricsKey = key;
    const text = (value, unit) => Number.isFinite(value) ? value + (unit ? ' ' + unit : '') : '—';
    const lines = values.map(row => control.id === 'hardware'
-    ? row.label + ' ' + text(row.value,row.unit)
+    ? equipmentLabel(row,'hardware') + ' ' + text(row.value,row.unit)
     : row.type + ' ' + (row.min === null && row.max === null ? '—' : text(row.min) + '–' + text(row.max)));
-   if (!lines.length) lines.push(control.id === 'hardware' ? '参数未读取' : '功能参数未读取');
+   if (!lines.length) lines.push(control.id === 'hardware' ? c3Copy("c3.copy.parameters-not-read","参数未读取") : c3Copy("c3.copy.ability-parameters-not-read","功能参数未读取"));
    card.details.replaceChildren(...lines.map(line => {
     const metric = document.createElement('span');
     setText(metric,line);
@@ -285,8 +1107,13 @@
   }
   return {
    sync: apply,
-   set(next, empty) {
-    if (items !== next) {
+   set(next, empty, group) {
+    if (group !== previousGroup) {
+     previousGroup = group;
+     list.scrollTop = 0;
+    }
+    if (items !== next || lastLocale !== formatTag('zh-CN')) {
+     lastLocale = formatTag('zh-CN');
      items = next;
      const ids = [...new Set(items.map(item => item.id))];
      const retained = new Set(ids);
@@ -302,13 +1129,13 @@
        const button = cards.get(id).button;
        if (list.children[index] !== button) list.insertBefore(button, list.children[index] || null);
       }
-      list.scrollTop = 0;
       previousIds = ids;
      }
     }
     if (!cards.has(control.value)) control.value = items.find(item => item.installed)?.id ?? items[0]?.id ?? '';
-    list.hidden = !items.length;
-    emptyState.hidden = !!items.length;
+    const hasItems = items.length > 0;
+    if (list.hidden !== !hasItems) list.hidden = !hasItems;
+    if (emptyState.hidden !== hasItems) emptyState.hidden = hasItems;
     if (!items.length) setText(emptyState, empty);
     apply();
    },
@@ -318,27 +1145,36 @@
   choices.set(name, createEquipmentList(el(name),el(name+'Choices'),el(name+'Empty')));
  }
  const loadoutFilter={hardware:'CPU',software:'HACK'},filterKeys={hardware:'',software:''},typeSelection={hardware:new Map(),software:new Map()};
- const softwareKinds=['HACK','DECRYPT','SEARCH','VIEW','LOAD'],softwareLabels={HACK:'入侵',DECRYPT:'解密',SEARCH:'搜索',VIEW:'查看',LOAD:'加载',OTHER:'其他'};
+ const softwareKinds=['HACK','DECRYPT','SEARCH','VIEW','LOAD'],softwareLabels={get HACK(){return c3Copy("c3.copy.hack","入侵");},
+  get DECRYPT(){return c3Copy("c3.copy.decrypt","解密");},
+  get SEARCH(){return c3Copy("c3.copy.search","搜索");},
+  get VIEW(){return c3Copy("c3.copy.view","查看");},
+  get LOAD(){return c3Copy("c3.copy.load","加载");},
+  get OTHER(){return c3Copy("c3.copy.other","其他");}};
  function renderLoadout(view){
   const hardware=view?.loadout?.hardware||[],software=view?.loadout?.software||[];
   const kinds={hardware:['CPU','GPU','RAM','PSU',...(hardware.some(x=>!['CPU','GPU','RAM','PSU'].includes(x.category))?['OTHER']:[])],software:[...softwareKinds,...(software.some(x=>!x.functions?.length||x.functions.some(f=>!softwareKinds.includes(f.type)))?['OTHER']:[])]};
   for(const kind of ['hardware','software']){
    if(!kinds[kind].includes(loadoutFilter[kind]))loadoutFilter[kind]=kinds[kind][0]||'';
-   const group=el(kind+'Types'),key=kinds[kind].join('|');
-   if(filterKeys[kind]!==key){filterKeys[kind]=key;group.replaceChildren();for(const type of kinds[kind]){const button=document.createElement('button');button.type='button';button.dataset.loadoutType=type;setText(button,kind==='software'?softwareLabels[type]:type==='OTHER'?'其他':type);group.append(button);}}
+   const group=el(kind+'Types'),key=JSON.stringify([formatTag('zh-CN'),kinds[kind]]);
+   if(filterKeys[kind]!==key){filterKeys[kind]=key;group.replaceChildren();for(const type of kinds[kind]){const button=document.createElement('button');button.type='button';button.dataset.loadoutType=type;setText(button,kind==='software'?softwareLabels[type]:type==='OTHER'?c3Copy("c3.copy.other","其他"):type);group.append(button);}}
    for(const button of group.children){const pressed=String(button.dataset.loadoutType===loadoutFilter[kind]);if(button.getAttribute('aria-pressed')!==pressed)button.setAttribute('aria-pressed',pressed);}
   }
   const rows={hardware:hardware.filter(x=>loadoutFilter.hardware==='OTHER'?!['CPU','GPU','RAM','PSU'].includes(x.category):x.category===loadoutFilter.hardware),software:software.filter(x=>loadoutFilter.software==='OTHER'?!x.functions?.length||x.functions.some(f=>!softwareKinds.includes(f.type)):x.functions?.some(f=>f.type===loadoutFilter.software))};
-  for(const kind of ['hardware','software']){options(el(kind),rows[kind],rows[kind].length?'':view?.loadout?.available?'此类装备为空':'未读取');const selected=typeSelection[kind].get(loadoutFilter[kind]);if(selected&&rows[kind].some(x=>x.id===selected)){el(kind).value=selected;choices.get(kind).sync();}else if(selected)typeSelection[kind].delete(loadoutFilter[kind]);}
+  for(const kind of ['hardware','software']){options(el(kind),rows[kind],rows[kind].length?'':view?.loadout?.available?c3Copy("c3.copy.no-items-in-this-category","此类装备为空"):c3Copy("c3.label.not-read","未读取"),loadoutFilter[kind]);const selected=typeSelection[kind].get(loadoutFilter[kind]);if(selected&&rows[kind].some(x=>x.id===selected)){el(kind).value=selected;choices.get(kind).sync();}else if(selected)typeSelection[kind].delete(loadoutFilter[kind]);}
   renderEquipment(view);
  }
  let hardwareKey='',softwareKey='',equipmentScope='',hardwareScope='';
+ function equipmentLabel(row,kind){
+  const prefix=kind==='resource'?'c3.resources.':'c3.hardware.';
+  return c3Copy(prefix+row.key,row.label);
+ }
  const resourceNumber=value=>Number.isFinite(value)?String(value):'—';
  function renderResourceRows(parent,readings,isDemand=false){
   const list=document.createElement('div');list.className='resource-rows';
   for(const reading of readings){
    const row=document.createElement('div');row.className='resource-row';
-   const label=document.createElement('span');label.className='resource-label';setText(label,reading.label);
+   const label=document.createElement('span');label.className='resource-label';setText(label,equipmentLabel(reading,'resource'));
    const track=document.createElement('div');track.className='resource-track';track.setAttribute('aria-hidden','true');
    const value=document.createElement('span');value.className='resource-value';
    const unit=reading.unit?' '+reading.unit:'';
@@ -348,7 +1184,7 @@
    const range=isDemand&&Number.isFinite(base)&&base===peak?resourceNumber(base):resourceNumber(base)+(isDemand?'–':' / ')+resourceNumber(isDemand?peak:capacity);
    value.textContent=range+unit;
    if(isDemand&&Number.isFinite(reading.allocated)){
-    const allocated=document.createElement('small');setText(allocated,'当前 '+resourceNumber(reading.allocated)+unit);value.append(allocated);
+    const allocated=document.createElement('small');setText(allocated,c3Copy("c3.copy.current","当前 {value1}{value2}",{value1:resourceNumber(reading.allocated),value2:unit}));value.append(allocated);
    }
    const known=Number.isFinite(capacity)&&capacity>0&&(Number.isFinite(base)||Number.isFinite(peak));
    const ratio=known?(Number.isFinite(peak)?peak:base)/capacity:null;
@@ -366,7 +1202,7 @@
   const hardware=view?.loadout?.hardware||[],software=view?.loadout?.software||[],selected=hardware.find(x=>x.id===el('hardware').value),installed=selected&&hardware.find(x=>x.installed&&x.category===selected.category),program=software.find(x=>x.id===el('software').value);
   const capacity=new Map((view?.loadout?.resources||[]).map(row=>[row.key,row.capacity]));
   const demands=program?.demands?.map(row=>({...row,capacity:capacity.get(row.key),allocated:program.installed?row.allocated:null}));
-  const hwKey=JSON.stringify([view?.scope,selected,installed]),swKey=JSON.stringify([view?.scope,program,demands]),scopeKey=JSON.stringify(view?.scope);if(hwKey===hardwareKey&&swKey===softwareKey)return;const keepResources=scopeKey===equipmentScope&&el('softwareInfo').querySelector('details')?.open===true;equipmentScope=scopeKey;
+  const tag=formatTag('zh-CN'),hwKey=JSON.stringify([tag,view?.scope,selected,installed]),swKey=JSON.stringify([tag,view?.scope,program,demands]),scopeKey=JSON.stringify(view?.scope);if(hwKey===hardwareKey&&swKey===softwareKey)return;const keepResources=scopeKey===equipmentScope&&el('softwareInfo').querySelector('details')?.open===true;equipmentScope=scopeKey;
   const element=(tag,value)=>{const node=document.createElement(tag);if(value!==undefined)setText(node,value);return node;};
   const number=value=>Number.isFinite(value)?String(value):'—';
   function table(parent,headers,rows){if(!rows.length)return;const node=element('table');node.className='equipment-stats'+(parent.id==='hardwareInfo'?' hardware-comparison':'');const head=element('thead'),heading=element('tr');for(const name of headers)heading.append(element('th',name));head.append(heading);const body=element('tbody');for(const values of rows){const row=element('tr');for(const value of values)row.append(element('td',value));body.append(row);}node.append(head,body);parent.append(node);}
@@ -383,11 +1219,12 @@
     const keys = new Set([...current.keys(), ...candidate.keys()]);
     if (keys.size) {
      const details = element('details');
+     details.className = 'ops-subsection';
      details.open = open;
-     details.append(element('summary','对比当前硬件'));
-     table(details,['参数','当前','所选'], [...keys].map(key => {
+     details.append(element('summary',c3Copy("c3.copy.compare-with-installed-hardware","对比当前硬件")));
+     table(details,[c3Copy("c3.copy.parameter","参数"),c3Copy("c3.copy.current-2","当前"),c3Copy("c3.copy.selected","所选")], [...keys].map(key => {
       const measurement = candidate.get(key) || current.get(key);
-      return [measurement.label + (measurement.unit ? ' · ' + measurement.unit : ''), number(current.get(key)?.value), number(candidate.get(key)?.value)];
+      return [equipmentLabel(measurement,'hardware') + (measurement.unit ? ' · ' + measurement.unit : ''), number(current.get(key)?.value), number(candidate.get(key)?.value)];
      }));
      holder.append(details);
     }
@@ -401,8 +1238,9 @@
     metadata(holder,program);
     if (demands?.length) {
      const details = element('details');
+     details.className = 'ops-subsection';
      details.open = keepResources;
-     details.append(element('summary','资源需求'));
+     details.append(element('summary',c3Copy("c3.copy.resources","资源需求")));
      renderResourceRows(details,demands,true);
      holder.append(details);
     }
@@ -418,7 +1256,7 @@
    resourceScope = scope;
   }
   const rows = view?.loadout?.resources || [];
-  const key = JSON.stringify([scope,rows]);
+  const key = JSON.stringify([formatTag('zh-CN'),scope,rows]);
   if (key === resourceKey) return;
   resourceKey = key;
   const mount = el('systemUsage');
@@ -426,121 +1264,527 @@
   if (!rows.length) {
    const empty = document.createElement('p');
    empty.className = 'equipment-empty';
-   setText(empty,'暂无资源数据');
+   setText(empty,c3Copy("c3.copy.no-resource-data","暂无资源数据"));
    mount.append(empty);
    return;
   }
   renderResourceRows(mount,rows);
  }
- function enabled(){const write=!!current?.allowed&&!busy&&!stale;shadow.querySelectorAll('[data-refresh],#autoMarket,#autoReload,[data-job-type],#equipHardware,#equipSoftware,#unequipSoftware,#saveMerc,#saveDrone').forEach(x=>x.disabled=!write);el('mercForm').disabled=!write;el('droneForm').disabled=!write;el('hardware').disabled=stale||!current?.loadout.available;el('software').disabled=stale||!current?.loadout.available;el('equipHardware').disabled||=!el('hardware').value;el('equipSoftware').disabled||=!el('software').value;el('unequipSoftware').disabled||=!el('software').value;el('droneEnabled').disabled=!write||(!current?.droneAvailable&&!el('droneEnabled').checked);el('state').disabled=busy;const running=['queued','reconnecting','waiting-minigame','refreshing','starting','waiting-ack','running','finishing','cancelling'].includes(current?.jobs?.batch?.phase);el('runJobs').disabled=!write||running||current?.queue?.active==='auto-jobs'||current?.queue?.queued?.includes('auto-jobs');el('stopJobs').hidden=!['queued','waiting-minigame','refreshing','starting','waiting-ack','running','finishing','cancelling','reconnecting'].includes(current?.jobs?.batch?.phase);el('stopJobs').disabled=!write||current?.jobs?.batch?.phase==='cancelling';for(const choice of choices.values())choice.sync();const hw=current?.loadout?.hardware?.find(x=>x.id===el('hardware').value),sw=current?.loadout?.software?.find(x=>x.id===el('software').value);el('equipHardware').disabled||=hw?.installed===true;el('equipSoftware').disabled||=sw?.installed===true;el('unequipSoftware').disabled||=sw?.installed!==true;const pending=['queued','requested','unconfirmed'].includes(current?.operation?.phase);for(const id of ['equipHardware','equipSoftware','unequipSoftware'])el(id).disabled||=pending;el('equipHardware').hidden=!hw||hw.installed===true;el('equipSoftware').hidden=!sw||sw.installed===true;el('unequipSoftware').hidden=!sw||sw.installed!==true;}
+ const savedExpeditionDrafts={merc:null,drone:null};
+ let rejectedDroneLocationScope=null;
+ const expeditionFields={
+  merc:{mercInterval:'checkIntervalMinutes',mercEnabled:'enabled',mercClaim:'autoClaim',mercDecide:'autoDecide',
+   mercInsurance:'hasInsurance',mercUsol:'autoChooseUsolFirst',mercCheapest:'autoChooseMerc',mercIgnoreElite:'ignoreEliteMerc',
+   mercGoal:'goal',mercenary:'mercenaryId',destination:'locationConfigId',
+   mercSmartBudget:'smartBudgetEnabled',mercCostLimit:'applyMercCostLimiter',maxCost:'maxMercCost',mercBalanceGuard:'pauseBelowCredits',minCredits:'minCredits',
+   mercWeights:'decisionWeightsEnabled',mercLootWeight:'lootWeight',mercRiskWeight:'riskWeight',mercVeterans:'getRidOfVeterans'},
+  drone:{droneEnabled:'enabled',dronePaused:'paused',droneClaim:'autoClaim',droneDecide:'autoDecide',
+   droneAuto:'autoChooseLocation',droneGoal:'goal',droneCharge:'fullChargeOnly',
+   droneLocation:'locationConfigId',droneMission:'missionId',droneRepair:'repairEnabled',droneRepairFail:'pauseOnRepairFail',
+   droneDurability:'repairDurabilityThreshold',droneBattery:'lowBatteryThreshold',droneLowBattery:'repairOnLowBattery',
+   droneWeights:'decisionWeightsEnabled',droneLoot:'lootWeight',droneRisk:'riskWeight'}
+ };
+ function expeditionPatch(kind){
+  const baseline=savedExpeditionDrafts[kind],patch={};
+  if(!baseline)return patch;
+  for(const [id,key] of Object.entries(expeditionFields[kind])){
+   const field=el(id),prior=baseline[id];
+   if(typeof prior==='boolean'){
+    if(field.checked!==prior)patch[key]=field.checked;
+   }else if(field.value!==prior){
+    if(field.type!=='number')patch[key]=field.value||null;
+    else if(field.value===''||prior===''||field.valueAsNumber!==Number(prior))patch[key]=field.valueAsNumber;
+   }
+  }
+  if(kind==='merc'){
+   const enabling=patch.enabled===true;
+   for(const [id,amount] of [['mercCostLimit','maxCost'],['mercBalanceGuard','minCredits']]){
+    const guard=expeditionFields.merc[id],key=expeditionFields.merc[amount],checked=el(id).checked;
+    if(enabling)patch[guard]=checked;
+    if(!checked)delete patch[key];
+    else if((enabling||patch[guard]===true)&&el(amount).value!=='')patch[key]=el(amount).valueAsNumber;
+   }
+  }
+  return patch;
+ }
+ function expeditionDraftChanged(saved) {
+  return Object.entries(saved).some(([id,value])=>{
+   const field=el(id);
+   if(typeof value==='boolean')return field.checked!==value;
+   if(field.type==='number'&&field.value!==''&&value!=='')return field.valueAsNumber!==Number(value);
+   return field.value!==value;
+  });
+ }
+ function savedExpeditionStatus(settings){
+  if(!settings)return {tone:'unknown',text:c3Copy("c3.label.not-read","未读取")};
+  if(typeof settings.enabled!=='boolean')return {tone:'unknown',text:c3Copy("c3.copy.not-set","未设置")};
+  if(settings.enabled===false)return {tone:'off',text:c3Copy("c3.copy.saved-off","已保存：关闭")};
+  return settings.paused===true?{tone:'paused',text:c3Copy("c3.copy.saved-paused","已保存：暂停")}:{tone:'enabled',text:c3Copy("c3.copy.saved-on","已保存：开启")};
+ }
+ function renderExpeditionState() {
+  for(const [kind,settings,dirty] of [['merc',current?.merc,dirtyMerc],['drone',current?.drone,dirtyDrone]]) {
+   const saved=el(kind+'Saved'),state=savedExpeditionStatus(settings);
+   if(saved.dataset.tone!==state.tone)saved.dataset.tone=state.tone;
+   setText(saved,state.text);
+   setText(el(kind+'Dirty'),dirty?c3Copy("c3.copy.unsaved-changes","有未保存修改"):'');
+  }
+ }
+ function setExpeditionDirty(kind,dirty) {
+  if(kind==='merc')dirtyMerc=dirty;
+  else dirtyDrone=dirty;
+ }
+ function markExpeditionDraft(kind) {
+  if(!current||stale||!savedExpeditionDrafts[kind])return;
+  setExpeditionDirty(kind,expeditionDraftChanged(savedExpeditionDrafts[kind]));
+  renderExpeditionState();
+ }
+ function renderDroneDestinations(view) {
+  const location=el('droneLocation'),mission=el('droneMission');
+  const locations=view?.droneLocations||[],missions=locations.find(row=>row.id===location.value)?.missions||[];
+  const withSelected=(items,value)=>value&&!items.some(row=>row.id===value)?[{id:value,name:c3Copy("c3.copy.saved-choice-is-awaiting-current-data","已保存的选择暂未读到")},...items]:items;
+  options(location,withSelected(locations,location.value),c3Copy("c3.copy.use-extension-selection-rules","按插件规则选择"));
+  options(mission,withSelected(missions,mission.value),c3Copy("c3.copy.default-mission-at-this-destination","该地默认任务"));
+ }
+ function renderExpeditionSettings(view) {
+  const {merc,drone}=view;
+  const mercDecisions=globalThis.Cor3ExpeditionPriority.normalizeDecisionPriority(merc);
+  const droneRules=globalThis.Cor3ExpeditionPriority.normalizeDronePriority(drone);
+  const droneDecisions=globalThis.Cor3ExpeditionPriority.normalizeDecisionPriority(drone);
+  const savedChoice=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id)?id:'';
+  const choicesWithSaved=(items,id)=>id&&!items.some(item=>item.id===id)
+   ?[{id,name:c3Copy("c3.copy.saved-choice-is-awaiting-current-data","已保存的选择暂未读到")},...items]:items;
+  const saved={
+   merc:{
+    mercInterval:String(merc.checkIntervalMinutes||30),
+    mercEnabled:merc.enabled===true,
+    mercClaim:merc.autoClaim!==false,
+    mercDecide:merc.autoDecide!==false,
+    mercInsurance:merc.hasInsurance===true,
+    mercUsol:merc.autoChooseUsolFirst!==false,
+    mercCheapest:merc.autoChooseMerc===true,
+    mercIgnoreElite:merc.ignoreEliteMerc===true,
+    mercGoal:globalThis.Cor3ExpeditionGoals?.normalize(merc.goal)||'default',
+    mercenary:savedChoice(merc.mercenaryId),
+    destination:savedChoice(merc.locationConfigId),
+    mercSmartBudget:merc.smartBudgetEnabled===true,
+    mercCostLimit:typeof merc.applyMercCostLimiter==='boolean'?merc.applyMercCostLimiter:merc.enabled!==true,
+    mercBalanceGuard:typeof merc.pauseBelowCredits==='boolean'?merc.pauseBelowCredits:merc.enabled!==true,
+    maxCost:Number.isSafeInteger(merc.maxMercCost)?String(merc.maxMercCost):'',
+    minCredits:Number.isSafeInteger(merc.minCredits)?String(merc.minCredits):'',
+    mercWeights:mercDecisions.decisionWeightsEnabled,
+    mercLootWeight:String(mercDecisions.lootWeight),
+    mercRiskWeight:String(mercDecisions.riskWeight),
+    mercVeterans:mercDecisions.getRidOfVeterans
+   },
+   drone:{
+    droneEnabled:drone.enabled===true,
+    dronePaused:drone.paused===true,
+    droneAuto:droneRules.autoChooseLocation,
+    droneGoal:droneRules.goal,
+    droneClaim:droneRules.autoClaim,
+    droneDecide:droneRules.autoDecide,
+    droneCharge:droneRules.fullChargeOnly,
+    droneLocation:savedChoice(droneRules.locationConfigId),
+    droneMission:savedChoice(droneRules.missionId),
+    droneRepair:drone.repairEnabled===true,
+    droneRepairFail:droneRules.pauseOnRepairFail,
+    droneLowBattery:droneRules.repairOnLowBattery,
+    droneDurability:String(droneRules.repairDurabilityThreshold),
+    droneBattery:String(droneRules.lowBatteryThreshold),
+    droneWeights:droneDecisions.decisionWeightsEnabled,
+    droneLoot:String(droneDecisions.lootWeight),
+    droneRisk:String(droneDecisions.riskWeight)
+   }
+  };
+  for(const [kind,fields] of Object.entries(saved)){
+   if(kind==='drone'&&rejectedDroneLocationScope){
+    if(samePageScope(view.scope,rejectedDroneLocationScope)&&savedExpeditionDrafts.drone){
+     for(const key of ['droneLocation','droneMission']){
+      savedExpeditionDrafts.drone[key]=fields[key];
+      el(key).value=fields[key];
+     }
+     setExpeditionDirty(kind,expeditionDraftChanged(savedExpeditionDrafts.drone));
+    }
+    rejectedDroneLocationScope=null;
+   }
+   if((kind==='merc'?dirtyMerc:dirtyDrone)&&expeditionDraftChanged(fields)&&expeditionDraftChanged(savedExpeditionDrafts[kind]||fields))continue;
+   savedExpeditionDrafts[kind]=fields;
+   setExpeditionDirty(kind,false);
+   if(kind==='merc'){
+    options(el('mercenary'),choicesWithSaved(view.mercenaries,fields.mercenary),c3Copy("c3.copy.automatic-selection","自动选择"));
+    options(el('destination'),choicesWithSaved(view.locations,fields.destination),c3Copy("c3.copy.use-extension-selection-rules","按插件规则选择"));
+   }
+   for(const [id,value] of Object.entries(fields)){
+    const field=el(id),key=typeof value==='boolean'?'checked':'value';
+    if(field[key]!==value)field[key]=value;
+   }
+  }
+  renderDroneDestinations(view);
+ }
+ function syncMercSettings(write){
+  el('maxCost').disabled=!write||!el('mercCostLimit').checked;
+  el('minCredits').disabled=!write||!el('mercBalanceGuard').checked;
+  const decisionWeights=write&&el('mercWeights').checked;
+  el('mercLootWeight').disabled=!decisionWeights;
+  el('mercRiskWeight').disabled=!decisionWeights;
+ }
+ function syncDroneSettings(write){
+  const choose=el('droneAuto').checked,repair=el('droneRepair').checked,decide=el('droneDecide').checked;
+  el('droneAutoChoices').hidden=!choose;
+  el('droneManualChoices').hidden=choose;
+  el('droneGoal').disabled=!write||!choose;
+  el('droneLocation').disabled=!write||choose;
+  el('droneMission').disabled=!write||choose||!el('droneLocation').value;
+  for(const id of ['droneRepairFail','droneDurability','droneLowBattery'])el(id).disabled=!write||!repair;
+  el('droneBattery').disabled=!write||!repair||!el('droneLowBattery').checked;
+  el('droneWeights').disabled=!write||!decide;
+  for(const id of ['droneLoot','droneRisk'])el(id).disabled=!write||!decide||!el('droneWeights').checked;
+ }
+ function enabled(){
+  const write=!!current?.allowed&&!busy&&!stale;
+  shadow.querySelectorAll('[data-refresh],#autoMarket,#autoReload,#autoSellRewardSpace,[data-job-type],#equipHardware,#equipSoftware,#unequipSoftware,#saveMerc,#saveDrone').forEach(x=>x.disabled=!write);
+  el('rewardKeepRules').disabled=!write;
+  el('saveRewardKeepRules').disabled=!write||!dirtyRewardKeep;
+  el('mercForm').disabled=!write;
+  syncMercSettings(write);
+  el('droneForm').disabled=!write;
+  syncDroneSettings(write);
+  el('hardware').disabled=stale||!current?.loadout.available;
+  el('software').disabled=stale||!current?.loadout.available;
+  el('droneEnabled').disabled=!write||(!current?.droneAvailable&&!el('droneEnabled').checked);
+  el('state').disabled=busy;
+  const running=globalThis.Cor3JobBatchFactory?.isActivePhase(current?.jobs?.batch?.phase);
+  const reason=runDisabledReason({current,stale,busy,running});
+  el('runJobs').hidden=!!running&&!!current?.allowed&&!stale;
+  el('runJobs').disabled=!!reason||!!running;
+  setText(el('runJobsReason'),reason);
+  el('stopJobs').hidden=!running;
+  el('stopJobs').disabled=!write||current?.jobs?.batch?.phase==='cancelling';
+  for(const choice of choices.values())choice.sync();
+  const hw=current?.loadout?.hardware?.find(x=>x.id===el('hardware').value);
+  const sw=current?.loadout?.software?.find(x=>x.id===el('software').value);
+  const pending=['queued','requested','unconfirmed'].includes(current?.operation?.phase);
+  el('equipHardware').disabled=!write||pending||!hw||hw.installed===true;
+  el('equipSoftware').disabled=!write||pending||!sw||sw.installed===true;
+  el('unequipSoftware').disabled=!write||pending||sw?.installed!==true;
+  el('equipHardware').hidden=!hw||hw.installed===true;
+  el('equipSoftware').hidden=!sw||sw.installed===true;
+  el('unequipSoftware').hidden=!sw||sw.installed!==true;
+  syncPresetControls();
+  renderExpeditionState();
+ }
+ function runDisabledReason({current,stale,busy,running}){
+  if(stale||!current)return c3Copy("c3.copy.waiting-for-account-verification","确认账号后可运行");
+  if(!current.allowed)return c3Copy("c3.copy.available-when-automation-resumes","恢复自动操作后可运行");
+  if(busy)return c3Copy("c3.copy.confirming-your-last-request","正在确认刚才的请求");
+  if(running)return '';
+  const executor=current.jobs?.executor;
+  if(executor==='active'||executor==='queued')return c3Copy("c3.copy.a-market-batch-is-already-queued-or-running","已有一轮市场任务，请查看进度");
+  return executor==='idle'?'':c3Copy("c3.copy.checking-market-batch-status","正在核对市场任务状态");
+ }
  function jobProgress(batch){
-  const phases={queued:'本轮已排队'+(batch.waitingFor?' · 等待 '+batch.waitingFor:''),reconnecting:'连接正在重新核对；执行结果尚未确认','waiting-minigame':'限时小游戏进行中，市场任务等待',refreshing:'正在刷新市场…',starting:'正在启动任务…','waiting-ack':'等待执行器确认；端点仍由本轮占用',finishing:'正在核对本轮结果',running:batch.leaseExpired?'端点占用已超时，等待本轮结束确认':'正在执行',cancelling:'正在停止，等待当前步骤结束',complete:batch.summary&&(batch.summary.failed||batch.summary.skipped)?'本轮已结束，请核对明细':batch.unreadMarkets?.length?'本轮已结束，部分市场未读取':batch.ready?'本轮已完成，可继续主线':'本轮已完成，等待当前操作结束',cancelled:batch.ready?'本轮已停止，可继续其他事项':'已停止，等待当前操作结束',blocked:errors[batch.code]||'本轮未确认，请查看状态',unconfirmed:'部分结果未确认，请核对任务与日志'};
-  return (phases[batch.phase]||batch.phase)+(batch.total?' · '+(batch.processed??batch.done)+' / '+batch.total:'')+(batch.current?' · '+batch.current:'')+(batch.summary?' · 成功 '+batch.summary.done+' / 失败 '+batch.summary.failed+' / 跳过 '+batch.summary.skipped:'');
+  const phases={queued:c3Copy("c3.copy.this-batch-is-queued","本轮已排队{value1}",{value1:batch.waitingFor?c3Copy('c3.job.waitingFor',' · 等待 {owner}',{owner:batch.waitingFor}):''}),reconnecting:c3Copy("c3.copy.rechecking-the-connection-execution-is-not-confirmed","连接正在重新核对；执行结果尚未确认"),'waiting-minigame':c3Copy("c3.copy.a-timed-puzzle-is-active-market-tasks-are-waiting","限时小游戏进行中，市场任务等待"),refreshing:c3Copy("c3.copy.refreshing-markets","正在刷新市场…"),starting:c3Copy("c3.copy.starting-tasks","正在启动任务…"),'waiting-ack':c3Copy("c3.copy.waiting-for-the-executor-this-batch-still-holds-the-endpoint","等待执行器确认；端点仍由本轮占用"),finishing:c3Copy("c3.copy.checking-this-batch-s-results","正在核对本轮结果"),running:batch.leaseExpired?c3Copy("c3.copy.endpoint-lease-timed-out-waiting-for-this-batch-to-finish","端点占用已超时，等待本轮结束确认"):c3Copy("c3.copy.running","正在执行"),cancelling:c3Copy("c3.copy.stopping-after-the-current-step-finishes","正在停止，等待当前步骤结束"),complete:batch.summary&&(batch.summary.failed||batch.summary.skipped)?c3Copy("c3.copy.batch-finished-check-the-results","本轮已结束，请核对明细"):batch.unreadMarkets?.length?c3Copy("c3.copy.batch-finished-some-markets-were-not-read","本轮已结束，部分市场未读取"):batch.ready?c3Copy("c3.copy.batch-complete-you-can-continue-the-story","本轮已完成，可继续主线"):c3Copy("c3.copy.batch-complete-waiting-for-the-current-operation","本轮已完成，等待当前操作结束"),cancelled:batch.ready?c3Copy("c3.copy.batch-stopped-you-can-continue-other-work","本轮已停止，可继续其他事项"):c3Copy("c3.copy.stopped-waiting-for-the-current-operation","已停止，等待当前操作结束"),blocked:errors[batch.code]||c3Copy("c3.copy.batch-unconfirmed-check-status","本轮未确认，请查看状态"),unconfirmed:c3Copy("c3.copy.some-results-are-unconfirmed-check-tasks-and-logs","部分结果未确认，请核对任务与日志")};
+  return (phases[batch.phase]||batch.phase)+(batch.total?' · '+(batch.processed??batch.done)+' / '+batch.total:'')+(batch.current?' · '+batch.current:'')+(batch.summary?c3Copy("c3.copy.succeeded-failed-skipped"," · 成功 {value1} / 失败 {value2} / 跳过 {value3}",{value1:batch.summary.done,value2:batch.summary.failed,value3:batch.summary.skipped}):'');
+ }
+ function renderResultTitle(jobs){
+  setText(el('resultTitle'),jobs?.batch?c3Copy("c3.label.batch-results","本轮明细"):c3Copy("c3.copy.recent-task-history","最近任务记录 · {value1}",{value1:date(jobs?.recent?.at)}));
+ }
+ function jobStatusText(jobs){
+  const batch=jobs?.batch,active=globalThis.Cor3JobBatchFactory?.isActivePhase(batch?.phase);
+  const executorLabel={active:c3Copy("c3.copy.another-job-batch-is-in-progress","另一批委托正在处理"),queued:c3Copy("c3.copy.another-job-batch-is-queued","另一批委托已排队"),unverified:c3Copy("c3.copy.current-job-execution-is-unconfirmed","当前委托执行状态尚未确认")}[jobs?.executor];
+  const idleLabel=jobs?.recent?.unconfirmed?c3Copy("c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed","上轮有任务结果未确认"):jobs?.autoEnabled?c3Copy("c3.copy.waiting-for-new-tasks-from-any-market","等待任一市场新任务"):c3Copy("c3.copy.waiting-for-a-manual-run","等待手动运行");
+  return active?jobProgress(batch):executorLabel||(batch?jobProgress(batch):idleLabel);
  }
  function renderJobs(jobs,previousBatch,changed=false){
-  if(jobs&&Object.hasOwn(jobs,'autoEnabled')){el('autoMarket').checked=jobs.autoEnabled;const a=jobs.autoStatus;setText(el('autoMarketState'),jobs.autoEnabled?({waiting:jobs.batch?.source==='manual'?'自动调度等待手动批次结束':'等待限时操作或当前任务结束','waiting-permission':'等待当前页面许可',submitted:'刷新后的一轮已加入队列',empty:'本次刷新没有待执行任务',review:'自动任务待核对：'+(a?.code||'请查看日志'),'legacy-loop':'已有连续自动任务，未重复启动'}[a?.phase]||'任一市场读到新任务后自动排队'):'已关闭自动运行');}
+  if(jobs&&Object.hasOwn(jobs,'autoEnabled')){
+   el('autoMarket').checked=jobs.autoEnabled;
+   const a=jobs.autoStatus;
+   const phases={
+    waiting:a?.code==='PAGE_QUEUE_UNREAD'?c3Copy("c3.copy.queue-state-is-unconfirmed-waiting-for-a-fresh-read","当前队列尚未确认，等待重新读取"):jobs.batch?.source==='manual'?c3Copy("c3.copy.automatic-scheduling-is-waiting-for-the-manual-batch","自动调度等待手动批次结束"):c3Copy("c3.copy.waiting-for-the-timed-activity-or-current-task","等待限时操作或当前任务结束"),
+    'waiting-permission':a?.code==='CENTER_STORE_TIMEOUT'?c3Copy("c3.copy.background-read-timed-out-retrying","后台读取超时，正在重试…"):c3Copy("c3.copy.waiting-for-current-page-permission","等待当前页面许可"),
+    submitted:c3Copy("c3.copy.the-refreshed-batch-is-queued","刷新后的一轮已加入队列"),
+    empty:c3Copy("c3.copy.no-pending-tasks-in-this-refresh","本次刷新没有待执行任务"),
+    review:c3Copy("c3.copy.automatic-tasks-need-review","自动任务待核对：{value1}",{value1:a?.code||c3Copy('c3.job.checkLogs','请查看日志')}),
+    'legacy-loop':c3Copy("c3.copy.continuous-jobs-are-already-enabled-no-duplicate-batch-was-started","已有连续自动任务，未重复启动")
+   };
+   setText(el('autoMarketState'),jobs.autoEnabled?(phases[a?.phase]||c3Copy("c3.copy.new-tasks-from-any-market-are-queued-automatically","任一市场读到新任务后自动排队")):c3Copy("c3.copy.automatic-batches-are-off","已关闭自动运行"));
+  }
   const batch=jobs?.batch;
-  setText(el('jobProgress'),batch?jobProgress(batch):(jobs?.autoEnabled??current?.jobs?.autoEnabled)?'等待任一市场新任务':'等待手动运行');
+  const factory=globalThis.Cor3JobBatchFactory,active=factory?.isActivePhase(batch?.phase);
+  const review=['active','queued','unverified'].includes(jobs?.executor)||['unconfirmed','blocked'].includes(batch?.phase);
+  el('jobCard').dataset.phase=active?'active':review?'review':'idle';
+  setText(el('jobProgress'),jobStatusText(jobs));
   if(batch&&['running','complete','cancelled','blocked','unconfirmed'].includes(batch.phase)&&previousBatch?.phase!==batch.phase)setText(el('notice'),'');
-  el('jobBar').hidden=!batch?.total;el('jobBar').max=batch?.total||1;el('jobBar').value=batch?.processed??batch?.done??0;setText(el('stopJobs'),batch?.phase==='queued'?'取消排队':'停止本轮');
-  const rows=batch?(batch.results||[]):(jobs?.recent?.rows||[]),statusLabels={pending:'等待',running:'执行中',done:'成功',failed:'失败',skipped:'跳过',bugged:'跳过',unknown:'未确认'};
-  el('resultDetails').hidden=!rows.length;setText(el('resultTitle'),batch?'本轮明细':'最近任务记录 · '+date(jobs?.recent?.at));const nextResultsKey=JSON.stringify([current?.scope?.accountId,current?.scope?.documentId,rows]);if(resultsKey!==nextResultsKey){resultsKey=nextResultsKey;el('jobResults').replaceChildren();for(const item of rows){const row=document.createElement('p');const message=item.error==='No compatible game software is available.'?'缺少兼容的游戏软件':item.error;row.textContent=(statusLabels[item.status]||'未确认')+' · '+item.name+(message?' · '+message:'');el('jobResults').append(row);}}
+  setText(el('stopJobs'),batch?.phase==='queued'?c3Copy("c3.copy.cancel-queued-batch","取消排队"):c3Copy("c3.label.stop-this-batch","停止本轮"));
+  const rows=renderJobResults(jobs);
   if(rows.some(x=>x.status==='failed')&&(changed||previousBatch?.phase!==batch?.phase&&batch?.phase==='complete'))el('resultDetails').open=true;
-  if(batch?.reason)setText(el('notice'),{AUTO_JOB_ENGINE_UNAVAILABLE:'任务脚本未就绪；本轮未启动，可在状态日志核对',PAGE_AUTOMATION_PAUSED:'页面许可已停止；本轮未启动'}[batch.reason]||'执行器启动未确认');
-  shell.setTaskStatus?.(batch);
+  if(batch?.reason)setText(el('notice'),{AUTO_JOB_ENGINE_UNAVAILABLE:c3Copy("c3.copy.task-engine-not-ready-the-batch-did-not-start-check-status","任务脚本未就绪；本轮未启动，可在状态日志核对"),PAGE_AUTOMATION_PAUSED:c3Copy("c3.copy.page-automation-is-paused-the-batch-did-not-start","页面许可已停止；本轮未启动")}[batch.reason]||c3Copy("c3.copy.executor-start-is-unconfirmed","执行器启动未确认"));
+  shell.setTaskStatus?.(batch,jobs?.executor==='idle');
+ }
+ function renderJobResults(jobs,scope=current?.scope){
+  const batch=jobs?.batch,factory=globalThis.Cor3JobBatchFactory,active=factory?.isActivePhase(batch?.phase);
+  const bar=el('jobBar');
+  bar.hidden=!batch?.total;
+  bar.max=batch?.total||1;
+  bar.value=batch?.processed??batch?.done??0;
+  const rows=batch?(batch.results||[]):(jobs?.recent?.rows||[]);
+  el('resultDetails').hidden=!rows.length;
+  renderResultTitle(jobs);
+  const nextResultsKey=JSON.stringify([formatTag('zh-CN'),scope?.accountId,scope?.documentId,!!active,rows]);
+  if(resultsKey!==nextResultsKey){
+   resultsKey=nextResultsKey;
+   const statusLabels={pending:c3Copy("c3.copy.waiting","等待"),running:c3Copy("c3.copy.running-2","执行中"),done:c3Copy("c3.copy.succeeded","成功"),failed:c3Copy("c3.copy.failed","失败"),skipped:c3Copy("c3.copy.skipped","跳过"),bugged:c3Copy("c3.copy.skipped","跳过"),unknown:c3Copy("c3.copy.unconfirmed","未确认"),unconfirmed:c3Copy("c3.copy.outcome-unconfirmed","结果未确认"),'start-unconfirmed':c3Copy("c3.copy.start-unconfirmed","未确认启动")};
+   const list=el('jobResults');
+   list.replaceChildren();
+   for(const item of rows){
+    const row=document.createElement('p');
+    const message=item.error==='No compatible game software is available.'?c3Copy("c3.copy.no-compatible-game-software-is-available","缺少兼容的游戏软件"):item.error;
+    const status=batch?factory?.resultStatus(item.status,active):item.status;
+    const state=Object.hasOwn(statusLabels,status)?status:'unknown';
+    row.dataset.result=state;
+    row.textContent=c3Copy('c3.job.row','{status} · {name}{detail}',{status:statusLabels[state],name:item.name,detail:message?' · '+message:''});
+    list.append(row);
+   }
+  }
+  return rows;
  }
  const pageWaitLabels={
-  'terminal-observing':'终端正在连接，持续 3 分钟无进展后刷新','terminal-off':'终端正在连接，自动刷新已关闭',
-  'ice-observing':'ICE Wall 正在连接，持续 3 分钟无进展后刷新','ice-off':'ICE Wall 正在连接，自动刷新已关闭','roster-held-long':'远征名单读取持续超时，已保留当前操作或排队任务',
-  'roster-observing':'远征名单读取已超时，观察中','roster-held':'远征名单读取已超时，保留当前任务','roster-off':'远征名单读取已超时，自动刷新已关闭'
+  get 'terminal-observing'(){return c3Copy("c3.copy.terminal-is-connecting-reloads-after-3-minutes-without-progress","终端正在连接，持续 3 分钟无进展后刷新");},
+  get 'terminal-off'(){return c3Copy("c3.copy.terminal-is-connecting-automatic-reload-is-off","终端正在连接，自动刷新已关闭");},
+  get 'ice-observing'(){return c3Copy("c3.copy.ice-wall-is-connecting-reloads-after-3-minutes-without-progress","ICE Wall 正在连接，持续 3 分钟无进展后刷新");},
+  get 'ice-off'(){return c3Copy("c3.copy.ice-wall-is-connecting-automatic-reload-is-off","ICE Wall 正在连接，自动刷新已关闭");},
+  get 'roster-held-long'(){return c3Copy("c3.copy.expedition-roster-is-still-overdue-pending-work-is-protected","远征名单读取持续超时，已保留当前操作或排队任务");},
+  get 'partition-observing'(){return c3Copy("c3.copy.data-partition-is-connecting-checks-whether-it-can-reload-after-3","Data Partition 正在连接，持续 3 分钟无进展后检查刷新条件");},
+  get 'partition-held'(){return c3Copy("c3.copy.data-partition-is-connecting-waiting-for-current-or-queued-work","Data Partition 正在连接，等待当前操作或排队任务");},
+  get 'partition-held-long'(){return c3Copy("c3.copy.data-partition-connection-timed-out-current-or-queued-work-has-been","Data Partition 连接持续超时，已保留当前操作或排队任务");},
+  get 'partition-off'(){return c3Copy("c3.copy.data-partition-is-connecting-automatic-reload-is-off","Data Partition 正在连接，自动刷新已关闭");},
+  get 'roster-observing'(){return c3Copy("c3.copy.expedition-roster-timed-out-monitoring","远征名单读取已超时，观察中");},
+  get 'roster-held'(){return c3Copy("c3.copy.expedition-roster-timed-out-current-activity-protected","远征名单读取已超时，保留当前任务");},
+  get 'roster-off'(){return c3Copy("c3.copy.expedition-roster-timed-out-automatic-reload-is-off","远征名单读取已超时，自动刷新已关闭");}
  };
+ const operationLabels={
+  get 'initial-fetch'(){return c3Copy("c3.copy.reading-startup-data","读取启动数据");},
+  get 'manual-market:roster-home'(){return c3Copy("c3.copy.reading-core-expedition-roster","读取 CORE 远征名单");},
+  get 'manual-market:roster-usol'(){return c3Copy("c3.copy.reading-usol-expedition-roster","读取 USOL 远征名单");},
+  get 'auto-update-markets'(){return c3Copy("c3.copy.refreshing-markets-2","刷新市场");},
+  get 'manual-market:COR3_REFRESH_ALL_MARKETS_SEQ'(){return c3Copy("c3.copy.refreshing-markets-2","刷新市场");},
+  get 'job-batch-refresh'(){return c3Copy("c3.copy.refreshing-markets-2","刷新市场");},
+  get 'auto-jobs'(){return c3Copy("c3.copy.market-batch","市场任务");},
+  get 'auto-daily'(){return c3Copy("c3.copy.daily-activity","日常任务");},
+  get 'auto-send'(){return c3Copy("c3.label.mercenary-expeditions","雇佣兵远征");},
+  get 'auto-drone'(){return c3Copy("c3.label.drone-expeditions","无人机远征");},
+  get 'page-equip'(){return c3Copy("c3.copy.changing-loadout","更换配装");}
+ };
+ const operationLabel=key=>Object.hasOwn(operationLabels,key)?operationLabels[key]:(key||c3Copy("c3.copy.idle","空闲"));
  const queueText=queue=>{
-  if(!queue)return '操作状态未读取';
+  if(!queue)return c3Copy("c3.label.operation-status-not-read","操作状态未读取");
   const wait=pageWaitLabels[queue.pageWait];
-  return `执行：${queue.active||'空闲'} · 等待：${queue.queued.length}\n端点：${queue.owner||'空闲'}${queue.blocked?' · '+queue.blocked:''}`+(wait?'\n'+(globalThis.Cor3UiLanguage?.text?.(wait)||wait):'');
+  const reason=wait||(queue.blocked==='game-busy'?c3Copy("c3.copy.waiting-for-the-timed-game-activity-to-end","等待游戏内限时操作结束"):queue.blocked==='lease-expired'?c3Copy("c3.copy.operation-timed-out-waiting-for-a-result","操作超时，等待结束确认"):queue.blocked==='equipment-unconfirmed'?c3Copy("c3.copy.loadout-change-is-unconfirmed","配装结果尚未确认"):queue.blocked==='mercenary-launch-unconfirmed'?c3Copy("c3.copy.mercenary-dispatch-is-unconfirmed-waiting-for-the-game-to-confirm-it","雇佣兵派遣结果待核对，等待游戏确认"):queue.blocked?c3Copy("c3.copy.operation-result-needs-verification","操作结果待核对"):'');
+  const label=queue.active?c3Copy("c3.copy.running-3","执行：{value1}",{value1:operationLabel(queue.active)}):queue.queued.length?c3Copy("c3.copy.queued","等待开始"):queue.blocked||queue.owner?c3Copy("c3.copy.waiting-for-current-activity","等待当前操作"):c3Copy("c3.copy.idle","空闲");
+  return c3Copy('c3.job.queueSummary','{state} · 等待：{count}',{state:label,count:queue.queued.length})+(reason?'\n'+reason:'');
  };
- function renderSolverStatus(){const three=globalThis.Cor3ThreeAutomation;setText(el('threeState'),three?'解密许可：'+(three.allowed()?'开':'等待')+' · '+(three.status()?.code||'SOLVER_STARTING'):'解密许可未读取');}
+ function showQueue(queue){
+  const node=el('queue');
+  node.dataset.tone=queue?.blocked||queue?.pageWait?'wait':'normal';
+  setText(node,queueText(queue));
+ }
+ function mergeJobEvent(view,event){
+  if(!view?.jobs||!samePageScope(view.scope,event.scope))return null;
+  const snapshot=samePageScope(event.queue,event.scope)?event.queue:null;
+  const queue=snapshot?{
+   active:snapshot.active,queued:snapshot.queued||[],owner:snapshot.lease?.owner,blocked:snapshot.blocked,
+   pageWait:globalThis.Cor3PageWaitFor?.(snapshot)
+  }:null;
+  const executor=globalThis.Cor3JobBatchFactory?.executorStatus?.(snapshot,event.scope,view.jobs.reportedRunning)||'unverified';
+  return {...view,queue,jobs:{...view.jobs,batch:event.batch,executor}};
+ }
+ const identityLabels={
+  get CENTER_ACCOUNT_NOT_READY(){return c3Copy("c3.copy.waiting-for-the-game-to-load-account-data","等待游戏加载账号资料");},
+  get CENTER_IDENTITY_FORMAT(){return c3Copy("c3.copy.waiting-for-the-game-to-load-account-data","等待游戏加载账号资料");},
+  get CENTER_IDENTITY_SELECTOR_MISSING(){return c3Copy("c3.copy.the-game-is-not-displaying-the-account-yet","游戏画面暂未显示账号");},
+  get CENTER_IDENTITY_HIDDEN(){return c3Copy("c3.copy.the-game-is-not-displaying-the-account-yet","游戏画面暂未显示账号");},
+  get CENTER_PROBE_TIMEOUT(){return c3Copy("c3.copy.account-status-timed-out-retrying","账号状态读取超时，正在重试");}
+ };
+ function renderSolverStatus(){const three=globalThis.Cor3ThreeAutomation;setText(el('threeState'),three?c3Copy("c3.copy.puzzle-automation","解密许可：{value1} · {value2}",{value1:three.allowed()?c3Copy('c3.copy.on','开'):c3Copy('c3.copy.waiting','等待'),value2:three.status()?.code||'SOLVER_STARTING'}):c3Copy("c3.label.puzzle-permission-not-read","解密许可未读取"));}
  function sampleStatus(){
+  if(disposed||historyParked)return;
   const status=client()?.readStatus?.();
   if(!status)return;
   shell.setQueueStatus?.(status);
+  if(document.visibilityState==='hidden'){
+   shell.setTaskStatus?.(status.batch,Boolean(status.queue));
+   return;
+  }
   verifyVisibleScope();
   if(!panel.hidden)return;
   const {scope,queue,batch,connection}=status;
   renderSolverStatus();
-  setText(el('identity'),scope?scope.accountId+' · '+(status.allowed?'页面许可开':'自动操作暂停'):'当前账号绑定尚未确认 · '+connection);
-  setText(el('queue'),queueText(queue));
-  setText(el('jobProgress'),batch?jobProgress(batch):queue?'当前无单轮任务':'当前进度未确认');
-  shell.setTaskStatus?.(batch);
+  setText(el('droneAvailability'),c3Copy("c3.copy.open-operations-to-see-drone-status","展开操作页查看无人机"));
+  setText(el('identity'),scope?c3Copy('c3.account.status','{account} · {status}',{account:scope.accountId,status:status.allowed?c3Copy("c3.copy.page-automation-allowed","页面许可开"):c3Copy("c3.copy.automation-paused","自动操作暂停")}):(identityLabels[connection]||c3Copy("c3.copy.account-binding-is-not-confirmed-yet","当前账号绑定尚未确认")));
+  showQueue(queue);
+  setText(el('jobProgress'),batch?jobProgress(batch):queue?c3Copy("c3.copy.no-batch-active","当前无单轮任务"):c3Copy("c3.label.current-progress-is-unconfirmed","当前进度未确认"));
+  // The reopened panel can paint before its full account view has finished reading.
+  renderJobResults({batch,recent:samePageScope(scope,current?.scope)?current.jobs?.recent:null},scope);
+  shell.setTaskStatus?.(batch,Boolean(queue));
  }
- function render(view){if(stale)setText(el('notice'),'');stale=false;const changed=!current||current.scope.documentId!==view.scope.documentId||current.scope.accountId!==view.scope.accountId;if(changed){typeSelection.hardware.clear();typeSelection.software.clear();loadoutFilter.hardware='CPU';loadoutFilter.software='HACK';dirtyMerc=false;dirtyDrone=false;for(const [name,choice]of choices){el(name).value='';choice.close?.();}}const previousBatch=current?.jobs?.batch;current=view;shadow.querySelectorAll('input[type=checkbox]').forEach(x=>x.indeterminate=false);
+ function render(view,readPreviews=true){if(stale)setText(el('notice'),'');stale=false;const changed=!current||current.scope.documentId!==view.scope.documentId||current.scope.accountId!==view.scope.accountId;if(changed){resetPresets();typeSelection.hardware.clear();typeSelection.software.clear();loadoutFilter.hardware='CPU';loadoutFilter.software='HACK';dirtyMerc=false;dirtyDrone=false;dirtyRewardKeep=false;for(const [name,choice]of choices){el(name).value='';choice.close?.();}}const previousBatch=current?.jobs?.batch;current=view;shadow.querySelectorAll('input[type=checkbox]').forEach(x=>x.indeterminate=false);
   renderJobs(view.jobs,previousBatch,changed);
-  const nextTimesKey=JSON.stringify([view.scope,view.jobs?.resets]);if(timesKey!==nextTimesKey){timesKey=nextTimesKey;el('marketTimes').replaceChildren();for(const key of ['home','dark','soyuz','usol']){const row=document.createElement('div'),label=document.createElement('span'),value=document.createElement('span');label.textContent={home:'CORE',dark:'D4RK',soyuz:'SOYUZ',usol:'USOL'}[key];const timestamp=Date.parse(view.jobs?.resets?.[key]);value.textContent=Number.isFinite(timestamp)?date(timestamp):'刷新时间未读取';row.append(label,value);el('marketTimes').append(row);}}
+  renderMarketTimes(view);
   syncJobTypes(view.jobs);
-  setText(el('version'),view.version);setText(el('identity'),view.scope.accountId+' · '+(view.allowed?'页面许可开':'自动操作暂停'));
-  setText(el('queue'),queueText(view.queue));
-  if(el('loadoutSection').open)renderLoadout(view);else if(changed){options(el('hardware'),[],'未读取');options(el('software'),[],'未读取');renderEquipment(null);}renderSystemUsage(view);setText(el('loadoutAt'),'配装更新：'+date(view.loadout.at));setText(el('operation'),view.operation?view.operation.phase+' · '+view.operation.details:'');
-  if(!dirtyMerc){const m=view.merc;el('mercInterval').value=m.checkIntervalMinutes||30;el('mercEnabled').checked=m.enabled===true;el('mercClaim').checked=m.autoClaim!==false;el('mercDecide').checked=m.autoDecide!==false;el('mercUsol').checked=m.autoChooseUsolFirst!==false;el('mercCheapest').checked=m.autoChooseMerc===true;options(el('mercenary'),view.mercenaries,'自动选择');options(el('destination'),view.locations,'按插件规则选择');el('mercenary').value=m.mercenaryId||'';el('destination').value=m.locationConfigId||'';el('maxCost').value=Number.isSafeInteger(m.maxMercCost)?String(m.maxMercCost):'';el('minCredits').value=Number.isSafeInteger(m.minCredits)?String(m.minCredits):'';}
-  if(!dirtyDrone){const d=view.drone;el('droneEnabled').checked=d.enabled===true;el('dronePaused').checked=d.paused===true;el('droneAuto').checked=d.autoChooseLocation!==false;el('droneClaim').checked=d.autoClaim!==false;el('droneDecide').checked=d.autoDecide!==false;el('droneCharge').checked=d.fullChargeOnly===true;}
-  setText(el('mercDirty'),dirtyMerc?'有未保存修改':'');setText(el('droneDirty'),dirtyDrone?'有未保存修改':'');const states={ready:'已读取',empty:'已读取，列表为空',unread:'未读取'};setText(el('mercAvailability'),'CORE：'+states[view.readStatus.coreMercenaries]+' · USOL：'+states[view.readStatus.usolMercenaries]);
-  const droneLabel=view.readStatus.drone==='ready'?'无人机已读取，可用':view.readStatus.drone==='none'?'已读取，当前无无人机；解锁状态未确认':view.readStatus.drone==='error'?'无人机读取失败：'+view.readStatus.droneError:'无人机未读取';
-  setText(el('droneAvailability'),(globalThis.Cor3UiLanguage?.text?.(droneLabel)||droneLabel)+(view.cache.droneDataUpdatedAt?' · '+date(view.cache.droneDataUpdatedAt):''));
+  setText(el('identity'),c3Copy('c3.account.status','{account} · {status}',{account:view.scope.accountId,status:view.allowed?c3Copy("c3.copy.page-automation-allowed","页面许可开"):c3Copy("c3.copy.automation-paused","自动操作暂停")}));
+  showQueue(view.queue);
+  if(el('loadoutSection').open)renderLoadout(view);else if(changed){options(el('hardware'),[],c3Copy("c3.label.not-read","未读取"));options(el('software'),[],c3Copy("c3.label.not-read","未读取"));renderEquipment(null);}renderSystemUsage(view);if(el('loadoutSection').open&&el('loadoutPresetsSection').open)renderLoadoutPresets(view,readPreviews);renderEquipmentOperation(view.operation);
+  renderExpeditionSettings(view);
+  const states={ready:c3Copy("c3.copy.read-successfully","已读取"),empty:c3Copy("c3.copy.read-successfully-list-is-empty","已读取，列表为空"),unread:c3Copy("c3.label.not-read","未读取")};setText(el('mercAvailability'),c3Copy('c3.expeditions.roster','CORE：{core} · USOL：{usol}',{core:states[view.readStatus.coreMercenaries]??states.unread,usol:states[view.readStatus.usolMercenaries]??states.unread}));
   el('autoReload').checked=view.autoReload!==false;
-  setText(el('reloadHelp'),'后台空闲满 6 小时，或确认页面卡住时刷新');
-  setText(el('mercRetry'),view.mercRetryAt>Date.now()?'CR · '+date(view.mercRetryAt):'');
+  el('autoSellRewardSpace').checked=view.autoSellRewardSpace===true;
+  if(!dirtyRewardKeep){
+   const text=(view.rewardKeepRules||[]).map(({name,quantity})=>name+' = '+quantity).join('\n');
+   if(el('rewardKeepRules').value!==text)el('rewardKeepRules').value=text;
+   setText(el('rewardKeepStatus'),view.rewardKeepRules===null?c3Copy("c3.copy.automatic-sales-are-paused-because-the-keep-rules-could-not-be","保留规则无法读取，自动出售已暂停。"):'');
+  }
+  const mailNotice={
+   'expedition-mail.capacity':c3Copy("c3.copy.storage-is-full-expedition-rewards-are-still-in-the-mail","仓库空间不足，远征奖励仍在邮箱。"),
+   'expedition-mail.sale-unknown':c3Copy("c3.copy.sale-result-unconfirmed-the-reward-is-still-pending","出售结果待核实，奖励仍待领取。"),
+   'expedition-mail.claim-unconfirmed':c3Copy("c3.copy.expedition-reward-claim-is-unconfirmed","远征奖励领取结果待核实。"),
+   'expedition-mail.space-cleared':c3Copy("c3.copy.storage-space-is-available-checking-the-reward-claim","已腾出仓库空间，正在核对领奖结果。")
+  }[view.expeditionMailNotice];
+  el('expeditionMailNotice').hidden=!mailNotice;
+  setText(el('expeditionMailNotice'),mailNotice||'');
+  const flag=x=>x===true?c3Copy("c3.copy.on","开"):x===false?c3Copy("c3.copy.off","关"):c3Copy("c3.copy.not-set","未设置"),m=view.retainedSettings.merc,d=view.retainedSettings.drone;
+  setText(el('savedSettings'),c3Copy("c3.copy.auto-update-markets-auto-daily-cost-limit-maximum-cr-balance-protection","Auto Update Markets：{value1} · Auto Daily：{value2}\n费用限制：{value3} · 上限：{value4} CR\n余额保护：{value5} · 下限：{value6} CR\n智能预算：{value7} · 远征保险：{value8} · 无人机维修：{value9} · 维修失败暂停：{value10}",{value1:flag(view.defaults.markets),value2:flag(view.defaults.daily),value3:flag(m.applyMercCostLimiter),value4:m.maxMercCost??c3Copy('c3.copy.not-set','未设置'),value5:flag(m.pauseBelowCredits),value6:m.minCredits??c3Copy('c3.copy.not-set','未设置'),value7:flag(m.smartBudgetEnabled===true),value8:flag(m.hasInsurance),value9:flag(d.repairEnabled),value10:flag(d.pauseOnRepairFail)}));
+  renderViewDates(view);
+  enabled();
+ }
+ function renderViewDates(view){
+  setText(el('loadoutAt'),c3Copy("c3.copy.loadout-updated","配装更新：{value1}",{value1:date(view.loadout.at)}));
+  const droneLabel=view.readStatus.drone==='ready'?c3Copy("c3.copy.drone-read-successfully-available","无人机已读取，可用"):view.readStatus.drone==='none'?c3Copy("c3.copy.read-successfully-no-drone-found-unlock-status-is-unconfirmed","已读取，当前无无人机；解锁状态未确认"):view.readStatus.drone==='error'?c3Copy("c3.copy.drone-read-failed","无人机读取失败：{value1}",{value1:view.readStatus.droneError}):c3Copy("c3.label.drone-not-read","无人机未读取");
+  setText(el('droneAvailability'),droneLabel+(view.cache.droneDataUpdatedAt?' · '+date(view.cache.droneDataUpdatedAt):''));
+  renderReloadHelp(view);
+  setText(el('mercRetry'),view.mercRetryAt>Date.now()?c3Copy("c3.copy.insufficient-credits-next-check","余额不足，下次检查：{value1}",{value1:date(view.mercRetryAt)}):'');
   setText(el('dailyCache'),view.dailyClaim==null?'Daily · —':'Daily · '+tDaily(view.dailyClaim)+' · '+date(view.cache.dailyOpsUpdatedAt));
-  renderWings(view,changed);
+  const labels={marketDataUpdatedAt:'HOME',darkMarketDataUpdatedAt:'D4RK',soyuzMarketDataUpdatedAt:'SOYUZ',usolMarketDataUpdatedAt:'USOL',expeditionsDataUpdatedAt:c3Copy("c3.copy.expeditions","远征"),droneDataUpdatedAt:c3Copy("c3.copy.drone","无人机"),dailyOpsUpdatedAt:'Daily'};
+  setText(el('cache'),Object.entries(view.cache).map(([k,v])=>labels[k]+' '+date(v)).join('\n'));
+  setText(el('logs'),view.logs.map(x=>date(x.at)+' '+x.code+' '+x.message).join('\n')||c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志"));
+ }
+ const marketIcons=Object.freeze({"home":"factions/core_faction-96x96.png","dark":"factions/bmi_faction-96x96.png","soyuz":"factions/soyuz_faction-96x96.png","usol":"factions/usol_faction-96x96.png"});
+ const marketRows=new Map(),marketNumberFormats=new Map();
+ let marketScope=null;
+ function marketNode(tag,className){
+  const node=document.createElement(tag);
+  node.className=className;
+  return node;
+ }
+ function createMarketRow(name,iconUrl){
+  const row=marketNode('div','market-entry'),header=marketNode('div','market-label');
+  if(iconUrl){
+   const icon=marketNode('img','market-icon');
+   icon.alt='';
+   icon.width=19;
+   icon.height=19;
+   icon.src=iconUrl;
+   header.append(icon);
+  }
+  const label=document.createElement('strong');
+  label.textContent=name;
+  header.append(label);
+  const stats=marketNode('div','market-reputation'),level=marketNode('span','market-level'),xp=marketNode('span','market-xp');
+  const reset=marketNode('span','market-reset');
+  stats.append(level,xp);
+  row.append(header,stats,reset);
+  return {row,header,level,xp,reset,flag:null,track:null};
+ }
+ function renderMarketTimes(view){
+  const language=globalThis.Cor3UiLanguage,locale=language?.locale?.(),tag=formatTag('en-GB',locale);
+  const localeId=locale?.id||language?.get?.(),localeKey=JSON.stringify([localeId,tag]);
+  const {resets,marketReputation}=view.jobs||{};
+  const scopeKey=JSON.stringify([view.scope?.accountId,view.scope?.documentId]);
+  const table=el('marketTimes');
+  if(marketScope!==scopeKey){
+   marketScope=scopeKey;
+   marketRows.clear();
+   const runtime=(globalThis.browser||globalThis.chrome)?.runtime;
+   for(const [key,name]of Object.entries({home:'CORE',dark:'D4RK',soyuz:'SOYUZ',usol:'USOL'})){
+    marketRows.set(key,createMarketRow(name,runtime?.getURL?.(marketIcons[key])));
+   }
+   table.replaceChildren(...Array.from(marketRows.values(),entry=>entry.row));
+  }
+  if(!marketNumberFormats.has(tag)){
+   marketNumberFormats.set(tag,new Intl.NumberFormat(tag,{maximumFractionDigits:20}));
+  }
+  const number=marketNumberFormats.get(tag);
+  const metric=value=>Number.isFinite(value)&&value>=0?number.format(value):'—';
+  for(const [key,entry]of marketRows){
+   const resetAt=resets?.[key];
+   if(entry.localeKey!==localeKey||entry.resetAt!==resetAt){
+    const timestamp=Date.parse(resetAt);
+    setText(entry.reset,Number.isFinite(timestamp)?c3Copy("c3.copy.next-refresh","下次刷新 {value1}",{value1:date(timestamp)}):c3Copy("c3.copy.refresh-time-not-read","刷新时间未读取"));
+    entry.resetAt=resetAt;
+   }
+   const {level,progress,requiredReputation:required,isMaxLevel,isLevelLocked}=marketReputation?.[key]||{};
+   const reputationKey=JSON.stringify([localeKey,level,progress,required,isMaxLevel,isLevelLocked]);
+   entry.localeKey=localeKey;
+   if(entry.reputationKey===reputationKey)continue;
+   entry.reputationKey=reputationKey;
+   setText(entry.level,c3Copy("c3.copy.level","等级 {value1}",{value1:metric(level)}));
+   setText(entry.xp,c3Copy("c3.copy.xp","经验 {value1} / {value2}",{value1:metric(progress),value2:metric(required)}));
+   const progressKnown=Number.isFinite(progress)&&progress>=0&&Number.isFinite(required)&&required>0;
+   const gateReported=isLevelLocked===true&&isMaxLevel!==true;
+   const reachedGate=gateReported&&progressKnown&&progress>=required;
+   if(gateReported){
+    entry.level.setAttribute('data-i18n-title-key','c3.market.levelRestriction');
+    entry.level.setAttribute('title',c3Copy('c3.market.levelRestriction','The game reports a level restriction for this market.'));
+   }else{
+    entry.level.removeAttribute('data-i18n-title-key');
+    entry.level.removeAttribute('title');
+   }
+   if(isMaxLevel===true||reachedGate){
+    if(!entry.flag)entry.flag=marketNode('small','market-flag');
+    if(!entry.flag.parentNode)entry.header.append(entry.flag);
+    if(isMaxLevel===true)entry.flag.setAttribute('data-max','');
+    else entry.flag.removeAttribute('data-max');
+    setText(entry.flag,isMaxLevel===true?c3Copy("c3.copy.max-level","满级"):c3Copy("c3.copy.level-locked","已锁级"));
+   }else entry.flag?.remove();
+   if(progressKnown){
+    const shown=Math.min(progress,required);
+    if(!entry.track){
+     entry.track=marketNode('progress','market-progress');
+     entry.track.setAttribute('aria-hidden','true');
+     entry.track.max=required;
+     entry.track.value=shown;
+    }else{
+     if(entry.track.max!==required)entry.track.max=required;
+     if(entry.track.value!==shown)entry.track.value=shown;
+    }
+    if(!entry.track.parentNode)entry.row.insertBefore(entry.track,entry.reset);
+   }else entry.track?.remove();
+  }
+ }
+ function renderReloadHelp(view){
+  let message=c3Copy("c3.copy.reload-after-6-hours-idle-in-the-background-or-a-confirmed","后台空闲满 6 小时，或确认页面卡住时刷新");
   try{
    const last=JSON.parse(sessionStorage.getItem('cor3.relay.reload.'+view.scope.accountId+'.last')||'null');
-   if(last && Number.isFinite(last.at)){
-    const names={'idle':'后台空闲刷新','startup-read':'启动读取恢复','ice-empty':'ICE Wall 等待超时','terminal-connect':'终端连接超时','roster-read':'远征名单读取超时','equipment-unconfirmed':'配装回执超时'};
-    if(names[last.reason])el('reloadHelp').textContent+=' · '+(globalThis.Cor3UiLanguage?.text?.(names[last.reason])||names[last.reason])+' · '+date(last.at);
-   }
+   const reasons={'idle':c3Copy("c3.copy.background-idle-reload","后台空闲刷新"),'startup-read':c3Copy("c3.copy.startup-read-recovery","启动读取恢复"),'ice-empty':c3Copy("c3.copy.ice-wall-connection-timeout","ICE Wall 等待超时"),
+    'terminal-connect':c3Copy("c3.copy.terminal-connection-timeout","终端连接超时"),'partition-connect':c3Copy("c3.copy.data-partition-connection-timeout","Data Partition 连接超时"),
+    'market-read':c3Copy("c3.copy.market-read-timed-out","市场读取超时"),'roster-read':c3Copy("c3.copy.expedition-roster-read-timeout","远征名单读取超时"),'equipment-unconfirmed':c3Copy("c3.copy.equipment-confirmation-timeout","配装回执超时")};
+   if(Number.isFinite(last?.at)&&Object.hasOwn(reasons,last.reason))message+=' · '+reasons[last.reason]+' · '+date(last.at);
   }catch{}
-  const flag=x=>x===true?'开':x===false?'关':'未设置',m=view.retainedSettings.merc,d=view.retainedSettings.drone;
-  setText(el('savedSettings'),'Auto Update Markets：'+flag(view.defaults.markets)+' · Auto Daily：'+flag(view.defaults.daily)+'\n费用限制：'+flag(m.applyMercCostLimiter)+' · 上限：'+(m.maxMercCost??'未设置')+' CR\n余额保护：'+flag(m.pauseBelowCredits)+' · 下限：'+(m.minCredits??'未设置')+' CR\n远征保险：'+flag(m.hasInsurance)+' · 无人机维修：'+flag(d.repairEnabled)+' · 维修失败暂停：'+flag(d.pauseOnRepairFail));
-  const labels={marketDataUpdatedAt:'HOME',darkMarketDataUpdatedAt:'D4RK',soyuzMarketDataUpdatedAt:'SOYUZ',usolMarketDataUpdatedAt:'USOL',expeditionsDataUpdatedAt:'远征',droneDataUpdatedAt:'无人机',dailyOpsUpdatedAt:'Daily'};setText(el('cache'),Object.entries(view.cache).map(([k,v])=>labels[k]+' '+date(v)).join('\n'));setText(el('logs'),view.logs.map(x=>date(x.at)+' '+x.code+' '+x.message).join('\n')||'当前页面暂无运行日志');enabled();
+  setText(el('reloadHelp'),message);
  }
- function tDaily(claimed){return globalThis.Cor3UiLanguage?.text?.(claimed?'今日已领取':'今日未领取')||(claimed?'今日已领取':'今日未领取');}
- function renderWings(view,changed=false){
-  const section=el('wingsSection'),guide=el('wingsGuide');
-  const data=view?.wings, page=data?.page;
-  const history=Array.isArray(data?.history?.items)?data.history.items.filter(i=>i&&Number.isInteger(i.step)):[];
-  const hasPage=Number.isInteger(page?.currentStep)&&page.currentStep>0;
-  section.hidden=!hasPage&&!history.length;
-  if(changed||section.hidden){
-   section.open=false;guide.open=false;setText(el('wingsData'),'');
-  }
-  if(section.hidden||!section.open)return;
-  const active=history.find(i=>i.status==='ACTIVE');
-  const retired=history.some(i=>i.step===page?.currentStep&&['COMPLETED','DONE'].includes(i.status));
-  const showPage=hasPage&&!(data.history?.at>=page.at&&(retired||(active&&active.step!==page.currentStep)));
-  const lines=[];
-  if(showPage){
-   lines.push('#'+page.currentStep+' · '+(page.status||'—')+' · '+date(page.at));
-   const subtasks=Array.isArray(page.currentStepSubtasks)?page.currentStepSubtasks:[];
-   for(const task of subtasks){
-    if(!task?.title)continue;
-    lines.push(task.title+' · '+(task.status||'—')+(task.buyCost?' · '+task.buyCost+' CR':''));
-    for(const item of Array.isArray(task.barterItems)?task.barterItems:[]){
-     if(item?.title)lines.push('  '+item.title+'   '+(item.availableQuantity??'—')+' / '+(item.requiredQuantity??'—'));
-    }
-   }
-  }
-  if(history.length){
-   lines.push(date(data.history.at));
-   for(const item of history)lines.push('#'+item.step+' '+(item.title||'—')+' · '+(item.status||'—')+' · '+(item.completedSubtasks??'—')+'/'+(item.totalSubtasks??'—'));
-  }
-  setText(el('wingsData'),lines.join('\\n'));
-  guide.hidden=!globalThis.Cor3PageLifetime?.wingsMaterials?.length;
- }
- el('wingsGuide').addEventListener('toggle',()=>{
-  if(!el('wingsGuide').open || el('wingsMaterials').textContent)return;
-  const stages=globalThis.Cor3PageLifetime?.wingsMaterials || [];
-  el('wingsMaterials').textContent=stages.map(s=>['#'+s.step+'  '+s.title,...s.items.map(i=>'  '+i.name+' × '+i.quantity)].join('\\n')).join('\\n\\n');
+ function tDaily(claimed){return claimed?c3Copy('c3.copy.claimed-today','今日已领取'):c3Copy('c3.copy.unclaimed-today','今日未领取');}
+ el('autoSellRewardSpace').addEventListener('change',e=>void act(e,s=>client().saveRewardSpaceSale(el('autoSellRewardSpace').checked,s)));
+ el('rewardKeepRules').addEventListener('input',()=>{
+  dirtyRewardKeep=true;
+  setText(el('rewardKeepStatus'),c3Copy("c3.copy.keep-rules-have-unsaved-changes","保留规则待保存"));
+  enabled();
  });
- el('wingsSection').addEventListener('toggle',()=>{
-  if(el('wingsSection').open)renderWings(samePageScope(current?.scope,currentScope())?current:null);
+ el('saveRewardKeepRules').addEventListener('click',e=>{
+  const text=el('rewardKeepRules').value;
+  void act(e,async scope=>{
+   const result=await client().saveRewardKeepRules(text,scope);
+   dirtyRewardKeep=false;
+   return result;
+  });
  });
  el('autoReload').addEventListener('change',e=>void act(e,s=>client().saveAutoReload(el('autoReload').checked,s)));
  function currentScope(){return globalThis.Cor3CenterIdentity?.snapshot()||null;}
@@ -551,23 +1795,26 @@
  }
  function applyView(view){
   render(view);
-  const result=globalThis.Cor3PageDataLoader?.status(),names={loadout:'配装',expeditions:'远征',drone:'无人机',daily:'日常',markets:'市场'};
+  const result=globalThis.Cor3PageDataLoader?.status(),names={loadout:c3Copy("c3.label.loadout","配装"),expeditions:c3Copy("c3.copy.expeditions","远征"),drone:c3Copy("c3.copy.drone","无人机"),daily:c3Copy("c3.copy.daily","日常"),markets:c3Copy("c3.copy.markets","市场")};
   const own=samePageScope(result?.scope,view.scope);
-  setText(el('autoRead'),own?(result.phase==='waiting'?'自动读取等待当前任务结束（'+result.owner+'）':result.phase==='loading'?'正在自动读取'+names[result.kind]+'…':result.phase==='partial'?'尚未读到：'+result.failed.map(x=>names[x]||x).join('、'):result.phase==='retrying'?'读取暂时失败，正在重试…':''):'等待当前页面许可后自动读取');
+  setText(el('autoRead'),own?(result.phase==='waiting'?c3Copy("c3.copy.automatic-reading-waits-for-the-current-task","自动读取等待当前任务结束（{value1}）",{value1:result.owner}):result.phase==='loading'?c3Copy("c3.copy.automatically-reading","正在自动读取{value1}…",{value1:names[result.kind]}):result.phase==='partial'?c3Copy("c3.copy.not-read-yet","尚未读到：{value1}",{value1:result.failed.map(x=>names[x]||x).join('、')}):result.phase==='retrying'?c3Copy("c3.copy.reading-failed-temporarily-retrying","读取暂时失败，正在重试…"):''):c3Copy("c3.copy.waiting-for-page-permission-to-read-automatically","等待当前页面许可后自动读取"));
  }
  function showReadError(e){
    const local=globalThis.Cor3CenterIdentity?.snapshot(),sameDocument=local&&current&&local.accountId===current.scope.accountId&&local.documentId===current.scope.documentId;
    if((e.code||e.message)==='PAGE_BINDING_UNAVAILABLE'&&local?.documentId)globalThis.Cor3CenterIdentity?.recheckBinding?.(local.documentId);
-   if(sameDocument){syncJobTypes(current.jobs);setText(el('autoMarketState'),'正在核对账号，显示上次读取的设置');stale=true;shell.setTaskStatus?.({...current.jobs?.batch,phase:'reconnecting'});setText(el('identity'),current.scope.accountId+' · 连接正在重新核对');setText(el('queue'),'操作状态暂未确认；保留上次读数\n'+(globalThis.Cor3UiLanguage?.source(el('queue'))||el('queue').textContent).replace(/^操作状态暂未确认；保留上次读数\n/,''));setText(el('jobProgress'),'最近读到：'+(globalThis.Cor3UiLanguage?.source(el('jobProgress'))||el('jobProgress').textContent).replace(/^最近读到：/,''));setText(el('notice'),'正在自动恢复读取，请勿重复启动或刷新游戏');enabled();return;}
-   stale=true;current=null;dirtyMerc=false;dirtyDrone=false;renderWings(null);
-   setText(el('autoMarketState'),'账号确认后显示自动调度状态');
+   if(sameDocument){invalidatePresetPreview();el('jobCard').dataset.phase='review';syncJobTypes(current.jobs);el('autoReload').checked=current.autoReload!==false;setText(el('autoMarketState'),c3Copy("c3.copy.verifying-the-account-showing-the-last-known-settings","正在核对账号，显示上次读取的设置"));stale=true;shell.setTaskStatus?.({...current.jobs?.batch,phase:'reconnecting'});setText(el('identity'),c3Copy("c3.copy.rechecking-the-connection","{value1} · 连接正在重新核对",{value1:current.scope.accountId}));el('queue').dataset.tone='wait';setText(el('queue'),c3Copy('c3.job.staleQueue','操作状态暂未确认；保留上次读数\n{reading}',{reading:queueText(current.queue)}));setText(el('jobProgress'),c3Copy('c3.job.staleProgress','最近读到：{reading}',{reading:jobStatusText(current.jobs)}));setText(el('notice'),e.code==='PAGE_RECHECKING'?'':c3Copy("c3.copy.recovering-the-read-automatically-do-not-restart-the-task-or-refresh","正在自动恢复读取，请勿重复启动或刷新游戏"));enabled();return;}
+   stale=true;current=null;resetPresets();el('jobCard').dataset.phase='review';dirtyMerc=false;dirtyDrone=false;
+   dirtyRewardKeep=false;el('rewardKeepRules').value='';setText(el('rewardKeepStatus'),'');
+   setText(el('autoMarketState'),c3Copy("c3.label.market-scheduling-status-will-appear-once-the-account-is-verified","账号确认后显示自动调度状态"));
    const reason=e.code||e.message, identityCode=globalThis.Cor3CenterIdentity?.status?.()?.code;
-   const detail=['PAGE_ACCOUNT_UNAVAILABLE','PAGE_BINDING_UNAVAILABLE'].includes(reason)&&/^CENTER_[A-Z_]+$/.test(identityCode||'')&&identityCode!=='CENTER_CONNECTED'?identityCode:'';
-   const identityMessage=errors[reason]||'当前页面状态未读取';
-   for(const id of ['dailyCache','mercRetry','reloadHelp','mercDirty','droneDirty'])setText(el(id),'');setText(el('notice'),'');shell.setTaskStatus?.(null);setText(el('jobProgress'),'当前进度未确认');el('jobBar').hidden=true;el('resultDetails').hidden=true;resultsKey=null;timesKey=null;el('jobResults').replaceChildren();el('marketTimes').replaceChildren();setText(el('identity'),detail?identityMessage+' · '+detail:identityMessage);setText(el('autoRead'),'等待当前页面许可后自动读取');setText(el('mercAvailability'),'雇佣兵未读取');setText(el('droneAvailability'),'无人机未读取');setText(el('savedSettings'),'保存设置未读取');setText(el('queue'),'操作状态未读取');setText(el('loadoutAt'),'配装更新：未读取');options(el('hardware'),[],'未读取');options(el('software'),[],'未读取');renderEquipment(null);renderSystemUsage(null);typeSelection.hardware.clear();typeSelection.software.clear();el('softwareTypes').replaceChildren();filterKeys.software='';options(el('mercenary'),[],'未读取');options(el('destination'),[],'未读取');el('maxCost').value='';el('minCredits').value='';el('mercInterval').value='';shadow.querySelectorAll('input[type=checkbox]').forEach(x=>{x.checked=false;x.indeterminate=true;});setText(el('logs'),'当前页面日志未读取');setText(el('operation'),'');enabled();
+   const detail=['PAGE_ACCOUNT_UNAVAILABLE','PAGE_BINDING_UNAVAILABLE'].includes(reason)?identityLabels[identityCode]:'';
+   const identityMessage=errors[reason]||c3Copy("c3.copy.current-page-status-not-read","当前页面状态未读取");
+   for(const id of ['dailyCache','mercRetry','reloadHelp','mercDirty','droneDirty'])setText(el(id),'');setText(el('notice'),'');shell.setTaskStatus?.(null);setText(el('jobProgress'),c3Copy("c3.label.current-progress-is-unconfirmed","当前进度未确认"));el('jobBar').hidden=true;el('resultDetails').hidden=true;resultsKey=null;marketScope=null;marketRows.clear();el('jobResults').replaceChildren();el('marketTimes').replaceChildren();setText(el('identity'),detail||identityMessage);setText(el('autoRead'),c3Copy("c3.copy.waiting-for-page-permission-to-read-automatically","等待当前页面许可后自动读取"));setText(el('mercAvailability'),c3Copy("c3.copy.mercenaries-not-read","雇佣兵未读取"));setText(el('droneAvailability'),c3Copy("c3.label.drone-not-read","无人机未读取"));setText(el('savedSettings'),c3Copy("c3.copy.saved-settings-not-read","保存设置未读取"));showQueue(null);setText(el('loadoutAt'),c3Copy("c3.copy.loadout-updated-not-read","配装更新：未读取"));options(el('hardware'),[],c3Copy("c3.label.not-read","未读取"));options(el('software'),[],c3Copy("c3.label.not-read","未读取"));renderEquipment(null);renderSystemUsage(null);typeSelection.hardware.clear();typeSelection.software.clear();el('softwareTypes').replaceChildren();filterKeys.software='';options(el('mercenary'),[],c3Copy("c3.label.not-read","未读取"));options(el('destination'),[],c3Copy("c3.label.not-read","未读取"));for(const kind of ['merc','drone'])el(kind+'Goal').value='default';el('maxCost').value='';el('minCredits').value='';el('mercInterval').value='';shadow.querySelectorAll('input[type=checkbox]').forEach(x=>{x.checked=false;x.indeterminate=true;});setText(el('logs'),c3Copy("c3.copy.current-page-logs-not-read","当前页面日志未读取"));setText(el('operation'),'');enabled();
  }
+ const canReadPanel=()=>!disposed&&!historyParked&&!panel.hidden;
+ const canPollPanel=()=>canReadPanel()&&document.visibilityState!=='hidden';
  const reader=createViewReader({
-  scope:currentScope,visible:()=>!panel.hidden,apply:applyView,failed:showReadError,
+  scope:currentScope,visible:canReadPanel,apply:applyView,failed:showReadError,
   request:scope=>client()?.read(scope)??Promise.reject(Error('PAGE_CLIENT_NOT_READY')),
  });
  function verifyVisibleScope(){
@@ -577,53 +1824,67 @@
   }
  }
  function read(){
+  if(!canReadPanel())return Promise.resolve();
   verifyVisibleScope();
   renderSolverStatus();
   return busy?Promise.resolve():reader.read();
  }
  async function act(event,fn,success){
-  if(!event.isTrusted){setText(el('notice'),'请使用真实点击操作此按钮');return false;}
+  if(!event.isTrusted){setText(el('notice'),c3Copy("c3.copy.use-an-actual-click-to-operate-this-control","请使用真实点击操作此按钮"));return false;}
   verifyVisibleScope();
-  if(busy||stale||!current?.allowed)return false;
-  const scope={...current.scope};
+  if(disposed||historyParked||busy||stale||!current?.allowed)return false;
+  const scope={...current.scope},generation=++actionGeneration;
   reader.invalidate();
   busy=true;
   enabled();
   let notice;
   try{
    const result=await fn(scope);
-   notice=success||(result.phase==='queued'?'已排队，等待执行':result.phase==='saved'?'设置已保存并读回确认':'请求已发出，请核对游戏结果');
+   notice=(typeof success==='function'?success():success)||(result.phase==='queued'?c3Copy("c3.copy.queued-waiting-to-run","已排队，等待执行"):result.phase==='saved'?c3Copy("c3.copy.settings-saved-and-verified","设置已保存并读回确认"):c3Copy("c3.copy.request-sent-check-the-result-in-the-game","请求已发出，请核对游戏结果"));
   }catch(e){
-   notice=errors[e.code||e.message]||'操作未确认，请读取状态与日志';
+   notice=errors[e.code||e.message]||c3Copy("c3.copy.operation-unconfirmed-read-status-and-logs","操作未确认，请读取状态与日志");
+  }
+  if(generation!==actionGeneration)return false;
+  try{
+   if(!panel.hidden&&samePageScope(currentScope(),scope))await reader.read();
+   if(generation!==actionGeneration)return false;
+   verifyVisibleScope();
+   if(!panel.hidden&&!stale&&samePageScope(currentScope(),scope))setText(el('notice'),notice);
   }finally{
-   try{
-    if(!panel.hidden&&samePageScope(currentScope(),scope))await reader.read();
-    verifyVisibleScope();
-    if(!panel.hidden&&samePageScope(currentScope(),scope))setText(el('notice'),notice);
-   }finally{
-    busy=false;
-    enabled();
-    schedule();
-   }
+   if(generation===actionGeneration){busy=false;enabled();void readPresetPreview();schedule();}
   }
   return true;
  }
- function schedule(){clearTimeout(timer);if(panel.hidden)return;const urgent=stale||['queued','requested'].includes(current?.operation?.phase)||['loading','waiting','waiting-permission'].includes(globalThis.Cor3PageDataLoader?.status().phase),active=['queued','reconnecting','waiting-minigame','refreshing','starting','waiting-ack','running','finishing','cancelling'].includes(current?.jobs?.batch?.phase);timer=setTimeout(async()=>{if(!busy)await read();schedule();},urgent?750:active?3000:5000);}
- client()?.onJobsState?.(event=>{
+ function schedule(){
+  clearTimeout(timer);
+  if(!canPollPanel())return;
+  const reading=globalThis.Cor3PageDataLoader?.status()?.phase==='loading';
+  const pending=['queued','requested'].includes(current?.operation?.phase);
+  const active=globalThis.Cor3JobBatchFactory?.isActivePhase(current?.jobs?.batch?.phase);
+  const delay=stale?4000:pending||reading?1500:active?3000:5000;
+  timer=setTimeout(async()=>{if(!busy&&canPollPanel())await read();schedule();},delay);
+ }
+ const unsubscribeJobs=client()?.onJobsState?.(event=>{
   sampleStatus();
-  if(panel.hidden||!samePageScope(currentScope(),event.scope))return;
+  if(!canPollPanel()||stale||!samePageScope(currentScope(),event.scope))return;
+  const next=mergeJobEvent(current,event);
+  if(!next)return;
   const previous=current?.jobs?.batch;
-  const q=samePageScope(event.queue,event.scope)?event.queue:null;
-  if(samePageScope(current?.scope,event.scope)){
-   const queue=q?{active:q.active,queued:q.queued||[],owner:q.lease?.owner,blocked:q.blocked}:null;
-   current={...current,jobs:{...current.jobs,batch:event.batch},queue};
-   setText(el('queue'),queueText(queue));
-  }
+  current=next;
+  showQueue(current.queue);
   if(event.batch?.phase==='reconnecting')stale=true;
-  renderJobs({batch:event.batch},previous);enabled();
+  renderJobs(current.jobs,previous);enabled();
  });
- shell.onOpen(tab=>{globalThis.Cor3PageDataLoader?.ensure();if(tab==='status')return;panel.hidden=false;el('jobsArea').hidden=tab!=='tasks';el('operationsArea').hidden=tab!=='operations';void read();schedule();});
- shell.onClose(()=>{for(const choice of choices.values())choice.close?.();panel.hidden=true;clearTimeout(timer);sampleStatus();});
+ const unsubscribeLanguage=globalThis.Cor3UiLanguage?.onChanged?.(()=>{
+  if(canReadPanel()&&!stale&&samePageScope(current?.scope,currentScope())){
+   for(const kind of ['merc','drone'])options(el(kind+'Goal'),expeditionGoals());
+   render(current,false);
+  }else if(panel.hidden){
+   sampleStatus();
+  }
+ });
+ shell.onOpen(tab=>{if(tab==='status')return;if(panel.hidden)sampleStatus();globalThis.Cor3PageDataLoader?.ensure();host.dataset.view=tab;panel.hidden=false;el('jobsArea').hidden=tab!=='tasks';el('operationsArea').hidden=tab!=='operations';void read();schedule();});
+ shell.onClose(()=>{presetDeleteArmed=false;invalidatePresetPreview();for(const choice of choices.values())choice.close?.();host.dataset.view='closed';panel.hidden=true;clearTimeout(timer);sampleStatus();});
  const selectedJobTypes=()=>[...shadow.querySelectorAll('[data-job-type]')].filter(x=>x.checked).map(x=>x.dataset.jobType);
  async function saveJobSettings(event){
   const enabled=el('autoMarket').checked,types=selectedJobTypes();
@@ -631,18 +1892,91 @@
  }
  el('autoMarket').addEventListener('change',event=>void saveJobSettings(event));
  el('jobTypes').addEventListener('change',event=>void saveJobSettings(event));
- el('runJobs').addEventListener('click',e=>void act(e,scope=>client().runJobs([...shadow.querySelectorAll('[data-job-type]')].filter(x=>x.checked).map(x=>x.dataset.jobType),scope),'本轮已加入队列，进度会自动更新'));
- el('stopJobs').addEventListener('click',e=>void act(e,scope=>client().stopJobs(scope),'已请求取消本轮，等待当前步骤结束'));
- el('open').addEventListener('click',()=>{panel.hidden=!panel.hidden;el('open').setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden){globalThis.Cor3PageDataLoader?.ensure();void read();schedule();}else{clearTimeout(timer);}});
- el('close').addEventListener('click',()=>{panel.hidden=true;clearTimeout(timer);el('open').setAttribute('aria-expanded','false');});
+ el('runJobs').addEventListener('click',e=>void act(e,scope=>client().runJobs([...shadow.querySelectorAll('[data-job-type]')].filter(x=>x.checked).map(x=>x.dataset.jobType),scope),()=>c3Copy("c3.copy.batch-queued-progress-updates-automatically","本轮已加入队列，进度会自动更新")));
+ el('stopJobs').addEventListener('click',e=>void act(e,scope=>client().stopJobs(scope),()=>c3Copy("c3.copy.cancellation-requested-waiting-for-the-current-step","已请求取消本轮，等待当前步骤结束")));
  el('state').addEventListener('click',()=>void read());
  shadow.querySelectorAll('[data-refresh]').forEach(button=>button.addEventListener('click',e=>void act(e,s=>client().refresh(button.dataset.refresh,s))));
  for(const [button,kind,install]of [['equipHardware','hardware',true],['equipSoftware','software',true],['unequipSoftware','software',false]])el(button).addEventListener('click',event=>{const id=el(kind).value;void act(event,scope=>client().equip(kind,id,install,scope));});
  el('loadoutSection').addEventListener('toggle',() => {
-  if (!el('loadoutSection').open) return;
+  if (!el('loadoutSection').open) {
+   presetDeleteArmed=false;
+   invalidatePresetPreview();
+   return;
+  }
   renderLoadout(current);
   renderSystemUsage(current);
+  if(el('loadoutPresetsSection').open)renderLoadoutPresets(current);
   enabled();
+ });
+ el('loadoutPresetsSection').addEventListener('toggle',()=>{
+  if(el('loadoutPresetsSection').open)renderLoadoutPresets(current);
+  else{
+   presetDeleteArmed=false;
+   invalidatePresetPreview();
+  }
+  syncPresetControls();
+ });
+ el('presetSuggestSection').addEventListener('toggle',()=>{
+  if(el('presetSuggestSection').open)renderLoadoutSuggestion(current);
+  else clearLoadoutSuggestion();
+ });
+ el('presetSuggestRoles').addEventListener('click',event=>{
+  if(!event.isTrusted)return;
+  const row=event.target.closest('button');
+  if(row&&!row.disabled&&el('presetSuggestRoles').contains(row))void readLoadoutSuggestion(current?.loadout.suggestionRoles?.[Number(row.value)],row.value);
+ });
+ el('presetName').addEventListener('input',syncPresetControls);
+ function saveCurrentPreset(event){
+  const name=presetDraftName(),allowOverwrite=willReplacePreset(name);
+  if(el('presetSave').disabled||!canReadPresetPreview())return;
+  void act(event,async scope=>{
+   const result=await client().saveLoadoutPreset(name,scope,allowOverwrite);
+   if(samePageScope(currentScope(),scope)){
+    el('presetName').value='';
+    presetSelection={kind:'saved',name:result.name||name};
+    presetDeleteArmed=false;
+    invalidatePresetPreview();
+   }
+   return result;
+  },()=>c3Copy("c3.copy.current-loadout-saved-as-a-preset","已保存当前配装方案"));
+ }
+ el('presetSave').addEventListener('click',saveCurrentPreset);
+ el('presetName').addEventListener('keydown',event=>{
+  if(event.key!=='Enter'||event.isComposing)return;
+  event.preventDefault();
+  saveCurrentPreset(event);
+ });
+ el('presetChoices').addEventListener('click',event=>{
+  if(!event.isTrusted)return;
+  const row=event.target.closest('button');
+  if(row&&!row.disabled&&el('presetChoices').contains(row))selectPreset('saved',row.value);
+ });
+ el('presetRestore').addEventListener('click',event=>{
+  if(event.isTrusted&&!el('presetRestore').disabled)selectPreset('restore');
+ });
+ el('presetDelete').addEventListener('click',event=>{
+  if(!event.isTrusted||el('presetDelete').disabled||presetSelection?.kind!=='saved')return;
+  if(!presetDeleteArmed){
+   presetDeleteArmed=true;
+   syncPresetControls();
+   return;
+  }
+  const {name}=presetSelection;
+  void act(event,async scope=>{
+   const result=await client().deleteLoadoutPreset(name,scope);
+   if(samePageScope(currentScope(),scope)){
+    presetSelection=null;
+    presetDeleteArmed=false;
+    invalidatePresetPreview();
+   }
+   return result;
+  },()=>c3Copy("c3.copy.loadout-preset-deleted","已删除配装方案"));
+ });
+ el('presetApply').addEventListener('click',event=>{
+  const selection=presetSelection,stamp=presetPreview?.stamp;
+  if(!selection||!stamp||el('presetApply').disabled||!canReadPresetPreview())return;
+  void act(event,scope=>selection.kind==='restore'
+   ?client().restoreLoadoutPreset(scope,stamp):client().applyLoadoutPreset(selection.name,scope,stamp));
  });
  for (const kind of ['hardware','software']) {
   el(kind+'Types').addEventListener('keydown', event => {
@@ -659,9 +1993,58 @@
  }
  for(const name of ['hardware','software'])el(name).addEventListener('change',()=>{typeSelection[name].set(loadoutFilter[name],el(name).value);renderEquipment(current);enabled();});
  for(const kind of ['hardware','software'])el(kind+'Types').addEventListener('click',event=>{const button=event.target.closest('[data-loadout-type]');if(!current||!button||!el(kind+'Types').contains(button))return;typeSelection[kind].set(loadoutFilter[kind],el(kind).value);loadoutFilter[kind]=button.dataset.loadoutType;for(const choice of choices.values())choice.close?.();renderLoadout(current);enabled();});
- for(const event of ['input','change']){el('mercForm').addEventListener(event,()=>{dirtyMerc=true;el('mercDirty').textContent='有未保存修改';});el('droneForm').addEventListener(event,()=>{dirtyDrone=true;el('droneDirty').textContent='有未保存修改';enabled();});}
- el('saveMerc').addEventListener('click',e=>void act(e,async scope=>{const patch={checkIntervalMinutes:el('mercInterval').valueAsNumber,enabled:el('mercEnabled').checked,autoClaim:el('mercClaim').checked,autoDecide:el('mercDecide').checked,autoChooseUsolFirst:el('mercUsol').checked,autoChooseMerc:el('mercCheapest').checked,mercenaryId:el('mercenary').value||null,locationConfigId:el('destination').value||null};if(patch.enabled){patch.maxMercCost=el('maxCost').valueAsNumber;patch.minCredits=el('minCredits').valueAsNumber;patch.applyMercCostLimiter=true;patch.pauseBelowCredits=true;}const result=await client().saveMerc(patch,scope);dirtyMerc=false;return result;}));
- el('saveDrone').addEventListener('click',e=>void act(e,async scope=>{const result=await client().saveDrone({enabled:el('droneEnabled').checked,paused:el('dronePaused').checked,autoClaim:el('droneClaim').checked,autoDecide:el('droneDecide').checked,autoChooseLocation:el('droneAuto').checked,fullChargeOnly:el('droneCharge').checked},scope);dirtyDrone=false;return result;}));
- enabled();sampleStatus();const statusTimer=setInterval(sampleStatus,5000);
- window.addEventListener('pagehide',()=>{reader.invalidate();clearTimeout(timer);clearInterval(statusTimer);host.remove();},{once:true});
+ el('droneLocation').addEventListener('change',()=>{
+  const saved=savedExpeditionDrafts.drone;
+  el('droneMission').value=saved?.droneLocation===el('droneLocation').value?saved.droneMission:'';
+  renderDroneDestinations(current);
+ });
+ for(const event of ['input','change']){
+  el('mercForm').addEventListener(event,()=>{markExpeditionDraft('merc');syncMercSettings(!el('mercForm').disabled);});
+  el('droneForm').addEventListener(event,()=>{markExpeditionDraft('drone');enabled();});
+ }
+ for(const [kind,save]of [['merc','saveMerc'],['drone','saveDrone']])el(save).addEventListener('click',e=>void act(e,async scope=>{
+  const patch=expeditionPatch(kind);
+  const location=kind==='drone'?el('droneLocation').value||null:undefined;
+  try{
+   const result=await client()[save](patch,scope,location);
+   if(samePageScope(currentScope(),scope))setExpeditionDirty(kind,false);
+   return result;
+  }catch(e){
+   const stalePin=kind==='drone'&&Object.hasOwn(patch,'missionId')&&!Object.hasOwn(patch,'locationConfigId')&&e.code==='PAGE_SELECTION_UNAVAILABLE';
+   if((e.code==='PAGE_DRONE_LOCATION_CHANGED'||stalePin)&&samePageScope(currentScope(),scope))rejectedDroneLocationScope=scope;
+   throw e;
+  }
+ }));
+ el('autoMarket').indeterminate=true;
+ function refreshVisiblePanel(event){
+  if(event?.isTrusted===false||disposed||historyParked)return;
+  if(document.visibilityState==='hidden'){
+   reader.invalidate();
+   presetDeleteArmed=false;
+   invalidatePresetPreview();
+   syncPresetControls();
+   clearTimeout(timer);
+   return;
+  }
+  if(!canReadPanel())return;
+  if(current&&!stale)showReadError({code:'PAGE_RECHECKING'});
+  void read();
+  schedule();
+ }
+ function startStatusTimer(){sampleStatus();statusTimer=setInterval(sampleStatus,5000);}
+ function restore(event){
+  if(event?.isTrusted===false||event?.persisted!==true||!historyParked)return;
+  historyParked=false;startStatusTimer();
+ }
+ function hide(event){
+  if(event?.isTrusted===false)return;
+  reader.invalidate();presetDeleteArmed=false;invalidatePresetPreview();clearTimeout(timer);clearInterval(statusTimer);statusTimer=null;
+  ++actionGeneration;busy=false;historyParked=event?.persisted===true;
+  if(historyParked){showReadError({code:'PAGE_CHANGED'});return;}
+  disposed=true;unsubscribeJobs?.();unsubscribeLanguage?.();document.removeEventListener('visibilitychange',refreshVisiblePanel);window.removeEventListener('pageshow',restore);window.removeEventListener('pagehide',hide);host.remove();
+ }
+ enabled();startStatusTimer();
+ document.addEventListener('visibilitychange',refreshVisiblePanel);
+ window.addEventListener('pagehide',hide);
+ window.addEventListener('pageshow',restore);
 })();

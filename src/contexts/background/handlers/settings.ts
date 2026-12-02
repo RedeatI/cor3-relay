@@ -12,6 +12,19 @@ export interface SettingsHandlerDeps {
     readonly automation: AutomationRuntime;
 }
 
+const LOCKED_SWITCHES = [
+    'autoJobsEnabled',
+    'autoFinishEnabled',
+    'autoDismissFailedJobsEnabled',
+    'autoDroneEnabled',
+    'autoExpeditionEnabled',
+    'dailyHackEnabled',
+    'mailAutoClaimEnabled',
+    'autoDecryptEnabled',
+    'autoIceWallEnabled',
+    'autoSimpleDecryptEnabled',
+] as const;
+
 const settingsExportSchema = z.object({
     format: z.literal('cor3-helper-v2-settings'),
     version: z.string(),
@@ -19,15 +32,34 @@ const settingsExportSchema = z.object({
     settings: settingsV1Schema,
 }).strict();
 
-async function applySettingsPatch(deps: SettingsHandlerDeps, patch: SettingsPatch): Promise<Result<SettingsV1, { readonly code: string; readonly message: string }>> {
+type SettingsSource = 'update' | 'import' | 'reset';
+
+async function applySettingsPatch(
+    deps: SettingsHandlerDeps,
+    requested: SettingsPatch,
+    source: SettingsSource,
+): Promise<Result<SettingsV1, { readonly code: string; readonly message: string }>> {
     const { core, automation } = deps;
     const current = await core.settings.get();
+    // An export can carry automation settings, but it cannot authorize unlocking this profile.
+    const patch = source === 'import' ? {
+        ...requested,
+        helperMode: current.helperMode || requested.helperMode === true,
+        helperModeConsent: current.helperModeConsent,
+        helperModeSaved: current.helperModeSaved,
+    } : requested;
+    if (current.helperMode && patch.helperMode === false && (patch.helperModeConsent ?? current.helperModeConsent) !== true) {
+        return {
+            ok: false,
+            error: { code: 'HELPER_MODE_CONSENT_REQUIRED', message: 'Confirm disabling Helper Mode in Settings first' },
+        };
+    }
     let effective: SettingsPatch = patch;
     // Helper Mode is a hard lock: turning it on disables every automation in
     // the same write so the alarms and settings can never disagree. Keep a
     // snapshot of the user's automation switches so turning Helper Mode off
     // restores the previous setup, like v1.
-    if (patch.helperMode === true && current.helperMode !== true) {
+    if (source !== 'reset' && patch.helperMode === true && !current.helperMode) {
         effective = {
             ...effective,
             helperModeSaved: {
@@ -44,23 +76,14 @@ async function applySettingsPatch(deps: SettingsHandlerDeps, patch: SettingsPatc
             },
         };
     }
-    if (patch.helperMode === true) {
-        effective = {
-            ...effective,
-            autoJobsEnabled: false,
-            autoFinishEnabled: false,
-            autoDismissFailedJobsEnabled: false,
-            autoDroneEnabled: false,
-            autoExpeditionEnabled: false,
-            dailyHackEnabled: false,
-            mailAutoClaimEnabled: false,
-            autoDecryptEnabled: false,
-            autoIceWallEnabled: false,
-            autoSimpleDecryptEnabled: false,
-        };
+    if (patch.helperMode ?? current.helperMode) {
+        for (const key of LOCKED_SWITCHES) {
+            if (patch.helperMode === true || patch[key] !== undefined || current[key]) effective = { ...effective, [key]: false };
+        }
     }
     if (patch.helperMode === false
-        && patch.helperModeConsent === true
+        && current.helperMode
+        && (patch.helperModeConsent ?? current.helperModeConsent) === true
         && patch.helperModeSaved === undefined
         && current.helperModeSaved) {
         effective = {
@@ -152,8 +175,15 @@ async function applySettingsPatch(deps: SettingsHandlerDeps, patch: SettingsPatc
 }
 
 export function registerSettingsHandlers(server: CoreRuntime['server'], deps: SettingsHandlerDeps): void {
+    // Policy depends on the previous settings. Queue the read and policy decision together with its write.
+    let writeTail: Promise<unknown> = Promise.resolve();
+    const apply = (patch: SettingsPatch, source: SettingsSource = 'update') => {
+        const pending = writeTail.then(() => applySettingsPatch(deps, patch, source));
+        writeTail = pending.catch(() => undefined);
+        return pending;
+    };
     server.register('settings.get', z.object({}).strict(), async () => ok(await deps.core.settings.get()));
-    server.register('settings.update', settingsPatchSchema, async (patch) => applySettingsPatch(deps, patch));
+    server.register('settings.update', settingsPatchSchema, async (patch) => apply(patch));
     server.register('settings.export', z.object({}).strict(), async () => ok({
         format: 'cor3-helper-v2-settings' as const,
         version: deps.core.appVersion(),
@@ -171,23 +201,7 @@ export function registerSettingsHandlers(server: CoreRuntime['server'], deps: Se
                 },
             };
         }
-        // Keep the user in Helper Mode if the imported file came from a locked
-        // profile; importing must never silently re-enable automation.
-        const imported = parsed.data.settings.helperMode
-            ? {
-                ...parsed.data.settings,
-                autoJobsEnabled: false,
-                autoFinishEnabled: false,
-                autoDroneEnabled: false,
-                autoExpeditionEnabled: false,
-                dailyHackEnabled: false,
-                mailAutoClaimEnabled: false,
-                autoDecryptEnabled: false,
-                autoIceWallEnabled: false,
-                autoSimpleDecryptEnabled: false,
-            }
-            : parsed.data.settings;
-        const result = await applySettingsPatch(deps, imported);
+        const result = await apply(parsed.data.settings, 'import');
         if (!result.ok) return result;
         deps.core.logger.info('settings', 'Settings imported from backup', {
             version: parsed.data.version,
@@ -197,7 +211,7 @@ export function registerSettingsHandlers(server: CoreRuntime['server'], deps: Se
     });
     server.register('settings.reset', z.object({}).strict(), async () => {
         const defaults = settingsV1Schema.parse({});
-        const result = await applySettingsPatch(deps, defaults);
+        const result = await apply(defaults, 'reset');
         if (!result.ok) return result;
         deps.core.logger.info('settings', 'Settings reset to defaults');
         return result;

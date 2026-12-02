@@ -1,29 +1,7 @@
-// Relay page recovery and Wings of Mars read models. The page owns its recovery clock.
-import { wingsMaterials } from './wings-materials.js';
-
+// Relay page recovery. The page owns its recovery clock.
 type Row = Record<string, unknown>;
 const record = (x: unknown): Row => x && typeof x === 'object' && !Array.isArray(x) ? x as Row : {};
-const rows = (x: unknown, maximum: number): Row[] => Array.isArray(x) ? x.slice(0, maximum).map(record) : [];
-const label = (x: unknown): string => typeof x === 'string' ? x.slice(0, 130) : '';
 const count = (x: unknown): number | null => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 ? x : null;
-const step = (x: unknown): number | null => { const n=count(typeof x==='string' && /^\d+$/.test(x) ? Number(x) : x); return n && n<=100 ? n : null; };
-
-// Adapted from huoyan1231 v2.4.3 drone-build contracts. Project only the game fields displayed by C3.
-function wings(action: string, input: unknown) {
-    const data=record(input);
-    if (action==='list.history' && Array.isArray(data.items)) {
-        const items=rows(data.items,32).filter(i=>step(i.step)).map(i=>({step:step(i.step),title:label(i.title),
-            status:label(i.status), completedSubtasks:count(i.completedSubtasks), totalSubtasks:count(i.totalSubtasks)}));
-        return items.length ? {items} : null;
-    }
-    if (action!=='get.page'||!step(data.currentStep)) return null;
-    return {currentStep:step(data.currentStep),status:label(data.status),currentStepSubtasks:rows(data.currentStepSubtasks,32).map(s=>({
-        title:label(s.title),status:label(s.status),buyCost:count(s.buyCost),barterItems:rows(s.barterItems,20).map(i=>({
-            title:label(i.title),availableQuantity:count(i.availableQuantity),requiredQuantity:count(i.requiredQuantity)
-        })).filter(i=>i.title)
-    }))};
-}
-
 function visible(node: Element): boolean {
     const style = getComputedStyle(node);
     return node.getClientRects().length > 0 && style.display !== 'none' &&
@@ -32,6 +10,7 @@ function visible(node: Element): boolean {
 const windowTitle = '[data-component-name="ApplicationTitleText"]';
 const windowShell = '[data-component-name="ApplicationWindow"]';
 const terminalName = /^(?:terminal hack|终端入侵|终端破解)$/i;
+const partitionName = /^(?:data partition|数据分区)$/i;
 const timedTitle = /^(?:terminal hack|ice wall break|signal decode|data partition|sudoku|终端入侵|终端破解|ICE WALL 破解|信号解码|数据分区|数独)$/i;
 const activitySelectors = ['IceWallBreakApplication', 'ConfigHackApplication', 'DecryptionApplication',
     'SimpleDecryptApplication', 'SimpleDecryptionApplication'].flatMap(name =>
@@ -63,17 +42,30 @@ const protectedContent = [
         ['data-component-name','data-sentry-component','data-sentry-element'].map(attribute => '[' + attribute + '*="' + part + '"]'))
 ].join(',');
 
-function waitingMarker(app: Element, component: string, titlePattern: RegExp, messagePattern: RegExp): Element | null {
-    if (!visible(app)) return null;
+function recoveryVisible(node: Element): boolean {
+    if (!node.getClientRects().length) return false;
+    let depth = 0;
+    for (let parent: Element | null = node; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (++depth > 128 || parent.hasAttribute?.('hidden') || parent.hasAttribute?.('inert') ||
+            parent.getAttribute?.('aria-hidden') === 'true' || style.display === 'none' ||
+            style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+    }
+    return true;
+}
+
+function waitingMarker(app: Element, component: string | null, titlePattern: RegExp, messagePattern: RegExp,
+    protectedSelector = protectedContent): Element | null {
+    if (!recoveryVisible(app)) return null;
     const shell = app.closest(windowShell);
     const title = shell?.querySelector(windowTitle);
     const matchesTitle = !!title && titlePattern.test(title.textContent?.trim() || '');
-    if (!app.matches(component) && !(app === shell && matchesTitle)) return null;
+    if (!(component && app.matches(component)) && !(app === shell && matchesTitle)) return null;
     if (title && !matchesTitle) return null;
     const root = shell || app;
     const header = title?.closest('[data-sentry-element="ApplicationHeaderStyled"]') ||
         title?.closest('[data-component-name="ApplicationTitle"]') || title;
-    const hasPlayControls = Array.from(root.querySelectorAll(protectedContent)).some(el => !header?.contains(el) && visible(el));
+    const hasPlayControls = Array.from(root.querySelectorAll(protectedSelector)).some(el => !header?.contains(el) && visible(el));
     if (hasPlayControls) return null;
     let body = (root as HTMLElement).innerText.trim();
     if (header) {
@@ -94,16 +86,24 @@ function emptyIce(app: Element): boolean {
     return !!waitingMarker(app, iceComponent, iceName, iceConnection);
 }
 
+function partitionWait(app: Element): Element | null {
+    // Data Partition has no solver receipt. Require an identified window with
+    // only the connection message and protect any mounted puzzle surface.
+    return waitingMarker(app, null, partitionName, connectionLine, protectedContent+
+        ',svg,[role="gridcell"],[data-component-name*="Board"],[data-sentry-element*="Grid"],[data-sentry-component*="Board"]');
+}
+
 interface Observation {
     account: string; documentId: string; now: number; age: number; quiet: number; hidden: boolean;
     online: boolean; permitted: boolean; busy: boolean; emptyIce: Element | null; active: string | null;
     ticket: string | null; expired: boolean; fault: string | null; queued: boolean; batchBusy: boolean;
-    equipmentChecks: number; terminal?: Element | null; batchProgress?: string | null;
+    equipmentChecks: number; terminal?: Element | null; partition?: Element | null; batchProgress?: string | null;
 }
 
 function readRecovery(owner: string | null): string | null {
     if (owner === 'initial-fetch') return 'startup-read';
     if (owner === 'manual-market:roster-home' || owner === 'manual-market:roster-usol') return 'roster-read';
+    if (owner === 'auto-update-markets' || owner === 'manual-market:COR3_REFRESH_ALL_MARKETS_SEQ') return 'market-read';
     return null;
 }
 
@@ -113,13 +113,14 @@ function monitor() {
     function observe(o: Observation) {
         const read = o.ticket && o.expired && o.fault === 'lease-expired' ? readRecovery(o.active) : null;
         const equip = o.active === 'page-equip' && o.fault === 'equipment-unconfirmed' && o.equipmentChecks >= 2;
-        const connection = o.emptyIce ? 'ice-empty' : o.terminal ? 'terminal-connect' : null;
+        const connection = o.emptyIce ? 'ice-empty' : o.terminal ? 'terminal-connect' : o.partition ? 'partition-connect' : null;
         const reason = connection ?? (equip ? 'equipment-unconfirmed' : read);
-        const node = o.emptyIce || o.terminal || null;
+        const node = o.emptyIce || o.terminal || o.partition || null;
         const progress = connection ? o.batchProgress : o.ticket;
         const key = JSON.stringify([o.account, o.documentId, reason, progress]);
         const blockedWork = o.batchBusy || o.queued || (!!o.active && !equip && !read);
-        const blocked = !o.account || !o.documentId || !o.online || !o.permitted || o.busy || (!connection && blockedWork);
+        const independentWork = o.partition ? !!(o.active || o.queued || o.batchBusy) : !connection && blockedWork;
+        const blocked = !o.account || !o.documentId || !o.online || !o.permitted || o.busy || independentWork;
         if (blocked || wasBlocked || key !== signature || node !== previousNode || o.now < last || o.now-last > 95000) {
             evidenceSince = o.now;
         }
@@ -135,7 +136,7 @@ function monitor() {
     return Object.assign(observe, { reset });
 }
 function isConnectionWait(reason: unknown): boolean {
-    return reason === 'terminal-connect' || reason === 'ice-empty';
+    return reason === 'terminal-connect' || reason === 'ice-empty' || reason === 'partition-connect';
 }
 
 function canReload(history: unknown, at: number, reason?: string, lastRecovery?: unknown) {
@@ -149,4 +150,31 @@ function canReload(history: unknown, at: number, reason?: string, lastRecovery?:
     }
     return history.filter(x=>x>at-21600000).length<2 && !history.some(x=>x>at-1800000);
 }
-Object.assign(globalThis,{Cor3PageLifetime:Object.freeze({wings,wingsMaterials,timedWindows,emptyIce,terminalWait,readRecovery,monitor,isConnectionWait,canReload})});
+
+const recoveryMessages = new Map([
+    ['terminal-connect','已自动刷新：终端连接长时间无进展'],
+    ['ice-empty','已自动刷新：ICE Wall 安全通道长时间无进展'],
+    ['partition-connect','已自动刷新：Data Partition 长时间未连上服务器'],
+    ['startup-read','已自动刷新：启动读取超时'],
+    ['roster-read','已自动刷新：远征名单读取超时'],
+    ['market-read','已自动刷新：市场读取超时'],
+    ['equipment-unconfirmed','已自动刷新：配装结果长时间未确认'],
+    ['idle','已自动刷新：游戏页长期后台空闲'],
+]);
+
+function takeRecovery(scope: {accountId: string; documentId: string} | null): string | null {
+    if(!scope?.accountId||!scope.documentId)return null;
+    try {
+        const key='cor3.relay.reload.'+scope.accountId+'.last';
+        const saved=record(JSON.parse(sessionStorage.getItem(key)||'null'));
+        if(typeof saved.documentId!=='string'||saved.documentId===scope.documentId||
+            saved.reported===true||count(saved.at)===null||Number(saved.at)>Date.now())return null;
+        const message=typeof saved.reason==='string'&&recoveryMessages.get(saved.reason);
+        if(!message)return null;
+        sessionStorage.setItem(key,JSON.stringify({...saved,reported:true}));
+        return message;
+    } catch {
+        return null;
+    }
+}
+Object.assign(globalThis,{Cor3PageLifetime:Object.freeze({timedWindows,emptyIce,terminalWait,partitionWait,readRecovery,monitor,isConnectionWait,canReload,takeRecovery})});

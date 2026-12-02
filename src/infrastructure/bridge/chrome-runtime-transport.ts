@@ -27,7 +27,7 @@ export class ChromeRuntimeBridgeTransport implements BridgeClientTransport, Brid
         const listener = (message: unknown, sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void): boolean => {
             if (sender.id !== chrome.runtime.id) return false;
             const parsed = bridgeEnvelopeSchema.safeParse(message);
-            if (!parsed.success || parsed.data.target !== this.target) return false;
+            if (!parsed.success || parsed.data.target !== this.target || parsed.data.replyTo !== undefined) return false;
             void handler(message)
                 .then((response) => {
                     if (response) sendResponse(response);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { catalogSourceSchema } from '../../contracts/catalog-source.js';
-import { buildCatalog, catalogSourceFromLoadout, diffCatalogs, mergeCatalogs } from './catalog.js';
+import { buildCatalog, canonicalJson, catalogSourceFromLoadout, diffCatalogs, mergeCatalogs } from './catalog.js';
 import type { ItemCatalog } from '../../domains/loadout/model.js';
 import { buildCatalogManifest, catalogChecksum } from '../../tools/catalog/manifest.js';
 
@@ -27,6 +27,11 @@ describe('catalog builder', () => {
 
     it('rejects duplicate ids', () => {
         expect(() => buildCatalog({ ...source, hardware: [source.hardware[0]!, source.hardware[0]!] })).toThrow(/Duplicate hardware id/);
+    });
+
+    it('preserves special own keys during catalog serialization', () => {
+        const value: unknown = JSON.parse('{"z":0,"__proto__":{"y":1,"x":2}}');
+        expect(canonicalJson(value)).toBe('{"__proto__":{"x":2,"y":1},"z":0}');
     });
 
     it('produces a stable checksum and manifest', async () => {

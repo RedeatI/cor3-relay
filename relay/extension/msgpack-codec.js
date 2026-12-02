@@ -9,6 +9,8 @@
     // so root.notepack (window.notepack) is already available.
     var notepackLib = root.notepack || null;
     var notepackReady = !!notepackLib;
+    const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+    const isBlob = value => typeof Blob !== 'undefined' && value instanceof Blob;
 
     function ensureNotepack(cb) {
         if (notepackLib) { cb(notepackLib); return; }
@@ -25,7 +27,12 @@
 
     function decodeRaw(buf) {
         if (!notepackLib) throw new Error('notepack not loaded');
-        return notepackLib.decode(buf instanceof ArrayBuffer ? new Uint8Array(buf) : buf);
+        if (buf instanceof ArrayBuffer) return notepackLib.decode(new Uint8Array(buf));
+        if (ArrayBuffer.isView(buf) && (buf.byteOffset !== 0 || buf.byteLength !== buf.buffer.byteLength)) {
+            // The vendor slices binary payloads from the backing buffer. Limit it to this view.
+            return notepackLib.decode(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice());
+        }
+        return notepackLib.decode(buf);
     }
 
     function encodeRaw(obj) {
@@ -37,41 +44,31 @@
     // SIO v5 binary packets are just msgpack({type, data, nsp, id?}).
     // data is typically ["eventName", {payload}] for EVENT (type=2).
     function decodeBinaryPacket(rawData) {
-        if (rawData instanceof ArrayBuffer) {
-            return decodeRaw(rawData);
-        }
-        if (rawData instanceof Uint8Array) {
-            return decodeRaw(rawData);
-        }
+        if (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData)) return decodeRaw(rawData);
         throw new Error('Unsupported binary type');
     }
 
-    // Async version that handles Blob
-    function decodeBinaryPacketAsync(rawData) {
-        if (rawData instanceof Blob) {
-            return rawData.arrayBuffer().then(function (buf) {
-                return decodeRaw(new Uint8Array(buf));
-            });
-        }
-        return Promise.resolve(decodeBinaryPacket(rawData));
+    async function decodeBinaryPacketAsync(rawData) {
+        return decodeBinaryPacket(isBlob(rawData) ? await rawData.arrayBuffer() : rawData);
     }
 
     // Convert decoded SIO packet to legacy 42[...] string for backward compatibility.
     // Only EVENT (type=2) and ACK (type=3) packets have data arrays.
     function packetToString(packet) {
-        if (!packet || typeof packet !== 'object') return null;
+        if (!packet || typeof packet !== 'object' || !own(packet, 'type')) return null;
         var t = packet.type;
+        var data = own(packet, 'data') ? packet.data : undefined;
         if (t !== 2 && t !== 3) {
-            if (t === 0) return '40' + (packet.data ? JSON.stringify(packet.data) : '');
+            if (t === 0) return '40' + (data ? JSON.stringify(data) : '');
             if (t === 1) return '41';
-            if (t === 4) return '44' + (packet.data ? JSON.stringify(packet.data) : '');
+            if (t === 4) return '44' + (data ? JSON.stringify(data) : '');
             return null;
         }
-        if (!Array.isArray(packet.data) || packet.data.length < 1) return null;
+        if (!Array.isArray(data) || data.length < 1) return null;
         var prefix = '4' + t;
-        if (packet.nsp && packet.nsp !== '/') prefix += packet.nsp + ',';
-        if (packet.id !== undefined && packet.id !== null) prefix += packet.id;
-        return prefix + JSON.stringify(packet.data);
+        if (own(packet, 'nsp') && packet.nsp && packet.nsp !== '/') prefix += packet.nsp + ',';
+        if (own(packet, 'id') && packet.id !== undefined && packet.id !== null) prefix += packet.id;
+        return prefix + JSON.stringify(data);
     }
 
     // Convert legacy 42["event",{...}] string to a binary msgpack SIO packet (ArrayBuffer).
@@ -90,8 +87,7 @@
 
     // Check if data is binary (ArrayBuffer, Blob, or typed array)
     function isBinary(data) {
-        return data instanceof ArrayBuffer || data instanceof Blob ||
-            (typeof Uint8Array !== 'undefined' && ArrayBuffer.isView(data));
+        return data instanceof ArrayBuffer || isBlob(data) || ArrayBuffer.isView(data);
     }
 
     var codec = {

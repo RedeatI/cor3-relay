@@ -1,208 +1,223 @@
-import { enum as enumSchema } from 'zod/mini';
-import { ZH_MESSAGES } from '../../src/ui/i18n-messages.ts';
-import { LEGACY_MESSAGES } from './legacy-ui-messages.ts';
-import { RELAY_MESSAGES } from './ui-messages.ts';
+import { uiCatalog } from './locales/index.ts';
+import type { MessageValues } from './locales/catalog.ts';
+import type { MessageId } from './locales/en.ts';
+import { localeRegistry, type Language } from './locales/registry.ts';
+import { followGameLanguageInPage, gameLanguageChanged, gameLanguageRead } from './game-ui-language.ts';
+import { followGameLanguageInExtension, type GameLanguageExtensionApi } from './game-ui-language-view.ts';
 
-type Language = 'zh' | 'en';
-type Change = Record<string, { newValue?: unknown }>;
-type Storage = { get(key: string): Promise<Record<string, unknown>>; set(value: Record<string, unknown>): Promise<unknown> };
-type Changes = { addListener(callback: (changes: Change, area: string) => void): void; removeListener?(callback: (changes: Change, area: string) => void): void };
-const key = 'cor3RelayUiLanguage';
-const languageSchema = enumSchema(['zh', 'en']);
-const han = /[\u3400-\u9fff]/;
-const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const localizedAttributes = ['title', 'aria-label', 'placeholder', 'alt', 'aria-description'] as const;
+type LocalizedAttribute = typeof localizedAttributes[number];
+const ownedMessageKey = 'data-i18n-key';
+const rawContent = 'script,style,code,[data-language-raw]';
+const attributeKey = (attribute: LocalizedAttribute) => 'data-i18n-' + attribute + '-key';
+const keyedAttributesByName = new Map(localizedAttributes.map(attribute => [attributeKey(attribute), attribute]));
 
-const english = new Map<string, string>();
-const chinese = new Map<string, string>();
-for (const [en, zh] of [...Object.entries(ZH_MESSAGES), ...LEGACY_MESSAGES]) {
-    if (!en.trim() || !zh.trim()) continue;
-    chinese.set(en.trim(), zh.trim());
-    english.set(zh.trim(), en);
-}
-for (const [zh, en] of RELAY_MESSAGES) {
-    english.set(zh.trim(), en);
-    chinese.set(en.trim(), zh.trim());
-}
-function matcher(dictionary: Map<string, string>, target: Language): RegExp {
-    const choices = [...dictionary.keys()].filter(value => target !== 'zh' || !['No','Yes','On','Off','None','auto'].includes(value)).sort((a, b) => b.length - a.length).map(value => {
-        const start = target === 'zh' && /^[A-Za-z0-9_]/.test(value) ? '(?<![A-Za-z0-9_])' : target === 'en' && /^[\u3400-\u9fff]/.test(value) ? '(?<![\\u3400-\\u9fff])' : '';
-        const end = target === 'zh' && /[A-Za-z0-9_]$/.test(value) ? '(?![A-Za-z0-9_])' : target === 'en' && /[\u3400-\u9fff]$/.test(value) ? '(?![\\u3400-\\u9fff])' : '';
-        return start + escape(value) + end;
-    });
-    return new RegExp(choices.join('|'), 'g');
-}
-const matchers = { zh: matcher(chinese, 'zh'), en: matcher(english, 'en') };
-const identifiers = /https?:\/\/[^\s]+|\b[A-Z][A-Z0-9]*_[A-Za-z0-9_-]+\b|\b[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+\b/g;
-
-export function detect(languages: readonly string[]): Language {
-    for (const item of languages) {
-        if (/^zh(?:-|$)/i.test(item)) return 'zh';
-        if (/^en(?:-|$)/i.test(item)) return 'en';
-    }
-    return 'en';
-}
-
-export function translate(value: string, language: Language): string {
-    if (language === 'en' ? !han.test(value) : !/[A-Za-z]/.test(value)) return value;
-    const dictionary = language === 'zh' ? chinese : english;
-    const whole = dictionary.get(value.trim());
-    if (whole !== undefined) return value.replace(value.trim(), whole);
-    const convert = (part: string) => {
-        const exact = dictionary.get(part.trim());
-        if (exact !== undefined) return part.replace(part.trim(), exact);
-        return part.replace(matchers[language], matched => dictionary.get(matched) ?? matched).replace(/(^|[:：·,\n()（）/])(\s*)([^:：·,\n()（）/]+)(?=$|[:：·,\n()（）/])/g, (_all, separator: string, gap: string, segment: string) => separator + gap + (dictionary.get(segment.trim()) ?? segment));
-    };
-    // Preserve error codes, event names, URLs, account IDs and filenames verbatim.
-    let previous = 0, output = '';
-    for (const match of value.matchAll(identifiers)) {
-        output += convert(value.slice(previous, match.index)) + match[0];
-        previous = match.index + match[0].length;
-    }
-    return output + convert(value.slice(previous));
-}
-
-export function create({ storage, changes, languages = [] }: { storage: Storage; changes?: Changes; languages?: readonly string[] }) {
-    let language = detect(languages), revision = 0, writes: Promise<unknown> = Promise.resolve();
+export function create(initialGameLanguage?: Language) {
+    let language = localeRegistry.resolve(initialGameLanguage) ?? localeRegistry.defaultId;
+    let disposed = false;
     const listeners = new Set<(language: Language) => void>();
     const roots = new Map<Node, MutationObserver | null>();
-    const translated = new Map<string, string>();
-    const localText = (source: string) => {
-        const cached = translated.get(source);
-        if (cached !== undefined) return cached;
-        const result = translate(source, language);
-        if (source.length <= 2048) {
-            if (translated.size >= 512) translated.delete(translated.keys().next().value!);
-            translated.set(source, result);
-        }
-        return result;
-    };
-    const originals = new WeakMap<object, Map<string, { source: string; last: string }>>();
+    type KeyedMessage = { id: MessageId; values: MessageValues };
+    const keyedText = new WeakMap<Element, KeyedMessage>();
+    const keyedAttributes = new WeakMap<Element, Map<LocalizedAttribute, KeyedMessage>>();
+    const message = (id: MessageId, values?: MessageValues) => uiCatalog.format(language, id, values);
     const publish = (next: Language) => {
-        if (next === language) return;
+        if (disposed || next === language) return;
         language = next;
-        translated.clear();
-        for (const root of roots.keys()) walk(root);
+        for (const root of [...roots.keys()]) walk(root);
         for (const fn of listeners) { try { fn(language); } catch { /* One UI must not block the others. */ } }
     };
-    function render(target: object, property: string, current: string, assign: (value: string) => void) {
-        let fields = originals.get(target);
-        if (!fields) originals.set(target, fields = new Map());
-        const before = fields.get(property);
-        const source = before?.last === current ? before.source : current;
-        const result = localText(source);
-        fields.set(property, { source, last: result });
-        if (current !== result) assign(result);
+    function localizeAttribute(element: Element, attribute: LocalizedAttribute): void {
+        const keyed = keyedAttributes.get(element)?.get(attribute);
+        const id = keyed?.id ?? element.getAttribute(attributeKey(attribute));
+        if (id && uiCatalog.has(id)) {
+            const result = message(id, keyed?.values);
+            if (element.getAttribute(attribute) !== result) element.setAttribute(attribute, result);
+        }
+    }
+    function renderLabel(element: Element): boolean {
+        const keyed = keyedText.get(element);
+        const id = keyed?.id ?? element.getAttribute(ownedMessageKey);
+        if (id && uiCatalog.has(id) && !element.children?.length) {
+            const result = message(id, keyed?.values);
+            if (element.textContent !== result) element.textContent = result;
+            return true;
+        }
+        return false;
+    }
+    function applyLocale(root: Element): void {
+        const { tag, direction } = localeRegistry.get(language);
+        if (root.getAttribute('lang') !== tag) root.setAttribute('lang', tag);
+        if (root.getAttribute('dir') !== direction) root.setAttribute('dir', direction);
     }
     function walk(node: Node): void {
-        if (node.nodeType === 3) {
-            const parent = node.parentElement;
-            if (parent?.closest('script,style,code,[data-language-raw]')) return;
-            render(node, 'text', node.nodeValue ?? '', value => { node.nodeValue = value; });
-            return;
-        }
+        if (node.nodeType === 3) return;
         if (node.nodeType === 1) {
             const element = node as Element;
-            if (element.matches('script,style,code,[data-language-raw]')) return;
-            const label = element.getAttribute(language === 'zh' ? 'data-i18n-zh' : 'data-i18n-en');
-            if (label !== null && element.textContent !== label) element.textContent = label;
-            const title = element.getAttribute(language === 'zh' ? 'data-i18n-title-zh' : 'data-i18n-title-en');
-            if (title !== null && element.getAttribute('title') !== title) element.setAttribute('title', title);
-            for (const attribute of ['title', 'aria-label', 'placeholder']) {
-                const value = element.getAttribute(attribute);
-                if (value !== null) render(element, attribute, value, next => element.setAttribute(attribute, next));
-            }
+            if (element.closest(rawContent)) return;
+            const keyed = renderLabel(element);
+            for (const attribute of localizedAttributes) localizeAttribute(element, attribute);
             if (element.shadowRoot) observe(element.shadowRoot);
+            if (keyed) return;
         }
-        if (node.nodeType === 9) (node as Document).documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
+        if (node.nodeType === 9) applyLocale((node as Document).documentElement);
+        if (node.nodeType === 11 && 'host' in node) applyLocale((node as ShadowRoot).host);
         for (const child of node.childNodes) walk(child);
     }
     function observe(root: Node): void {
-        if (!root || roots.has(root) || !root.childNodes) return;
+        if (disposed || !root || roots.has(root) || !root.childNodes) return;
         roots.set(root, null);
         walk(root);
         if (typeof MutationObserver !== 'function') return;
+        const updateAttribute = (element: Element, name: string) => {
+            if (element.closest(rawContent)) return;
+            if (name === ownedMessageKey) renderLabel(element);
+            else {
+                const attribute = keyedAttributesByName.get(name);
+                if (attribute) localizeAttribute(element, attribute);
+            }
+        };
         const observer = new MutationObserver(records => {
+            if (records.length === 1) {
+                const record = records[0]!;
+                if (record.type === 'childList') {
+                    for (const child of record.addedNodes) if (root.contains(child)) walk(child);
+                } else if (root.contains(record.target)) {
+                    if (record.attributeName) updateAttribute(record.target as Element, record.attributeName);
+                }
+                return;
+            }
+
+            const added = new Set<Node>();
+            const attributes = new Map<Element, Set<string>>();
             for (const record of records) {
-                if (record.type === 'childList') for (const child of record.addedNodes) walk(child);
-                else walk(record.target);
+                if (record.type === 'childList') {
+                    for (const child of record.addedNodes) added.add(child);
+                } else if (record.attributeName) {
+                    const element = record.target as Element;
+                    const names = attributes.get(element) ?? new Set<string>();
+                    names.add(record.attributeName);
+                    attributes.set(element, names);
+                }
+            }
+            const covered = (node: Node | null) => {
+                for (let ancestor = node; ancestor && ancestor !== root; ancestor = ancestor.parentNode) {
+                    if (added.has(ancestor)) return true;
+                }
+                return false;
+            };
+            for (const node of added) if (root.contains(node) && !covered(node.parentNode)) walk(node);
+            for (const [element, names] of attributes) {
+                if (root.contains(element) && !covered(element)) {
+                    for (const name of names) updateAttribute(element, name);
+                }
             }
         });
-        observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder'] });
+        observer.observe(root, {
+            subtree: true, childList: true, attributes: true,
+            attributeFilter: [ownedMessageKey, ...keyedAttributesByName.keys()],
+        });
         roots.set(root, observer);
     }
-    const initialRevision = revision;
-    const ready = storage.get(key).then(saved => {
-        const parsed = languageSchema.safeParse(saved[key]);
-        if (revision === initialRevision && parsed.success) publish(parsed.data);
-    }).catch(() => { /* Browser language stays usable if preferences cannot be read. */ });
-    const changed = (value: Change, area: string) => {
-        if (area !== 'local' || !Object.hasOwn(value, key)) return;
-        ++revision;
-        const parsed = languageSchema.safeParse(value[key]?.newValue);
-        publish(parsed.success ? parsed.data : detect(languages));
-    };
-    changes?.addListener(changed);
     return Object.freeze({
-        ready, key, get: () => language, text: localText, observe,
+        get: () => language, observe, message,
+        locale: () => localeRegistry.get(language),
+        useGameLanguage(value: unknown) {
+            publish(localeRegistry.resolve(value) ?? localeRegistry.defaultId);
+        },
         setText(node: Element, source: string) {
-            const result = localText(source);
-            if (node.textContent !== result) node.textContent = result;
-            if (node.childNodes.length === 1 && node.firstChild?.nodeType === 3) {
-                originals.set(node.firstChild, new Map([['text', { source, last: result }]]));
-            }
+            keyedText.delete(node);
+            if (node.hasAttribute?.(ownedMessageKey)) node.removeAttribute(ownedMessageKey);
+            if (node.textContent !== source) node.textContent = source;
         },
-        source(node: Node) { return originals.get(node.firstChild ?? node)?.get('text')?.source ?? node.textContent ?? ''; },
+        setMessage(node: Element, id: MessageId, values: MessageValues = {}) {
+            if (!uiCatalog.has(id) || node.children?.length) return;
+            keyedText.set(node, { id, values: { ...values } });
+            renderLabel(node);
+        },
+        setMessageAttribute(node: Element, attribute: LocalizedAttribute, id: MessageId, values: MessageValues = {}) {
+            if (!localizedAttributes.includes(attribute) || !uiCatalog.has(id)) return;
+            let fields = keyedAttributes.get(node);
+            if (!fields) keyedAttributes.set(node, fields = new Map());
+            fields.set(attribute, { id, values: { ...values } });
+            localizeAttribute(node, attribute);
+        },
+        setRawAttribute(node: Element, attribute: LocalizedAttribute, value: string | null) {
+            if (!localizedAttributes.includes(attribute)) return;
+            keyedAttributes.get(node)?.delete(attribute);
+            const marker = attributeKey(attribute);
+            if (node.hasAttribute?.(marker)) node.removeAttribute(marker);
+            if (value === null) node.removeAttribute(attribute);
+            else if (node.getAttribute(attribute) !== value) node.setAttribute(attribute, value);
+        },
         onChanged(fn: (language: Language) => void) { listeners.add(fn); return () => listeners.delete(fn); },
-        set(value: unknown) {
-            const parsed = languageSchema.safeParse(value);
-            if (!parsed.success) return Promise.reject(new Error('UI_LANGUAGE_INVALID'));
-            ++revision;
-            const task = writes.then(async () => {
-                await storage.set({ [key]: parsed.data });
-                const actual = await storage.get(key);
-                if (actual[key] !== parsed.data) throw new Error('UI_LANGUAGE_SAVE_UNCONFIRMED');
-                publish(parsed.data);
-            });
-            writes = task.catch(() => {});
-            return task;
+        dispose() {
+            if (disposed) return;
+            disposed = true;
+            for (const observer of roots.values()) observer?.disconnect();
+            roots.clear();
+            listeners.clear();
         },
-        dispose() { changes?.removeListener?.(changed); for (const observer of roots.values()) observer?.disconnect(); roots.clear(); listeners.clear(); translated.clear(); },
     });
 }
 
 type Runtime = ReturnType<typeof create>;
-const boundDocuments = new WeakSet<Document>();
 export function bindDocument(language: Runtime, document: Document): void {
-    if (boundDocuments.has(document)) return;
-    boundDocuments.add(document);
     language.observe(document);
-    const controls = [...document.querySelectorAll<HTMLButtonElement>('[data-ui-language]')];
-    const sync = () => { for (const control of controls) control.setAttribute('aria-pressed', String(control.dataset.uiLanguage === language.get())); };
-    const notice = document.getElementById('uiLanguageNotice');
-    for (const control of controls) control.addEventListener('click', () => {
-        if (notice) notice.hidden = true;
-        void language.set(control.dataset.uiLanguage).then(sync).catch(() => {
-            if (notice) { notice.hidden = false; notice.textContent = language.text('语言保存失败，请重试'); }
-        });
-    });
-    language.onChanged(sync);
-    void language.ready.then(sync);
-    sync();
 }
-type BrowserApi = { i18n?: { getUILanguage?(): string }; storage?: { local?: Storage; onChanged?: Changes } };
+type GameReadListener = (message: { type?: string } | null, sender: { id?: string; tab?: unknown; url?: string }, respond: (response: { language: Language }) => void) => void;
+type BrowserApi = GameLanguageExtensionApi & {
+    runtime?: {
+        id?: string;
+        onMessage?: { addListener(listener: GameReadListener): void; removeListener(listener: GameReadListener): void };
+        sendMessage?: (message: { type: string }) => Promise<unknown>;
+    };
+};
 const host = globalThis as typeof globalThis & { chrome?: BrowserApi; browser?: BrowserApi; Cor3UiLanguage?: Runtime; Cor3UiLanguageFactory?: object };
-host.Cor3UiLanguageFactory = Object.freeze({ create, detect, translate, key, bindDocument });
-const api = host.chrome ?? host.browser;
-if (api?.storage?.local && !host.Cor3UiLanguage) {
-    const browserLanguage = api.i18n?.getUILanguage?.();
-    const pageLanguages = typeof navigator === 'undefined' ? [] : [...(navigator.languages ?? []), navigator.language];
-    const languages = browserLanguage ? [browserLanguage, ...pageLanguages] : pageLanguages;
-    const language = create({ storage: api.storage.local, ...(api.storage.onChanged ? { changes: api.storage.onChanged } : {}), languages });
+host.Cor3UiLanguageFactory = Object.freeze({ create, bindDocument });
+const api = host.browser ?? host.chrome;
+if (api && typeof window !== 'undefined' && typeof document !== 'undefined' && !host.Cor3UiLanguage) {
+    const language = create();
     host.Cor3UiLanguage = language;
-    if (typeof document !== 'undefined' && /^(chrome|moz)-extension:$/.test(globalThis.location?.protocol ?? '')) {
+    let source: { refresh(): void; dispose(): void } | undefined;
+    if (/^(chrome|moz)-extension:$/.test(location.protocol)) {
+        source = followGameLanguageInExtension(api, location, language.useGameLanguage);
         const mount = () => bindDocument(language, document);
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true });
         else mount();
+    } else if (window.top === window && (location.origin === 'https://cor3.gg' || location.origin === 'https://os.cor3.gg')) {
+        const game = followGameLanguageInPage(document, window, value => {
+            language.useGameLanguage(value);
+            try {
+                void api.runtime?.sendMessage?.({ type: gameLanguageChanged })?.catch(() => {});
+            } catch { /* The extension may have been reloaded. */ }
+        });
+        const views = ['popup.html', 'devtools-log-viewer.html'].map(path => api.runtime?.getURL?.(path));
+        const onRead: GameReadListener = (message, sender, respond) => {
+            if (message?.type !== gameLanguageRead || !api.runtime?.id || sender.id !== api.runtime.id) return;
+            const senderPage = sender.url?.split(/[?#]/, 1)[0];
+            if (sender.tab && (!senderPage || !views.includes(senderPage))) return;
+            respond({ language: game.read() });
+        };
+        api.runtime?.onMessage?.addListener(onRead);
+        source = {
+            refresh: game.refresh,
+            dispose() {
+                api.runtime?.onMessage?.removeListener(onRead);
+                game.dispose();
+            },
+        };
     }
-    globalThis.addEventListener?.('pagehide', () => language.dispose(), { once: true });
+    const restore = (event: PageTransitionEvent) => {
+        if (event.isTrusted && event.persisted) source?.refresh();
+    };
+    const release = (event: PageTransitionEvent) => {
+        if (!event.isTrusted || event.persisted) return;
+        source?.dispose();
+        language.dispose();
+        globalThis.removeEventListener?.('pageshow', restore);
+        globalThis.removeEventListener?.('pagehide', release);
+    };
+    globalThis.addEventListener?.('pageshow', restore);
+    globalThis.addEventListener?.('pagehide', release);
 }

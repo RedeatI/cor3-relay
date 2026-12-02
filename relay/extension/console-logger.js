@@ -45,6 +45,8 @@
     var _idbFlushTimer = null;
     var _idbFlushing = false;
     var _idbOpening = null;
+    var _idbBlocked = false;
+    var _idbDelay = 300;
 
     function _idbOpen() {
         if (_idbInstance) {
@@ -52,32 +54,43 @@
             catch (e) { _idbInstance = null; }
         }
         if (_idbOpening) return _idbOpening;
+        var req;
+        try { req = indexedDB.open(IDB_NAME, IDB_VERSION); }
+        catch (e) { return Promise.resolve(null); }
         _idbOpening = new Promise(function (resolve) {
-            try {
-                var req = indexedDB.open(IDB_NAME, IDB_VERSION);
-                req.onupgradeneeded = function (e) {
-                    var db = e.target.result;
-                    if (!db.objectStoreNames.contains('messages')) {
-                        var s = db.createObjectStore('messages', { keyPath: 'id', autoIncrement: true });
-                        s.createIndex('timestamp', 'timestamp', { unique: false });
-                    }
-                    if (!db.objectStoreNames.contains(IDB_STORE)) {
-                        var ls = db.createObjectStore(IDB_STORE, { keyPath: 'id', autoIncrement: true });
-                        ls.createIndex('timestamp', 'timestamp', { unique: false });
-                        ls.createIndex('category', 'category', { unique: false });
-                        ls.createIndex('cat_ts', ['category', 'timestamp'], { unique: false });
-                    }
-                };
-                req.onsuccess = function (e) {
-                    var db = e.target.result;
-                    _idbInstance = db;
-                    db.onclose = function () { if (_idbInstance === db) _idbInstance = null; };
-                    db.onversionchange = function () { db.close(); if (_idbInstance === db) _idbInstance = null; };
-                    resolve(db);
-                };
-                req.onerror = function () { resolve(null); };
-            } catch (e) { resolve(null); }
-        }).finally(function () { _idbOpening = null; });
+            req.onblocked = function () {
+                _idbBlocked = true;
+                resolve(null);
+            };
+            req.onupgradeneeded = function (e) {
+                var db = e.target.result;
+                if (!db.objectStoreNames.contains('messages')) {
+                    var s = db.createObjectStore('messages', { keyPath: 'id', autoIncrement: true });
+                    s.createIndex('timestamp', 'timestamp', { unique: false });
+                }
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    var ls = db.createObjectStore(IDB_STORE, { keyPath: 'id', autoIncrement: true });
+                    ls.createIndex('timestamp', 'timestamp', { unique: false });
+                    ls.createIndex('category', 'category', { unique: false });
+                    ls.createIndex('cat_ts', ['category', 'timestamp'], { unique: false });
+                }
+            };
+            req.onsuccess = function (e) {
+                var db = e.target.result;
+                _idbOpening = null;
+                _idbBlocked = false;
+                _idbInstance = db;
+                db.onclose = function () { if (_idbInstance === db) _idbInstance = null; };
+                db.onversionchange = function () { db.close(); if (_idbInstance === db) _idbInstance = null; };
+                resolve(db);
+                scheduleIdbFlush();
+            };
+            req.onerror = function () {
+                _idbOpening = null;
+                _idbBlocked = false;
+                resolve(null);
+            };
+        });
         return _idbOpening;
     }
 
@@ -86,33 +99,63 @@
         if (queue.length >= MAX_PENDING) queue.splice(0, MAX_PENDING / 4);
         queue.push(entry);
     }
+    function scheduleIdbFlush() {
+        if (!_idbBlocked && !_idbFlushing && !_idbFlushTimer && _idbQueue.length) {
+            _idbFlushTimer = setTimeout(_idbFlush, _idbDelay);
+        }
+    }
     function _idbWrite(category, entry) {
         addPending(_idbQueue, { timestamp: entry.timestamp, category: category, message: '[' + entry.source + '] ' + entry.args, level: entry.level });
-        if (!_idbFlushing && !_idbFlushTimer) _idbFlushTimer = setTimeout(_idbFlush, 300);
+        scheduleIdbFlush();
     }
 
-    function _idbFlush() {
+    async function _idbFlush() {
         _idbFlushTimer = null;
         if (_idbQueue.length === 0) return;
         _idbFlushing = true;
-        _idbOpen().then(function (db) {
-            var batch = _idbQueue.splice(0);
+        var db;
+        try {
+            db = await _idbOpen();
             if (!db) return;
+            var tx, store;
             try {
-                var tx = db.transaction(IDB_STORE, 'readwrite');
-                var store = tx.objectStore(IDB_STORE);
+                tx = db.transaction(IDB_STORE, 'readwrite');
+                store = tx.objectStore(IDB_STORE);
+            } catch (error) {
+                // Closed connections can still expose objectStoreNames.
+                if (_idbInstance === db) _idbInstance = null;
+                try { db.close(); } catch {}
+                _idbDelay = Math.min(30000, _idbDelay * 2);
+                return;
+            }
+            var batch = _idbQueue.splice(0);
+            var completion = new Promise(function (done) {
+                tx.oncomplete = function () { done(true); };
+                tx.onabort = function () { done(false); };
+            });
+            try {
                 for (var i = 0; i < batch.length; i++) store.add(batch[i]);
-                return new Promise(function (done) { tx.oncomplete = tx.onerror = tx.onabort = done; });
-            } catch (e) { /* Closing the page also closes its log store. */ }
-        }).finally(function () {
+            } catch {
+                try { tx.abort(); } catch {}
+            }
+            if (await completion) {
+                _idbDelay = 300;
+            } else {
+                // An abort rolls back the entire batch. Keep its order and the queue bound.
+                _idbQueue = batch.concat(_idbQueue).slice(-MAX_PENDING);
+                _idbDelay = Math.min(30000, _idbDelay * 2);
+            }
+        } finally {
             _idbFlushing = false;
-            if (_idbQueue.length && !_idbFlushTimer) _idbFlushTimer = setTimeout(_idbFlush, 300);
-        });
+            if (db || _idbInstance) scheduleIdbFlush();
+        }
     }
 
     // Stringify arguments safely
     function stringifyArgs(args) {
-        args=globalThis.Cor3RunLog?.redact(Array.from(args))||args;
+        var scrubbed = globalThis.Cor3RunLog?.redact(Array.from(args));
+        if (scrubbed === undefined) return '[Log redaction unavailable]';
+        args = Array.isArray(scrubbed) ? scrubbed : [scrubbed];
         var parts = [];
         for (var i = 0; i < args.length; i++) {
             try {
@@ -139,17 +182,9 @@
         var origWarn = console.warn;
         var origError = console.error;
 
-        var _safeApply = (function () {
-            try {
-                return new Function('fn', 'ctx', 'a', 'try{fn.apply(ctx,a)}catch(e){}');
-            } catch (e) {
-                return function (fn, ctx, a) { try { fn.apply(ctx, a); } catch (e) {} };
-            }
-        })();
-
         function intercept(level, origFn) {
             return function () {
-                _safeApply(origFn, console, arguments);
+                try { origFn.apply(console, arguments); } catch (e) { /* Inactive console. */ }
                 var entry = {
                     timestamp: new Date().toISOString(),
                     level: level,

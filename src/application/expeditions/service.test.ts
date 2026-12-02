@@ -15,7 +15,7 @@ const locations: ExpeditionLocation[] = [{
     }],
 }];
 
-function port(configure: ReturnType<typeof vi.fn>): ExpeditionPort {
+function port(configure: ExpeditionPort['configure']): ExpeditionPort {
     return {
         getActive: async () => ({ ok: true, value: [] }),
         getArchived: async () => ({ ok: true, value: [] }),
@@ -40,7 +40,7 @@ describe('totalCostInfo', () => {
 
 describe('ExpeditionService candidates', () => {
     it('configures candidates with the requested location and goal', async () => {
-        const configure = vi.fn().mockResolvedValue({ ok: true, value: { totalCost: 250, riskScore: 40 } });
+        const configure = vi.fn<ExpeditionPort['configure']>().mockResolvedValue({ ok: true, value: { totalCost: 250, riskScore: 40 } });
         const service = new ExpeditionService(port(configure), async () => undefined);
         const result = await service.candidates({
             marketId: 'home',
@@ -62,7 +62,7 @@ describe('ExpeditionService candidates', () => {
     });
 
     it('uses the configured total cost instead of the initial hire cost', async () => {
-        const configure = vi.fn().mockResolvedValue({ ok: true, value: { cost: 3000, selection: { totalCost: 5179 } } });
+        const configure = vi.fn<ExpeditionPort['configure']>().mockResolvedValue({ ok: true, value: { cost: 3000, selection: { totalCost: 5179 } } });
         const service = new ExpeditionService(port(configure), async () => undefined);
         const result = await service.candidates({
             marketId: 'home',
@@ -76,4 +76,23 @@ describe('ExpeditionService candidates', () => {
         expect(result.ok).toBe(true);
         if (result.ok) expect(result.value[0]).toMatchObject({ totalCost: 5179, costEstimated: false });
     });
+});
+
+it('ignores inherited or negative amounts when a budget depends on an explicit quote', () => {
+    const inherited = Object.assign(Object.create({ totalCost: 1 }), { cost: 7, selection: { totalCost: -10 } });
+    expect(totalCostInfo(inherited)).toEqual({ total: 7, explicit: false });
+});
+
+it('opens a ready expedition only once and skips a receipt that was already claimed', async () => {
+    const openContainer = vi.fn<ExpeditionPort['openContainer']>().mockResolvedValue({ ok: true, value: undefined });
+    const ready = { id: 'ready', status: 'READY_TO_CLAIM' };
+    const source: ExpeditionPort = {
+        ...port(async () => ({ ok: true, value: {} })),
+        getActive: async () => ({ ok: true, value: [ready] }),
+        getArchived: async () => ({ ok: true, value: [ready, { id: 'claimed', status: 'CLAIMED' }] }),
+        openContainer,
+    };
+    const result = await new ExpeditionService(source).payout('market');
+    expect(result).toEqual({ ok: true, value: { ready: 1, opened: 1, failed: [] } });
+    expect(openContainer.mock.calls).toEqual([['ready']]);
 });

@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { isBridgeEnvelope, makeBridgeRequest, type BridgeEnvelope, type BridgeResult } from '../../contracts/bridge.js';
+import { bridgeResultSchema, isBridgeEnvelope, makeBridgeRequest, type BridgeEnvelope, type BridgeResult } from '../../contracts/bridge.js';
 import type { ContextName } from '../../contracts/bridge.js';
 import type { Clock } from '../../kernel/clock.js';
 import { SystemClock } from '../../kernel/clock.js';
@@ -47,13 +47,15 @@ export class BridgeClient {
             if (raw.replyTo !== request.id) {
                 return { ok: false, error: { code: 'BRIDGE_BAD_REPLY', message: 'Response did not match request id' } };
             }
-            const result = raw.payload;
-            if (!result || typeof result !== 'object' || !('ok' in result)) {
+            if (raw.source !== request.target || raw.target !== request.source || raw.type !== request.type) {
+                return { ok: false, error: { code: 'BRIDGE_BAD_REPLY', message: 'Response did not match request routing' } };
+            }
+            const result = bridgeResultSchema.safeParse(raw.payload);
+            if (!result.success) {
                 return { ok: false, error: { code: 'BRIDGE_INVALID_RESULT', message: 'Response payload was not a BridgeResult' } };
             }
-            const typed = result as BridgeResult<unknown>;
-            if (!typed.ok) return typed as BridgeResult<T>;
-            const parsed = responseSchema.safeParse(typed.value);
+            if (!result.data.ok) return result.data;
+            const parsed = responseSchema.safeParse(result.data.value);
             if (!parsed.success) {
                 return { ok: false, error: { code: 'BRIDGE_INVALID_VALUE', message: 'Response value failed schema validation' } };
             }

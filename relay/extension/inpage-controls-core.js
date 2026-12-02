@@ -1,18 +1,46 @@
 /* Isolated-world page controls. No MAIN-world command bridge or credential projection. */
 (function(root){'use strict';
- const KEYS=Object.freeze(['pageAutoReloadEnabled','wingsPage','wingsHistory','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','networkRuntimeStatus','automationRunLogs','autoJobsTrackerUpdatedAt','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
+ const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
  const REFRESH=Object.freeze({markets:['refreshAllMarketsSeq'],loadout:['requestLoadout'],expeditions:['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig'],drone:['requestDroneOptions'],daily:['fetchDailyOps']});
  const error=code=>Object.assign(Error(code),{code});
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
  const clean=x=>String(x??'').slice(0,160),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x),CACHE_MS=5*60*1000;
  const CACHE_POLICY=Object.freeze({loadout:CACHE_MS,expeditions:60000,drone:60000,daily:CACHE_MS,markets:CACHE_MS});
+ const identified=row=>typeof row?.id==='string'&&row.id.length>0;
+ const identifiedRows=rows=>Array.isArray(rows)?rows.filter(identified):[];
+ const decisionNumbers={lootWeight:[-99,99],riskWeight:[-99,99]};
+ const mercBooleans=['enabled','autoClaim','autoDecide','hasInsurance','autoChooseUsolFirst','autoChooseMerc','ignoreEliteMerc',
+  'decisionWeightsEnabled','getRidOfVeterans','applyMercCostLimiter','pauseBelowCredits','smartBudgetEnabled'];
+ const mercBudgets=[['applyMercCostLimiter','maxMercCost',999999],['pauseBelowCredits','minCredits',999999999]];
+ const mercSettings=[...mercBooleans,...Object.keys(decisionNumbers),...mercBudgets.map(([,key])=>key),
+  'checkIntervalMinutes','mercenaryId','locationConfigId','goal'];
+ const droneBooleans=['enabled','paused','autoClaim','autoDecide','autoChooseLocation','fullChargeOnly','repairEnabled',
+  'repairOnLowBattery','pauseOnRepairFail','decisionWeightsEnabled'];
+ const droneNumbers={repairDurabilityThreshold:[1,99],lowBatteryThreshold:[1,99],...decisionNumbers};
+ const droneChoices=['locationConfigId','missionId'];
+ const droneSettings=[...droneBooleans,...Object.keys(droneNumbers),...droneChoices,'goal'];
+ const droneOptions=options=>identifiedRows(options?.locations).filter(row=>id(row.id));
+ function droneStatus(options){
+  if(!options||typeof options!=='object'||Array.isArray(options)||!Object.hasOwn(options,'drone'))return 'unread';
+  const drone=options.drone;
+  return drone===null?'none':drone&&typeof drone==='object'&&!Array.isArray(drone)?'ready':'unread';
+ }
  function mercList(raw){if(!Array.isArray(raw)&&!Array.isArray(raw?.mercenaries))return null;const list=Array.isArray(raw)?raw:raw.mercenaries;return [...new Map([...list,...(Array.isArray(raw?.eliteSlots)?raw.eliteSlots.map(x=>x?.mercenary):[])].filter(x=>x?.id).map(x=>[x.id,x])).values()];}
  function items(data,kind){
   if(kind==='hardware'){const installed=Object.entries(data?.equippedHardware||{}).filter(([,item])=>item?.id).map(([slot,item])=>({...item,category:item.category||slot.toUpperCase()})),all=[...installed,...(Array.isArray(data?.ownedHardware)?data.ownedHardware:[])],unique=new Map();for(const item of all)if(item?.id&&!unique.has(item.id))unique.set(item.id,item);return [...unique.values()];}
-  const installed=Array.isArray(data?.equippedSoftware)?data.equippedSoftware:[],owned=Array.isArray(data?.ownedSoftware)?data.ownedSoftware:[],ids=new Set(installed.map(x=>x.id));
+  const installed=identifiedRows(data?.equippedSoftware),owned=identifiedRows(data?.ownedSoftware),ids=new Set(installed.map(x=>x.id));
   return [...installed.map(x=>({...x,installed:true})),...owned.filter(x=>!ids.has(x.id)).map(x=>({...x,installed:false}))];
  }
- function equipped(data,kind,moduleId){if(kind==='hardware')return Object.values(data?.equippedHardware||{}).some(x=>x?.id===moduleId);const entry=items(data,'software').find(x=>x?.id===moduleId);return !!entry?.installed;}
+ function equipped(data,kind,moduleId){
+  if(kind==='hardware')return Object.values(data?.equippedHardware||{}).some(x=>x?.id===moduleId);
+  const installed=data?.equippedSoftware;
+  if(!Array.isArray(installed))return null;
+  if(installed.some(x=>x?.id===moduleId))return true;
+  // Absence alone is not an uninstall receipt. A valid equipped list and
+  // the selected item still present in owned software prove the change.
+  if(!installed.every(identified)||!identifiedRows(data.ownedSoftware).some(x=>x.id===moduleId))return null;
+  return false;
+ }
  function equipmentRows(loadout,kind){
   const details=root.Cor3LoadoutDetails,owned=kind==='hardware'?loadout?.ownedHardware:loadout?.ownedSoftware;
   const images=new Map();
@@ -24,30 +52,78 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.3.8',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.0',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
-  let heavyView=null,visualRevision=0,equipmentView=null;
-  const heavyKeys=['loadoutData','mercenariesData','usolMercenariesData','expeditionConfigData','usolExpeditionConfigData','droneData','dailyOpsData','expeditionsData','wingsPage','wingsHistory'];
-  const stampKeys=['loadoutUpdatedAt','mercenariesUpdatedAt','usolMercenariesUpdatedAt','droneDataUpdatedAt','dailyOpsUpdatedAt','expeditionsDataUpdatedAt'];
-  const lightKeys=KEYS.filter(k=>!heavyKeys.includes(k)),canObserve=typeof store.onChanged?.addListener==='function';
-  const viewInvalidators=[...heavyKeys,...stampKeys];
-  const stampOf=data=>JSON.stringify(stampKeys.map(k=>data[k]));
-  store.onChanged?.addListener(changes=>{if(viewInvalidators.some(k=>Object.hasOwn(changes,k))){++visualRevision;heavyView=null;}});
-  async function viewData(scope){
-   if(!canObserve||!heavyView||!same(heavyView.scope,scope)){
-    const revision=visualRevision,data=await store.get(KEYS);
-    if(!same(identity.snapshot(),scope))throw error('PAGE_CHANGED');
-    if(canObserve&&revision===visualRevision){const values=Object.fromEntries(heavyKeys.filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]));heavyView={scope:{...scope},stamp:stampOf(data),revision,values};}
-    return data;
+  let cachedScope=null,equipmentView=null,cacheReadSequence=0;
+  const heavyFields=Object.freeze({
+   loadoutData:'loadoutUpdatedAt',
+   loadoutPresetsV1:null,
+   mercenariesData:'mercenariesUpdatedAt',
+   usolMercenariesData:'usolMercenariesUpdatedAt',
+   expeditionConfigData:null,
+   usolExpeditionConfigData:null,
+   droneData:'droneDataUpdatedAt',
+   dailyOpsData:'dailyOpsUpdatedAt',
+   expeditionsData:'expeditionsDataUpdatedAt',
+  });
+  const heavyKeys=Object.keys(heavyFields),lightKeys=KEYS.filter(k=>!Object.hasOwn(heavyFields,k));
+  const cachedFields=new Map(),revisions=new Map();
+  const loadoutObservation=Symbol('loadout-observation');
+  const revision=key=>revisions.get(key)||0;
+  const canObserve=typeof store.onChanged?.addListener==='function';
+  store.onChanged?.addListener(changes=>{
+   for(const [key,stamp] of Object.entries(heavyFields)){
+    if(!Object.hasOwn(changes,key)&&!(stamp&&Object.hasOwn(changes,stamp))&&!(key==='loadoutData'&&Object.hasOwn(changes,'loadoutError')))continue;
+    revisions.set(key,revision(key)+1);
+    cachedFields.delete(key);
    }
-   const light=await store.get(lightKeys);
-   if(!same(identity.snapshot(),scope))throw error('PAGE_CHANGED');
-   const stamp=stampOf(light);
-   if(heavyView&&same(heavyView.scope,scope)&&heavyView.stamp===stamp&&heavyView.revision===visualRevision)return {...light,...heavyView.values};
-   const revision=visualRevision,values=await store.get(heavyKeys);
-   if(!same(identity.snapshot(),scope))throw error('PAGE_CHANGED');
-   if(revision===visualRevision)heavyView={scope:{...scope},stamp,revision,values};
-   return {...light,...values};
+  });
+  async function viewData(scope,serial){
+   const get=async keys=>{
+    const data=await store.get(keys);
+    if(!same(identity.snapshot(),scope))throw error('PAGE_CHANGED');
+    if(serial!==undefined&&serial!==readSequence)throw error('PAGE_READ_SUPERSEDED');
+    return data;
+   };
+   if(!canObserve)return get(KEYS);
+   if(!same(cachedScope,scope)){
+    cachedScope=scope;
+    cachedFields.clear();
+    equipmentView=null;
+   }
+   const cacheSerial=++cacheReadSequence,initial=new Map(cachedFields);
+   const observed=new Map(heavyKeys.map(key=>[key,revision(key)]));
+   const missing=new Set(heavyKeys.filter(key=>!initial.has(key)));
+   const data=await get([...lightKeys,...missing]);
+   const reread=new Set(heavyKeys.filter(key=>{
+    if(revision(key)!==observed.get(key))return true;
+    if(missing.has(key))return false;
+    const stamp=heavyFields[key];
+    return stamp&&initial.get(key)?.stamp!==data[stamp];
+   }));
+   if(reread.size){
+    for(const key of reread)observed.set(key,revision(key));
+    const recheck=reread.has('loadoutData')?[...reread,'loadoutUpdatedAt','loadoutError']:[...reread];
+    const values=await get(recheck);
+    for(const key of recheck){
+     delete data[key];
+     if(Object.hasOwn(values,key))data[key]=values[key];
+    }
+   }
+   for(const key of heavyKeys){
+    const stamp=heavyFields[key]?data[heavyFields[key]]:undefined;
+    const cached=initial.get(key);
+    if(!missing.has(key)&&!reread.has(key)&&cached&&observed.get(key)===revision(key)){
+     if(cached.present)data[key]=cached.value;
+     continue;
+    }
+    // A newer notification owns this field. Preserve its invalidation for the next view.
+    if(cacheSerial===cacheReadSequence&&observed.get(key)===revision(key)){
+     cachedFields.set(key,{stamp,present:Object.hasOwn(data,key),value:data[key]});
+    }
+   }
+   data[loadoutObservation]=observed.get('loadoutData');
+   return data;
   }
   const autoAttempts=new Map(),autoKinds=['loadout','expeditions','drone','daily','markets'];
   const jobBatch=root.Cor3JobBatchFactory?.create({check:s=>check(s,true),read:k=>store.get(k),send,queue,now,sleep,busy:()=>root.Cor3PageBusy?.()===true});
@@ -62,7 +138,7 @@
    const fresh=value=>freshAt(value,at,CACHE_POLICY[kind]);
    if(kind==='loadout')return !!data.loadoutData&&!data.loadoutError&&fresh(data.loadoutUpdatedAt);
    if(kind==='expeditions')return Array.isArray(data.expeditionsData)&&mercList(data.mercenariesData)!==null&&mercList(data.usolMercenariesData)!==null&&!!data.expeditionConfigData&&fresh(data.expeditionsDataUpdatedAt);
-   if(kind==='drone')return data.droneData!=null&&Object.hasOwn(data.droneData,'drone')&&fresh(data.droneDataUpdatedAt);
+   if(kind==='drone')return droneStatus(data.droneData)!=='unread'&&fresh(data.droneDataUpdatedAt);
    if(kind==='daily')return data.dailyOpsData!=null&&fresh(data.dailyOpsUpdatedAt);
    return ['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt'].every(k=>fresh(data[k]))&&Object.values(root.Cor3JobBatchFactory?.markets||{}).every(m=>{const reset=Date.parse((data[m.key+'SummaryV1']||data[m.key])?.nextJobsResetAt);return !Number.isFinite(reset)||reset>at;});
   }
@@ -109,58 +185,168 @@
    try{batch=jobBatch?.status(scope)||null;}catch(e){if(e.code==='PAGE_QUEUE_UNREAD')return {...empty,scope,allowed:allowed()};throw e;}
    return {...empty,scope,queue:queueView(net),batch,allowed:allowed()};
   }
-  async function read(expected){const serial=++readSequence,scope=await check(expected);const data=await viewData(scope);await check(scope);if(serial!==readSequence)throw error('PAGE_READ_SUPERSEDED');
-   if(pending&&same(pending.scope,scope))await reconcile(data);
-   const own=x=>same(x,scope),live=queue(),net=own(live)?live:own(data.networkRuntimeStatus)?data.networkRuntimeStatus:null;
-   const loadout=data.loadoutData;
-   let equipment=canObserve&&equipmentView?.data===loadout&&equipmentView.revision===visualRevision?equipmentView:null;
-   if(!equipment){equipment={data:loadout,revision:visualRevision,hardware:equipmentRows(loadout,'hardware'),software:equipmentRows(loadout,'software'),resources:root.Cor3LoadoutDetails?.projectResources?.(loadout?.resources)||[]};if(canObserve)equipmentView=equipment;}
-   const {hardware,software}=equipment;
-   const logs=own(data.automationRunLogs)&&Array.isArray(data.automationRunLogs.entries)?data.automationRunLogs.entries.slice(-10).map(x=>({at:Number(x.at)||0,code:clean(x.code),message:root.Cor3RunLog?.text(x.message).slice(0,240)||clean(x.message)})):[];
-   const coreMercs=mercList(data.mercenariesData),usolMercs=mercList(data.usolMercenariesData),mercs=[...(coreMercs||[]),...(usolMercs||[])];
-   const locations=[data.expeditionConfigData,data.usolExpeditionConfigData].flatMap(x=>Array.isArray(x?.locations)?x.locations:[]);
-   const project=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x||{},k)).map(k=>[k,x[k]]));
-   const merc=project(data.autoSendMerc,['checkIntervalMinutes','enabled','autoClaim','autoDecide','autoChooseUsolFirst','autoChooseMerc','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','mercenaryId','locationConfigId']);
-   const drone=project(data.autoDrone,['enabled','paused','autoClaim','autoDecide','autoChooseLocation','fullChargeOnly']);
-   const droneError=data.droneOptionsReadError?.documentId===scope.documentId&&Number(data.droneOptionsReadError.at)>=Number(data.droneDataUpdatedAt||0)?clean(data.droneOptionsReadError.code):null;
-   const readStatus={coreMercenaries:coreMercs===null?'unread':coreMercs.length?'ready':'empty',usolMercenaries:usolMercs===null?'unread':usolMercs.length?'ready':'empty',drone:droneError?'error':data.droneData?.drone?'ready':data.droneData&&Object.hasOwn(data.droneData,'drone')&&data.droneData.drone===null?'none':'unread',droneError};
-   const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
-   return {scope,version,autoReload:data.pageAutoReloadEnabled!==false,mercRetryAt:data.expeditionLaunchError?.retryAt||null,
-    wings:{page:data.wingsPage||null,history:data.wingsHistory||null},dailyClaim:typeof data.dailyOpsData?.hasClaimedToday==='boolean'?data.dailyOpsData.hasClaimedToday:null,jobs:root.Cor3JobBatchFactory?{autoEnabled:data.autoRunMarketJobsEnabled!==false,autoStatus:autoMarket?.status()||null,types:root.Cor3JobBatchFactory.resolveTypes(data.autoFinishAllJobTypes),batch:jobBatch.status(scope),recent:{at:Number(data.autoJobsTrackerUpdatedAt)||null,rows:(Array.isArray(data.autoJobsTracker)?data.autoJobsTracker:[]).slice(-50).map(x=>({jobId:clean(x.jobId),name:root.Cor3RunLog?.text(x.name||x.type||'').slice(0,100)||'',status:['pending','running','done','failed','skipped','bugged'].includes(x.status)?x.status:'unknown',error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''}))},resets:Object.fromEntries(Object.entries(root.Cor3JobBatchFactory.markets).map(([k,m])=>[k,(data[m.key+'SummaryV1']||data[m.key])?.nextJobsResetAt||null]))}:null,readStatus,retainedSettings,allowed:allowed(),helperMode:data.helperMode===true,defaults:{markets:data.autoUpdateMarkets,daily:data.autoDailyHackEnabled},merc,drone,droneAvailable:!!data.droneData?.drone,loadout:{available:!!loadout,at:Number(data.loadoutUpdatedAt)||null,hardware,software,resources:equipment.resources,equippedHardware:Object.entries(loadout?.equippedHardware||{}).map(([category,x])=>({category:clean(category),name:clean(x?.name)}))},mercenaries:mercs.map(x=>({id:clean(x.id),name:clean(x.callsign||x.name)})),locations:locations.map(x=>({id:clean(x.id),name:clean(x.name)})),queue:queueView(net),logs,operation:same(lastOperation,scope)?{...lastOperation}:null,cache:Object.fromEntries(['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','expeditionsDataUpdatedAt','droneDataUpdatedAt','dailyOpsUpdatedAt'].map(k=>[k,Number.isFinite(data[k])?data[k]:null]))};
+  function jobsView(data,scope,live){
+   const factory=root.Cor3JobBatchFactory;
+   if(!factory)return null;
+   const tracker=Array.isArray(data.autoJobsTracker)?data.autoJobsTracker:[];
+   const rows=tracker.slice(-50).filter(x=>x&&typeof x==='object').map(x=>({
+    jobId:clean(x.jobId),name:root.Cor3RunLog?.text(x.name||x.type||'').slice(0,100)||'',
+    status:factory.resultStatus(x.status),error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''
+   }));
+   return {
+    autoEnabled:data.autoRunMarketJobsEnabled!==false,autoStatus:autoMarket?.status()||null,
+    types:factory.resolveTypes(data.autoFinishAllJobTypes),batch:same(live,scope)?jobBatch.status(scope):null,
+    executor:factory.executorStatus(live,scope,data.autoJobsRunning),reportedRunning:data.autoJobsRunning===true,
+    recent:{at:Number(data.autoJobsTrackerUpdatedAt)||null,rows,
+     unconfirmed:tracker.some(x=>x?.status==='running'||x?.status==='pending')},
+    resets:Object.fromEntries(Object.entries(factory.markets).map(([k,m])=>[k,(data[m.key+'SummaryV1']||data[m.key])?.nextJobsResetAt||null])),
+    marketReputation:Object.fromEntries(Object.entries(factory.markets).map(([k,m])=>[k,data[m.key+'SummaryV1']?.reputation??null]))
+   };
   }
-  async function send(action,scope,extra={}){await check(scope,true);const result=await dispatch({action,...extra,centerIdentityDocumentId:scope.documentId});await check(scope,true);if(!result||result.success===false||result.ok===false||result.error)throw error('PAGE_ACTION_REJECTED');return result;}
+  async function read(expected){const serial=++readSequence,scope=await check(expected);const data=await viewData(scope,serial);await check(scope);if(serial!==readSequence)throw error('PAGE_READ_SUPERSEDED');
+   if(pending&&same(pending.scope,scope))await reconcile(data);
+   const own=x=>same(x,scope),sample=queue(),live=own(sample)?sample:null;
+   const loadout=data.loadoutData,loadoutPresets=root.Cor3LoadoutPresets?.readLibrary(data.loadoutPresetsV1);
+   const loadoutRevision=data[loadoutObservation]??revision('loadoutData'),loadoutCurrent=loadoutRevision===revision('loadoutData');
+   let equipment=canObserve&&equipmentView?.data===loadout&&equipmentView.revision===loadoutRevision?equipmentView:null;
+   if(!equipment){equipment={data:loadout,revision:loadoutRevision,hardware:equipmentRows(loadout,'hardware'),software:equipmentRows(loadout,'software'),resources:root.Cor3LoadoutDetails?.projectResources?.(loadout?.resources)||[],suggestionRoles:root.Cor3LoadoutPresets?.suggestionRoles?.(loadout,root.Cor3LoadoutAlgorithms)||[]};if(canObserve&&loadoutCurrent)equipmentView=equipment;}
+   const {hardware,software}=equipment;
+   const logs=own(data.automationRunLogs)&&Array.isArray(data.automationRunLogs.entries)?data.automationRunLogs.entries.slice(-10).filter(x=>typeof x?.message==='string').map(x=>({at:Number(x.at)||0,code:clean(x.code),message:root.Cor3RunLog?.text(x.message).slice(0,240)||clean(x.message)})):[];
+   const coreMercs=mercList(data.mercenariesData),usolMercs=mercList(data.usolMercenariesData),mercs=[...(coreMercs||[]),...(usolMercs||[])];
+   const locations=[data.expeditionConfigData,data.usolExpeditionConfigData].flatMap(x=>identifiedRows(x?.locations));
+   const project=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x||{},k)).map(k=>[k,x[k]]));
+   const merc=project(data.autoSendMerc,mercSettings);
+   const drone=project(data.autoDrone,droneSettings);
+   const droneLocations=droneOptions(data.droneData).map(location=>({
+    id:location.id,name:clean(location.name||location.id),
+    missions:identifiedRows(location.missions).filter(row=>id(row.id)).map(mission=>({id:mission.id,name:clean(mission.name||mission.id)}))
+   }));
+   const droneError=data.droneOptionsReadError?.documentId===scope.documentId&&Number(data.droneOptionsReadError.at)>=Number(data.droneDataUpdatedAt||0)?clean(data.droneOptionsReadError.code):null;
+   const readStatus={coreMercenaries:coreMercs===null?'unread':coreMercs.length?'ready':'empty',usolMercenaries:usolMercs===null?'unread':usolMercs.length?'ready':'empty',drone:droneError?'error':droneStatus(data.droneData),droneError};
+   const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','smartBudgetEnabled']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
+   return {scope,version,autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
+    rewardKeepRules:data.expeditionRewardKeepRules===undefined?[]:root.Cor3StashSpace?.readKeepRules(data.expeditionRewardKeepRules)??null,
+    expeditionMailNotice:data.expeditionMailNotice,mercRetryAt:data.expeditionLaunchError?.retryAt||null,
+    dailyClaim:typeof data.dailyOpsData?.hasClaimedToday==='boolean'?data.dailyOpsData.hasClaimedToday:null,jobs:jobsView(data,scope,live),readStatus,retainedSettings,allowed:allowed(),helperMode:data.helperMode===true,defaults:{markets:data.autoUpdateMarkets,daily:data.autoDailyHackEnabled},merc,drone,droneLocations,droneAvailable:droneStatus(data.droneData)==='ready',loadout:{available:!!loadout,at:Number(data.loadoutUpdatedAt)||null,hardware,software,resources:equipment.resources,suggestionRoles:equipment.suggestionRoles,suggestionReady:loadoutCurrent&&!!loadout&&recentPresetLoadout(data),suggestionRevision:equipment.revision,presets:presetMetadata(loadoutPresets),canRestore:!!loadoutPresets?.previous,restoreRevision:loadoutPresets?.previous?JSON.stringify(loadoutPresets.previous):null,equippedHardware:Object.entries(loadout?.equippedHardware||{}).map(([category,x])=>({category:clean(category),name:clean(x?.name)}))},mercenaries:mercs.map(x=>({id:clean(x.id),name:clean(x.callsign||x.name)})),locations:locations.map(x=>({id:clean(x.id),name:clean(x.name)})),queue:queueView(live),logs,operation:same(lastOperation,scope)?{...lastOperation}:null,cache:Object.fromEntries(['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','expeditionsDataUpdatedAt','droneDataUpdatedAt','dailyOpsUpdatedAt'].map(k=>[k,Number.isFinite(data[k])?data[k]:null]))};
+  }
+  async function send(action,scope,extra={},task=null){await check(scope,true);if(task&&!task.valid())throw error('PAGE_CHANGED');const result=await dispatch({action,...extra,centerIdentityDocumentId:scope.documentId});await check(scope,true);if(!result||result.success===false||result.ok===false||result.error)throw error('PAGE_ACTION_REJECTED');return result;}
   async function refresh(kind,expected,rosterOnly=false){if(!Object.hasOwn(REFRESH,kind))throw error('PAGE_ACTION_UNSUPPORTED');const scope=await check(expected,true),responses=[];for(const action of REFRESH[kind])responses.push(await send(action,scope,rosterOnly&&['requestMercenaries','requestUsolMercenaries'].includes(action)?{rosterOnly:true}:{}));return {phase:responses.some(x=>x.queued==='queued'||x.queued==='already-queued')?'queued':'requested'};}
   function bools(input,keys){const out={};for(const k of keys)if(Object.hasOwn(input,k)){if(typeof input[k]!=='boolean')throw error('PAGE_SETTING_INVALID');out[k]=input[k];}return out;}
-  function amount(value){if(!Number.isSafeInteger(value)||value<0||value>999999999)throw error('PAGE_BUDGET_INVALID');return value;}
-  async function save(kind,input,expected){if(!input||typeof input!=='object'||Array.isArray(input))throw error('PAGE_SETTING_INVALID');const scope=await check(expected,true),key=kind==='merc'?'autoSendMerc':kind==='drone'?'autoDrone':null;if(!key)throw error('PAGE_SETTING_INVALID');
-   const raw=await store.get([key,'droneData','mercenariesData','usolMercenariesData','expeditionConfigData','usolExpeditionConfigData']);await check(scope,true);
-   const keys=kind==='merc'?['checkIntervalMinutes','enabled','autoClaim','autoDecide','autoChooseUsolFirst','autoChooseMerc','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','mercenaryId','locationConfigId']:['enabled','paused','autoClaim','autoDecide','autoChooseLocation','fullChargeOnly'];
+  const validBudget=(value,max)=>Number.isSafeInteger(value)&&value>=0&&value<=max;
+  function applyNumberSettings(input,patch,ranges){
+   for(const [name,[min,max]] of Object.entries(ranges))if(Object.hasOwn(input,name)){
+    const value=input[name];
+    if(!Number.isInteger(value)||value<min||value>max)throw error('PAGE_SETTING_INVALID');
+    patch[name]=value;
+   }
+  }
+  async function save(kind,input,expected,expectedDroneLocationId){if(!input||typeof input!=='object'||Array.isArray(input))throw error('PAGE_SETTING_INVALID');const scope=await check(expected,true),key=kind==='merc'?'autoSendMerc':kind==='drone'?'autoDrone':null;if(!key)throw error('PAGE_SETTING_INVALID');
+   const keys=kind==='merc'?mercSettings:droneSettings;
    if(Object.keys(input).some(k=>!keys.includes(k)))throw error('PAGE_SETTING_UNSUPPORTED');
-   const patch=bools(input,kind==='merc'?keys.filter(k=>!['checkIntervalMinutes','maxMercCost','minCredits','mercenaryId','locationConfigId'].includes(k)):keys);
+   const patch=bools(input,kind==='merc'?mercBooleans:droneBooleans);
+   applyNumberSettings(input,patch,kind==='merc'?decisionNumbers:droneNumbers);
+   if(Object.hasOwn(input,'goal')){
+    const selected=input.goal;
+    if(typeof selected!=='string'||root.Cor3ExpeditionGoals?.normalize(selected)!==selected)throw error('PAGE_SETTING_INVALID');
+    patch.goal=selected;
+   }
+   if(!Object.keys(input).length)return {phase:'saved'};
+   const reads=[key];
+   if(kind==='drone'&&(patch.enabled===true||droneChoices.some(name=>Object.hasOwn(input,name)&&input[name]!==null)))reads.push('droneData');
+   if(kind==='merc'){
+    if(Object.hasOwn(input,'mercenaryId')&&input.mercenaryId!==null)reads.push('mercenariesData','usolMercenariesData');
+    if(Object.hasOwn(input,'locationConfigId')&&input.locationConfigId!==null)reads.push('expeditionConfigData','usolExpeditionConfigData');
+   }
+   const raw=await store.get(reads);
+   await check(scope,true);
+   let missionLocation;
    if(kind==='merc'){
     if(Object.hasOwn(input,'checkIntervalMinutes')){
      const n=input.checkIntervalMinutes;if(!Number.isInteger(n)||n<5||n>1440)throw error('PAGE_SETTING_INVALID');patch.checkIntervalMinutes=n;
     }
-    for(const k of ['maxMercCost','minCredits'])if(Object.hasOwn(input,k)){patch[k]=amount(input[k]);if(k==='maxMercCost'&&patch[k]>999999)throw error('PAGE_BUDGET_INVALID');}
     const mercs=[...(mercList(raw.mercenariesData)||[]),...(mercList(raw.usolMercenariesData)||[])];
-    const locations=[raw.expeditionConfigData,raw.usolExpeditionConfigData].flatMap(x=>x?.locations||[]);
+    const locations=[raw.expeditionConfigData,raw.usolExpeditionConfigData].flatMap(x=>identifiedRows(x?.locations));
     for(const [k,list]of [['mercenaryId',mercs],['locationConfigId',locations]])if(Object.hasOwn(input,k)){const value=input[k];if(value!==null&&(!id(value)||!list.some(x=>x.id===value)))throw error('PAGE_SELECTION_UNAVAILABLE');patch[k]=value;}
-    if(patch.mercenaryId===null)patch.mercenaryName='';
-    const next={...(raw[key]||{}),...patch};if(next.enabled&&(!next.applyMercCostLimiter||!next.pauseBelowCredits||!Number.isSafeInteger(next.maxMercCost)||!Number.isSafeInteger(next.minCredits)))throw error('PAGE_BUDGET_REQUIRED');
-   }else if(patch.enabled&&!raw.droneData?.drone)throw error('PAGE_DRONE_UNAVAILABLE');
-   await check(scope,true);await store.update(key,patch);await check(scope,true);const saved=(await store.get(key))[key];await check(scope,true);if(!Object.entries(patch).every(([k,v])=>saved?.[k]===v))throw error('PAGE_SAVE_UNCONFIRMED');return {phase:'saved'};
+    if(Object.hasOwn(patch,'mercenaryId')){
+     const chosen=mercs.find(row=>row.id===patch.mercenaryId);
+     patch.mercenaryName=clean(chosen?.callsign||chosen?.name).slice(0,80);
+    }
+    const prior=raw[key]||{},enabling=patch.enabled===true&&prior.enabled!==true;
+    for(const [guard,amount,max] of mercBudgets){
+     if(Object.hasOwn(input,amount)){
+      if(!validBudget(input[amount],max))throw error('PAGE_BUDGET_INVALID');
+      patch[amount]=input[amount];
+     }
+     const enabled=patch[guard]??prior[guard];
+     if(enabling&&typeof enabled!=='boolean')throw error('PAGE_BUDGET_REQUIRED');
+     if(enabled===true&&(enabling||Object.hasOwn(patch,guard))&&!validBudget(patch[amount]??prior[amount],max))throw error('PAGE_BUDGET_REQUIRED');
+    }
+   }else{
+    if(patch.enabled&&droneStatus(raw.droneData)!=='ready')throw error('PAGE_DRONE_UNAVAILABLE');
+    if(droneChoices.some(name=>Object.hasOwn(input,name))){
+     const previous=raw[key]||{},locations=droneOptions(raw.droneData);
+     const destination=Object.hasOwn(input,'locationConfigId')?input.locationConfigId:previous.locationConfigId;
+     const location=locations.find(row=>row.id===destination);
+     if(Object.hasOwn(input,'locationConfigId')){
+      if(destination!==null&&!location)throw error('PAGE_SELECTION_UNAVAILABLE');
+      patch.locationConfigId=destination;
+      if(destination!==previous.locationConfigId)patch.missionId=null;
+     }
+     if(Object.hasOwn(input,'missionId')){
+      if(!Object.hasOwn(input,'locationConfigId')){
+       missionLocation=id(destination)?destination:null;
+       if(expectedDroneLocationId!==undefined&&expectedDroneLocationId!==missionLocation)
+        throw error('PAGE_DRONE_LOCATION_CHANGED');
+      }
+      const mission=input.missionId;
+      if(mission!==null&&(!id(mission)||!identifiedRows(location?.missions).some(row=>row.id===mission)))
+       throw error('PAGE_SELECTION_UNAVAILABLE');
+      patch.missionId=mission;
+     }
+    }
+   }
+   await check(scope,true);
+   if(missionLocation===undefined)await store.update(key,patch);
+   else{
+    const result=await store.updateDroneAtLocation(patch,missionLocation);
+    if(result?.updated!==true)throw error(result?.reason==='mission-unavailable'?'PAGE_SELECTION_UNAVAILABLE':'PAGE_DRONE_LOCATION_CHANGED');
+   }
+   await check(scope,true);
+   const saved=(await store.get(key))[key];await check(scope,true);
+   if(!Object.entries(patch).every(([k,v])=>saved?.[k]===v))throw error('PAGE_SAVE_UNCONFIRMED');
+   return {phase:'saved'};
   }
-  async function operation(scope,id,phase,details){if(!same(identity.snapshot(),scope))return;lastOperation={...scope,id,phase,at:now(),details};await store.set({inPageOperationState:{...lastOperation}}).catch(()=>{});}
+  function operation(scope,id,phase,details){
+   if(!same(identity.snapshot(),scope))return;
+   const previous=same(lastOperation,scope)?lastOperation:null;
+   if(previous&&(Number(previous.id)>Number(id)||previous.id===id&&
+     (phase==='queued'||previous.phase===phase&&previous.details===details)))return;
+   lastOperation={...scope,id,phase,at:now(),details};
+   // Presentation state must not hold the equipment queue or delay receipt handling.
+   void store.set({inPageOperationState:{...lastOperation}}).catch(()=>{});
+  }
   function matches(data,intent){return equipped(data.loadoutData,intent.kind,intent.moduleId)===intent.install;}
   async function reconcile(data){if(!pending||!pending.task.valid())return;const p=pending;if(!same(identity.snapshot(),p.scope)||!Number.isFinite(data.loadoutUpdatedAt)||data.loadoutUpdatedAt<p.sentAt)return;
-   if(data.loadoutError){pending=null;await operation(p.scope,p.id,'failed','游戏返回配装错误');p.task.finish();}
-   else if(matches(data,p)){pending=null;await operation(p.scope,p.id,'observed','游戏配装已确认');p.task.finish();}
+   if(p.preset){
+    if(data.loadoutUpdatedAt<=p.priorStamp)return;
+    const failed=!!data.loadoutError&&data.loadoutErrorAction===p.errorAction;
+    if(!failed&&(data.loadoutError||!root.Cor3LoadoutPresets.verifiesStep(data.loadoutData,p)))return;
+    pending=null;
+    p.receipt={data,failed};
+    if(p.abandoned){
+     operation(p.scope,p.id,'partial',failed?'配装方案已停止，游戏拒绝了上一步':'配装方案已停止，上一步已确认');
+     p.task.finish();
+    }
+    return;
+   }
+   if(data.loadoutError){pending=null;operation(p.scope,p.id,'failed','游戏返回配装错误');p.task.finish();}
+   else if(matches(data,p)){pending=null;operation(p.scope,p.id,'observed','游戏配装已确认');p.task.finish();}
   }
   let equipmentReadBusy=false;
   store.onChanged?.addListener(changes=>{
    if(pending && lastOperation?.phase==='unconfirmed' && ('loadoutUpdatedAt' in changes || 'loadoutError' in changes)){
     const original=pending;
-    store.get(['loadoutData','loadoutUpdatedAt','loadoutError']).then(data=>{
+    store.get(equipmentObservationKeys).then(data=>{
      if(pending===original && same(identity.snapshot(),original.scope))return reconcile(data);
     }).catch(()=>{});
    }
@@ -173,7 +359,7 @@
    try{
     await check(p.scope,true);
     if(pending!==p||!p.task.valid())return;
-    const observed=await store.get(['loadoutData','loadoutUpdatedAt','loadoutError']);
+    const observed=await store.get(equipmentObservationKeys);
     if(pending!==p||!p.task.valid()||!same(identity.snapshot(),p.scope))return;
     await reconcile(observed);
     if(pending!==p||!p.task.valid())return;
@@ -186,7 +372,6 @@
   async function equip(kind,moduleId,install,expected){if(!['hardware','software'].includes(kind)||!id(moduleId)||typeof install!=='boolean'||(kind==='hardware'&&!install))throw error('PAGE_EQUIPMENT_INVALID');const scope=await check(expected,true),opId=String(++sequence);
    if(pending?.task.valid())throw error('PAGE_EQUIPMENT_PENDING');
    const snapshot=await store.get('loadoutData');await check(scope,true);if(!items(snapshot.loadoutData,kind).some(x=>x.id===moduleId))throw error('PAGE_EQUIPMENT_NOT_OWNED');
-   await operation(scope,opId,'queued','配装操作已排队');
    const outcome=enqueue('page-equip',async task=>{
     let submitted=false;try{
      await check(scope,true);if(!task.valid())return;
@@ -194,19 +379,239 @@
      let fresh=null;while(task.valid()&&now()-started<observeMs){await check(scope,true);const data=await store.get(['loadoutData','loadoutUpdatedAt','loadoutError']);if(data.loadoutUpdatedAt>Number(before.loadoutUpdatedAt||0)&&data.loadoutUpdatedAt>=started){fresh=data;break;}await sleep(400);}
      if(!task.valid())return;if(!fresh||fresh.loadoutError)throw error('PAGE_LOADOUT_UNAVAILABLE');
      if(!items(fresh.loadoutData,kind).some(x=>x.id===moduleId))throw error('PAGE_EQUIPMENT_NOT_OWNED');
-     if(equipped(fresh.loadoutData,kind,moduleId)===install){await operation(scope,opId,'observed','当前配装已满足选择');task.finish();return;}
+     const installed=equipped(fresh.loadoutData,kind,moduleId);
+     if(installed===null)throw error('PAGE_LOADOUT_UNAVAILABLE');
+     if(installed===install){operation(scope,opId,'observed','当前配装已满足选择');task.finish();return;}
      const action=kind==='hardware'?'equipHardware':install?'equipSoftware':'unequipSoftware';
-     const sentAt=now();submitted=true;pending={scope,id:opId,task,kind,moduleId,install,sentAt};await send(action,scope,{moduleConfigId:moduleId});await operation(scope,opId,'requested','配装请求已发出，等待游戏确认');await send('requestLoadout',scope);
+     const sentAt=now();submitted=true;pending={scope,id:opId,task,kind,moduleId,install,sentAt};await send(action,scope,{moduleConfigId:moduleId});operation(scope,opId,'requested','配装请求已发出，等待游戏确认');await send('requestLoadout',scope);
      const until=now()+observeMs;while(task.valid()&&pending?.id===opId&&now()<until){await check(scope,true);await reconcile(await store.get(['loadoutData','loadoutUpdatedAt','loadoutError']));if(pending?.id!==opId)return;await sleep(400);}
-     if(task.valid()&&pending?.id===opId){await operation(scope,opId,'unconfirmed','配装结果未确认，保留端点占用；读取配装后再次核对');task.fail('equipment-unconfirmed');}
-    }catch(e){if(!task.valid())return;await operation(scope,opId,submitted?'unconfirmed':'failed',submitted?'配装结果未确认，端点仍被占用':e.code||'PAGE_ACTION_FAILED');if(submitted)task.fail('equipment-unconfirmed');else task.finish();}
+     if(task.valid()&&pending?.id===opId){operation(scope,opId,'unconfirmed','配装结果未确认，保留端点占用；读取配装后再次核对');task.fail('equipment-unconfirmed');}
+    }catch(e){if(!task.valid())return;operation(scope,opId,submitted?'unconfirmed':'failed',submitted?'配装结果未确认，端点仍被占用':e.code||'PAGE_ACTION_FAILED');if(submitted)task.fail('equipment-unconfirmed');else task.finish();}
    });
-   if(outcome==='master-paused')throw error('PAGE_AUTOMATION_PAUSED');if(outcome==='already-running'||outcome==='already-queued')throw error('PAGE_EQUIPMENT_PENDING');return {phase:outcome==='started'?'requested':'queued',id:opId};
+   if(outcome==='master-paused')throw error('PAGE_AUTOMATION_PAUSED');if(outcome==='already-running'||outcome==='already-queued')throw error('PAGE_EQUIPMENT_PENDING');
+   operation(scope,opId,'queued','配装操作已排队');
+   return {phase:outcome==='started'?'requested':'queued',id:opId};
+  }
+  const presetKey='loadoutPresetsV1';
+  const equipmentObservationKeys=['loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction'];
+  const presetReadKeys=[presetKey,...equipmentObservationKeys];
+  const presetMetadata=library=>library?.presets.map(({name,updatedAt})=>({name,updatedAt}))??[];
+  let presetWrites=Promise.resolve();
+  function presetsModel(){
+   if(!root.Cor3LoadoutPresets)throw error('PAGE_PRESET_LOADOUT_INCOMPLETE');
+   return root.Cor3LoadoutPresets;
+  }
+  function presetName(input){
+   const name=presetsModel().presetName(input);
+   if(!name)throw error('PAGE_PRESET_NAME_INVALID');
+   return name;
+  }
+  function recentPresetLoadout(data){
+   const stamp=data.loadoutUpdatedAt,at=now();
+   return !data.loadoutError&&Number.isFinite(stamp)&&stamp>0&&stamp<=at&&at-stamp<=CACHE_MS;
+  }
+  function captureRecent(data){
+   if(!recentPresetLoadout(data))throw error('PAGE_PRESET_LOADOUT_STALE');
+   const captured=presetsModel().capture(data.loadoutData);
+   if(!captured)throw error('PAGE_PRESET_LOADOUT_INCOMPLETE');
+   return captured;
+  }
+  function writePresets(expected,keys,edit){
+   const next=presetWrites.then(async()=>{
+    const scope=await check(expected,true),data=await store.get(keys),library=presetsModel().readLibrary(data[presetKey]);
+    await check(scope,true);
+    const value=edit(library,data);
+    await store.set({[presetKey]:value});
+    await check(scope,true);
+    const confirmed=await store.get(presetKey);
+    await check(scope,true);
+    if(JSON.stringify(presetsModel().readLibrary(confirmed[presetKey]))!==JSON.stringify(value))throw error('PAGE_SAVE_UNCONFIRMED');
+    return {phase:'saved'};
+   });
+   presetWrites=next.catch(()=>{});
+   return next;
+  }
+  async function listLoadoutPresets(expected){
+   const scope=await check(expected),data=await store.get(presetKey);
+   await check(scope);
+   return presetMetadata(presetsModel().readLibrary(data[presetKey]));
+  }
+  async function saveLoadoutPreset(input,expected,allowOverwrite=false){
+   const name=presetName(input);
+   return writePresets(expected,presetReadKeys,(library,data)=>{
+    const kit=captureRecent(data),index=library.presets.findIndex(row=>row.name===name);
+    if(index<0&&library.presets.length>=presetsModel().limit)throw error('PAGE_PRESET_LIMIT');
+    if(index>=0&&allowOverwrite!==true)throw error('PAGE_PRESET_NAME_TAKEN');
+    const entry={name,updatedAt:Math.max(now(),Math.min((library.presets[index]?.updatedAt||0)+1,Number.MAX_SAFE_INTEGER)),kit};
+    if(index<0)library.presets.push(entry);
+    else library.presets[index]=entry;
+    return library;
+   });
+  }
+  async function deleteLoadoutPreset(input,expected){
+   const name=presetName(input);
+   return writePresets(expected,presetKey,library=>{
+    if(!library.presets.some(row=>row.name===name))throw error('PAGE_PRESET_NOT_FOUND');
+    return {...library,presets:library.presets.filter(row=>row.name!==name)};
+   });
+  }
+  function resolvePreset(data,name){
+   const library=presetsModel().readLibrary(data[presetKey]);
+   const target=name===null?library.previous:library.presets.find(row=>row.name===name)?.kit;
+   if(!target)throw error(name===null?'PAGE_PRESET_RESTORE_UNAVAILABLE':'PAGE_PRESET_NOT_FOUND');
+   return target;
+  }
+  function presetStamp(current,target,plan){
+   return JSON.stringify([current,target,plan.steps.map(({kind,moduleId,install})=>[kind,moduleId,install])]);
+  }
+  async function previewPreset(name,expected){
+   const scope=await check(expected),data=await store.get(presetReadKeys);
+   await check(scope);
+   const target=resolvePreset(data,name),current=captureRecent(data);
+   const plan=presetsModel().makePlan(data.loadoutData,target);
+   return {name,steps:plan.steps.map(({kind,name,install})=>({kind,name,install})),blocked:plan.blocked,stamp:plan.blocked?undefined:presetStamp(current,target,plan)};
+  }
+  async function suggestLoadout(role,expected,seenAt,seenRevision){
+   const scope=await check(expected),data=await store.get(equipmentObservationKeys);
+   await check(scope);
+   captureRecent(data);
+   if(data.loadoutUpdatedAt!==seenAt||(seenRevision!==undefined&&revision('loadoutData')!==seenRevision))throw error('PAGE_PRESET_CHANGED');
+   const suggestion=presetsModel().suggestOwnedLoadout(data.loadoutData,role,root.Cor3LoadoutAlgorithms);
+   return {...suggestion,steps:suggestion.steps.map(({kind,name,install})=>({kind,name,install}))};
+  }
+  async function observeEquipment(scope,task,deadline,accept){
+   let lastRevision=-1,lastRead=-Infinity;
+   while(task.valid()&&now()<deadline){
+    const at=now(),nextRevision=revision('loadoutData');
+    if(nextRevision!==lastRevision||at-lastRead>=(canObserve?1600:400)||deadline-at<=400){
+     lastRevision=nextRevision;
+     lastRead=at;
+     await check(scope,true);
+     if(!task.valid())return;
+     const data=await store.get(equipmentObservationKeys);
+     if(!task.valid())return;
+     if(await accept(data))return data;
+    }
+    await sleep(Math.min(400,Math.max(0,deadline-now())));
+   }
+  }
+  async function readFreshPresetLoadout(scope,task,priorStamp){
+   const started=now();
+   await send('requestLoadout',scope,{},task);
+   const fresh=await observeEquipment(scope,task,started+observeMs,data=>{
+    if(!(data.loadoutUpdatedAt>priorStamp&&data.loadoutUpdatedAt>=started))return false;
+    if(data.loadoutError&&(!data.loadoutErrorAction||data.loadoutErrorAction==='get.options'))throw error('PAGE_PRESET_LOADOUT_STALE');
+    return !data.loadoutError;
+   });
+   if(!fresh)throw error('PAGE_PRESET_LOADOUT_STALE');
+   return fresh;
+  }
+  async function applyPreset(name,expected,previewStamp){
+   const scope=await check(expected,true),model=presetsModel(),opId=String(++sequence);
+   if(pending?.task.valid())throw error('PAGE_EQUIPMENT_PENDING');
+   const request=await store.get(presetReadKeys);
+   await check(scope,true);
+   const target=resolvePreset(request,name),baseline=captureRecent(request),preview=model.makePlan(request.loadoutData,target);
+   if(preview.blocked)throw error(preview.blocked);
+   const stamp=presetStamp(baseline,target,preview);
+   if(previewStamp!==undefined&&previewStamp!==stamp)throw error('PAGE_PRESET_CHANGED');
+   const outcome=enqueue('page-equip',async task=>{
+    let step=null,completed=0;
+    try{
+     if(!task.valid())return;
+     let data=await readFreshPresetLoadout(scope,task,Number(request.loadoutUpdatedAt)||0);
+     await check(scope,true);
+     const stored=await store.get(presetKey),currentTarget=resolvePreset(stored,name);
+     let current=model.capture(data.loadoutData);
+     if(!model.equal(baseline,current)||!model.equal(target,currentTarget))throw error('PAGE_PRESET_CHANGED');
+     const plan=model.makePlan(data.loadoutData,target);
+     if(plan.blocked)throw error(plan.blocked);
+     if(presetStamp(current,target,plan)!==stamp)throw error('PAGE_PRESET_CHANGED');
+     if(plan.steps.length&&name!==null)await writePresets(scope,presetKey,library=>{
+      const selected=library.presets.find(row=>row.name===name)?.kit||null;
+      if(!model.equal(target,selected))throw error('PAGE_PRESET_CHANGED');
+      return {...library,previous:current};
+     });
+     const total=plan.steps.length;
+     for(const change of plan.steps){
+      const beforeStep=await store.get(equipmentObservationKeys);
+      await check(scope,true);
+      if(beforeStep.loadoutError||!model.equal(current,model.capture(beforeStep.loadoutData)))throw error('PAGE_PRESET_CHANGED');
+      data=beforeStep;
+      if(!task.valid())return;
+      if(task.renew?.()===false)throw error('PAGE_PRESET_CHANGED');
+      const action=change.kind==='hardware'?'equipHardware':change.install?'equipSoftware':'unequipSoftware';
+      const errorAction=change.kind==='hardware'?'equip.hardware':change.install?'equip.software':'unequip.software';
+      const next=model.afterStep(current,change);
+      step={...change,scope,id:opId,task,preset:true,errorAction,sentAt:now(),priorStamp:data.loadoutUpdatedAt};
+      pending=step;
+      await send(action,scope,{moduleConfigId:change.moduleId},task);
+      operation(scope,opId,'requested','等待游戏确认方案配装步骤');
+      await reconcile(await store.get(equipmentObservationKeys));
+      if(!step.receipt)await send('requestLoadout',scope,{},task);
+      if(!step.receipt)await observeEquipment(scope,task,now()+observeMs,async observed=>{
+       await reconcile(observed);
+       return !!step.receipt;
+      });
+      if(!task.valid())return;
+      if(!step.receipt)throw error('PAGE_EQUIPMENT_PENDING');
+      if(step.receipt.failed)throw error('PAGE_PRESET_GAME_REJECTED');
+      data=step.receipt.data;
+      step=null;
+      completed++;
+      current=model.capture(data.loadoutData);
+      if(!model.equal(current,next))throw error('PAGE_PRESET_CHANGED');
+     }
+     operation(scope,opId,'observed',total?'游戏已确认方案配装':'当前配装已满足方案');
+     task.finish();
+    }catch(e){
+     if(!task.valid())return;
+     if(step&&!step.receipt){
+      step.abandoned=true;
+      task.fail('equipment-unconfirmed');
+      operation(scope,opId,'unconfirmed','配装方案已停止，等待上一步确认');
+     }else{
+      operation(scope,opId,completed||step?.receipt&&!step.receipt.failed?'partial':'failed',e.code||'PAGE_ACTION_FAILED');
+      task.finish();
+     }
+    }
+   });
+   if(outcome==='master-paused')throw error('PAGE_AUTOMATION_PAUSED');
+   if(outcome==='already-running'||outcome==='already-queued')throw error('PAGE_EQUIPMENT_PENDING');
+   operation(scope,opId,'queued','方案切换已排队');
+   return {phase:outcome==='started'?'requested':'queued',id:opId};
   }
   return Object.freeze({read,readStatus,refresh,autoRead,equip,
+   listLoadoutPresets,saveLoadoutPreset,deleteLoadoutPreset,suggestLoadout,
+   previewLoadoutPreset:async(input,scope)=>previewPreset(presetName(input),scope),
+   applyLoadoutPreset:async(input,scope,stamp)=>applyPreset(presetName(input),scope,stamp),
+   previewLoadoutRestore:scope=>previewPreset(null,scope),
+   restoreLoadoutPreset:(scope,stamp)=>applyPreset(null,scope,stamp),
    verifyPage:s=>check(s,true), recheckEquipment,equipmentChecks:()=>pending?.checks||0,
+   async saveRewardSpaceSale(value,expected){
+    const scope=await check(expected,true);
+    if(typeof value!=='boolean')throw error('PAGE_SETTING_INVALID');
+    await store.set({autoSellForExpeditionRewards:value});
+    await check(scope,true);
+    const saved=await store.get('autoSellForExpeditionRewards');
+    await check(scope,true);
+    if(saved.autoSellForExpeditionRewards!==value)throw error('PAGE_SAVE_UNCONFIRMED');
+    return {phase:'saved'};
+   },
+   async saveRewardKeepRules(text,expected){
+    const scope=await check(expected,true);
+    const rules=root.Cor3StashSpace?.parseKeepRules(text);
+    if(!rules)throw error('PAGE_REWARD_KEEP_INVALID');
+    await store.set({expeditionRewardKeepRules:rules});
+    await check(scope,true);
+    const saved=await store.get('expeditionRewardKeepRules');
+    await check(scope,true);
+    if(JSON.stringify(root.Cor3StashSpace.readKeepRules(saved.expeditionRewardKeepRules))!==JSON.stringify(rules)||
+       !Object.hasOwn(saved,'expeditionRewardKeepRules'))throw error('PAGE_SAVE_UNCONFIRMED');
+    return {phase:'saved'};
+   },
    async saveAutoReload(value,s){await check(s,true);if(typeof value!=='boolean')throw error('PAGE_SETTING_INVALID');await store.set({pageAutoReloadEnabled:value});await check(s,true);return {phase:'saved'};},
-saveAutoMarket,startAutoMarket:()=>autoMarket?.start(),wakeAutoMarket:delay=>autoMarket?.wake(delay),stopAutoMarket:()=>autoMarket?.stop(),onJobsState:fn=>{const off=jobBatch?.subscribe(fn),offQueue=root.Cor3NetworkRuntime?.subscribe?.(()=>jobBatch?.publish());return()=>{off?.();offQueue?.();};},runJobs:(selection,scope)=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.begin(scope,selection);},stopJobs:scope=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.stop(scope);},saveMerc:(x,s)=>save('merc',x,s),saveDrone:(x,s)=>save('drone',x,s)});
+saveAutoMarket,startAutoMarket:()=>autoMarket?.start(),wakeAutoMarket:delay=>autoMarket?.wake(delay),stopAutoMarket:()=>autoMarket?.stop(),onJobsState:fn=>{const off=jobBatch?.subscribe(fn),offQueue=root.Cor3NetworkRuntime?.subscribe?.(()=>jobBatch?.publish());return()=>{off?.();offQueue?.();};},runJobs:(selection,scope)=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.begin(scope,selection);},stopJobs:scope=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.stop(scope);},saveMerc:(x,s)=>save('merc',x,s),saveDrone:(x,s,location)=>save('drone',x,s,location)});
  }
  root.Cor3InPageControlsFactory=Object.freeze({create,keys:KEYS,cacheMs:CACHE_MS,cachePolicy:CACHE_POLICY});
 })(globalThis);

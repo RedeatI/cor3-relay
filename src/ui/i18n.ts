@@ -67,6 +67,7 @@ const EN = {
     'settings.data.exported': 'Settings exported.',
     'settings.data.imported': 'Settings imported.',
     'settings.data.importFailed': 'Import failed: {message}',
+    'settings.data.fileTooLarge': 'Choose a settings file up to 1 MiB.',
     'settings.data.resetDone': 'Settings reset to defaults.',
     'settings.data.busy': 'Working...',
 
@@ -220,6 +221,7 @@ const ZH: Dictionary = {
     'settings.data.exported': '设置已导出。',
     'settings.data.imported': '设置已导入。',
     'settings.data.importFailed': '导入失败：{message}',
+    'settings.data.fileTooLarge': '请选择不超过 1 MiB 的设置文件。',
     'settings.data.resetDone': '设置已重置为默认值。',
     'settings.data.busy': '处理中...',
 
@@ -330,7 +332,7 @@ const DICTIONARIES: Record<UiLanguage, Dictionary> = { en: EN, zh: ZH };
 function interpolate(template: string, vars?: Readonly<Record<string, string | number>>): string {
     if (!vars) return template;
     return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-        name in vars ? String(vars[name]) : match);
+        Object.hasOwn(vars, name) ? String(vars[name]) : match);
 }
 
 export function t(language: UiLanguage, key: MessageKey, vars?: Readonly<Record<string, string | number>>): string {
@@ -343,7 +345,7 @@ export function t(language: UiLanguage, key: MessageKey, vars?: Readonly<Record<
  * duplicating every sentence beside its JSX.
  */
 export function translate(language: UiLanguage, source: string, vars?: Readonly<Record<string, string | number>>): string {
-    const template = language === 'zh' ? ZH_MESSAGES[source] ?? source : source;
+    const template = language === 'zh' && Object.hasOwn(ZH_MESSAGES, source) ? ZH_MESSAGES[source] ?? source : source;
     return interpolate(template, vars);
 }
 

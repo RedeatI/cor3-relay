@@ -3,13 +3,13 @@ const source=readFileSync(new URL('../extension/center-binding.js',import.meta.u
 const tick=()=>new Promise(r=>setImmediate(r));
 function event(){const listeners=new Set();return {addListener:f=>listeners.add(f),removeListener:f=>listeners.delete(f),emit(...a){for(const f of listeners)f(...a)},listeners}}
 function fixture(persistAccount=false,recovery=undefined){let n=0,delay=null;const context={URL,setTimeout,clearTimeout,Cor3ExpeditionSaveRecovery:recovery};vm.runInNewContext(source,context);vm.runInNewContext(readFileSync(new URL('../extension/center-migration.js',import.meta.url),'utf8'),context);const data={helperMode:true},writes=[];let writeHook=null;const storage={async get(keys){const list=typeof keys==='string'?[keys]:keys;return Object.fromEntries(list.filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]))},async set(values){writes.push({...values});Object.assign(data,values);if(writeHook)await writeHook(values)}};const migration=context.Cor3CenterMigrationFactory.create({storage,accounts:["FREEL_FF000005-0005", "FREEL_FF000006-0006", "FREEL_FF000003-0003", "FREEL_FF000008-0008", "FREEL_FF000007-0007", "FREEL_FF000002-0002"]});const records=new Map([[1,{id:1,windowId:10,url:'https://cor3.gg/',status:'complete',account:'FREEL_FF000008-0008',documentId:'11'.repeat(16)}],[2,{id:2,windowId:20,url:'https://cor3.gg/',status:'complete',account:'FREEL_FF000004-0004',documentId:'22'.repeat(16)}]]);const calls=[],timers=new Map();let timer=0;
- const api={storage:{local:storage},runtime:{id:'fixture',getURL:p=>'moz-extension://fixture/'+p,onMessage:event()},windows:{get:async id=>({id,type:'normal'}),onRemoved:event()},tabs:{onActivated:event(),onUpdated:event(),onRemoved:event(),onCreated:event(),onAttached:event(),onDetached:event(),get:async id=>({...records.get(id)}),query:async q=>[...records.values()].filter(t=>t.windowId===q.windowId).map(t=>({...t})),sendMessage:async(id,m,options)=>{calls.push({id,m,options});if(m.type!=='cor3-center-probe')return {sent:true};const r=records.get(id);const reply=()=>api.runtime.onMessage.emit({type:'cor3-center-observation',nonce:m.nonce,account:r.account,documentId:r.documentId,url:r.url},{id:'fixture',tab:{id,windowId:r.windowId},frameId:0,url:r.url},()=>{});if(delay)delay(reply);else reply();}}};
+ const api={storage:{local:storage},runtime:{id:'fixture',getURL:p=>'moz-extension://fixture/'+p,onMessage:event()},windows:{get:async id=>({id,type:'normal'}),onRemoved:event()},tabs:{onActivated:event(),onUpdated:event(),onRemoved:event(),onCreated:event(),onAttached:event(),onDetached:event(),get:async id=>({...records.get(id)}),query:async q=>[...records.values()].filter(t=>t.windowId===q.windowId).map(t=>({...t})),sendMessage:async(id,m,options)=>{calls.push({id,m,options});if(m.type!=='cor3-center-probe')return {sent:true};const r=records.get(id);const reply=()=>api.runtime.onMessage.emit({type:'cor3-center-observation',nonce:m.nonce,account:r.account,documentId:r.documentId,url:r.url},{id:'fixture',tab:{id,windowId:r.windowId},frameId:0,url:r.url,documentId:r.browserDocumentId,documentLifecycle:r.documentLifecycle},()=>{});if(delay)delay(reply);else reply();}}};
  vm.runInNewContext(readFileSync(new URL('../extension/center-profile.js',import.meta.url),'utf8'),context);
  const profile=persistAccount?context.Cor3CenterProfileFactory.create(storage):undefined;
  const binding=context.Cor3CenterBindingFactory.create({api,migration,profile,nonce:()=> (++n).toString(16).padStart(32,'0'),setTimer:(f,ms)=>{timers.set(++timer,{f,ms});return timer},clearTimer:id=>timers.delete(id)});
  const popup={id:'fixture',url:api.runtime.getURL('popup.html')};
  const call=(m,s=popup)=>new Promise(resolve=>{let handled=false,responded=false;const respond=v=>{responded=true;resolve(v)};for(const f of api.runtime.onMessage.listeners){if(f(m,s,respond)===true)handled=true}if(!handled&&!responded)resolve(undefined)});
- const bind=(windowId=10)=>call({type:'cor3-center-auto-bind',windowId});return {api,binding,records,calls,timers,popup,call,bind,data,writes,F:context.Cor3CenterMigrationFactory,onWrite:f=>writeHook=f,delay:f=>delay=f,loadStore(){api.storage.onChanged=event();Object.assign(context,{chrome:api,Cor3CenterBinding:binding});vm.runInNewContext(readFileSync(new URL('../extension/center-store.js',import.meta.url),'utf8'),context);}};}
+ const bind=(windowId=10)=>call({type:'cor3-center-auto-bind',windowId});return {api,binding,records,calls,timers,popup,call,bind,data,writes,F:context.Cor3CenterMigrationFactory,onWrite:f=>writeHook=f,delay:f=>delay=f,loadRedactor(){vm.runInNewContext(readFileSync(new URL('../extension/run-log.js',import.meta.url),'utf8'),context);},loadStore(){api.storage.onChanged=event();Object.assign(context,{chrome:api,Cor3CenterBinding:binding});vm.runInNewContext(readFileSync(new URL('../extension/center-store.js',import.meta.url),'utf8'),context);}};}
 test('default background stays unbound and never selects a first tab',async()=>{const f=fixture();assert.equal(await f.binding.resolve(),null);assert.equal(f.calls.length,0);f.binding.close()});
 test('scoped store gets two fresh proofs and rejects foreign senders without probing',async()=>{
  const f=fixture(true);await f.bind();f.loadStore();const tab=f.records.get(1);
@@ -51,6 +51,18 @@ test('first verified active game auto-binds and remembers only this browser acco
  assert.equal(f.data.cor3CenterBrowserAccount.accountId,'FREEL_FF000004-0004');f.binding.close();
 });
 test('trusted popup auto binds only unique same-window account after two probes',async()=>{const f=fixture();let bound=0;f.binding.onBound(()=>bound++);const r=await f.bind(20);assert.equal(r.ok,true);assert.equal(r.tab.windowId,20);assert.equal(r.tab.tabId,2);assert.equal(r.tab.accountId,'FREEL_FF000004-0004');assert.ok(f.calls.length>=2);assert.ok(f.calls.every(c=>c.id===2));await f.binding.resolve();assert.equal(bound,1);f.binding.close()});
+test('the native side panel reuses its existing window binding and cannot select a second window',async()=>{
+ const f=fixture();
+ assert.equal((await f.bind(10)).ok,true);
+ const sidebar={...f.popup,url:f.api.runtime.getURL('popup.html?mode=sidepanel')};
+ const bindWindow=windowId=>f.call({type:'cor3-center-auto-bind',windowId},sidebar);
+ assert.equal((await bindWindow(10)).tab.tabId,1);
+ assert.equal((await bindWindow(20)).code,'CENTER_OTHER_WINDOW_BOUND');
+ assert.equal((await f.call({type:'centerResolve'},sidebar)).tab.documentId,f.records.get(1).documentId);
+ assert.equal((await f.call({type:'centerResolve'},{...sidebar,url:sidebar.url+'&extra=1'})).ok,false);
+ assert.ok(f.calls.every(call=>call.id===1));
+ f.binding.close();
+});
 test('content and deprecated manual binding cannot select a window',async()=>{const f=fixture();const r=await f.bind();assert.equal(r.ok,true);f.binding.revoke();assert.equal((await f.call({type:'cor3-center-auto-bind',windowId:20},{id:'fixture',tab:{id:1,windowId:10},frameId:0,url:'https://cor3.gg/'})).ok,false);for(const type of ['cor3-center-list','cor3-center-prepare','cor3-center-confirm'])assert.equal((await f.call({type,tabId:1,token:'x'})).code,'CENTER_MANUAL_BINDING_DISABLED');assert.equal(f.binding.snapshot(),null);f.binding.close()});
 test('two same-account tabs are ambiguous; loading candidates are not skipped',async()=>{const f=fixture();f.records.set(3,{...f.records.get(1),id:3,status:'loading'});assert.equal((await f.bind()).code,'CENTER_ACCOUNT_AMBIGUOUS');assert.equal(f.calls.length,0);f.records.delete(3);f.records.get(1).status='loading';assert.equal((await f.bind()).code,'CENTER_ACCOUNT_NOT_READY');f.binding.close()});
 test('window errors, mismatched windowId and missing URL fail closed',async()=>{for(const kind of ['window','membership','unknown']){const f=fixture();if(kind==='window')f.api.windows.get=async id=>({id,type:'popup'});if(kind==='membership')f.api.tabs.query=async()=>[{...f.records.get(2)}];if(kind==='unknown')f.records.set(3,{id:3,windowId:10,status:'loading'});assert.equal((await f.bind()).code,'CENTER_WINDOW_UNAVAILABLE');assert.equal(f.binding.snapshot(),null);f.binding.close()}});
@@ -63,6 +75,43 @@ test('same-window concurrent auto requests singleflight; different-window reques
 test('navigation during pending auto prevents late A overwriting later B',async()=>{const f=fixture();let reply;f.delay(r=>reply=r);const a=f.bind();await tick();f.api.tabs.onUpdated.emit(1,{status:'loading'},f.records.get(1));reply();assert.equal((await a).ok,false);f.delay(null);const b=await f.bind(20);assert.equal(b.ok,true);reply();assert.equal(f.binding.snapshot().windowId,20);f.binding.close()});
 test('admission requires exact tab/window/topframe/current doc',async()=>{const f=fixture();await f.bind();const b=f.binding.snapshot(),s={id:'fixture',tab:{id:1,windowId:10},frameId:0,url:b.url};assert.equal((await f.binding.admission(s,b.documentId)).allowed,true);for(const x of [{...s,frameId:1},{...s,tab:{id:1,windowId:20}},{...s,id:'other'}])assert.equal((await f.binding.admission(x,b.documentId)).allowed,false);assert.equal((await f.binding.admission(s,'ff'.repeat(16))).allowed,false);f.binding.close()});
 test('popup send pins expected binding and denies alternate tab/frame',async()=>{const f=fixture();await f.bind();const expectedBinding=f.binding.snapshot();assert.equal((await f.call({type:'centerSend',tabId:1,message:{action:'fixture'},expectedBinding})).ok,true);assert.equal((await f.call({type:'centerSend',tabId:2,message:{action:'fixture'},expectedBinding})).ok,false);assert.equal((await f.call({type:'centerSend',tabId:1,message:{action:'fixture'},options:{frameId:1},expectedBinding})).ok,false);f.binding.close()});
+test('native document metadata pins follow-up messages without changing the public binding',async()=>{
+ const f=fixture(true),tab=f.records.get(1);
+ tab.browserDocumentId='a1b2c3d4-1111-2222-3333-444455556666';
+ tab.documentLifecycle='active';
+ assert.equal((await f.bind()).ok,true);
+ const expectedBinding=f.binding.snapshot();
+ assert.ok(!Object.hasOwn(expectedBinding,'browserDocumentId'));
+ const probes=f.calls.filter(call=>call.m.type==='cor3-center-probe');
+ assert.equal(probes[0].options.frameId,0);
+ assert.ok(probes.slice(1).every(call=>call.options.documentId===tab.browserDocumentId));
+ assert.equal((await f.call({type:'centerSend',tabId:1,message:{action:'fixture'},expectedBinding})).ok,true);
+ assert.equal(f.calls.find(call=>call.m.action==='fixture').options.documentId,tab.browserDocumentId);
+ const sender={id:'fixture',tab:{...tab},frameId:0,url:tab.url,documentId:tab.browserDocumentId,documentLifecycle:'active'};
+ assert.equal((await f.binding.admission(sender,tab.documentId)).allowed,true);
+ assert.equal((await f.binding.admission({...sender,documentLifecycle:'cached'},tab.documentId)).allowed,false);
+ assert.equal((await f.binding.admission({...sender,documentId:'another-browser-document'},tab.documentId)).allowed,false);
+ f.binding.close();
+});
+test('a previous native document cannot revoke a current proof in the same tab',async()=>{
+ const f=fixture(true),tab=f.records.get(1);
+ tab.browserDocumentId='a1b2c3d4-1111-2222-3333-444455556666';
+ tab.documentLifecycle='active';
+ await f.bind();
+ let release;
+ f.delay(reply=>release=reply);
+ const pending=f.binding.resolve();
+ await tick();
+ const sender={id:'fixture',tab:{...tab},frameId:0,url:tab.url,documentId:'another-browser-document',documentLifecycle:'pending_deletion'};
+ await f.call({type:'cor3-center-revoked',documentId:tab.documentId},sender);
+ assert.ok(f.binding.snapshot());
+ assert.equal(f.timers.size,1);
+ release();
+ assert.ok(await pending);
+ await f.call({type:'cor3-center-revoked',documentId:tab.documentId},{...sender,documentId:tab.browserDocumentId});
+ assert.equal(f.binding.snapshot(),null);
+ f.binding.close();
+});
 test('restart has no remembered binding or saved account fallback',async()=>{const a=fixture();await a.bind();const b=fixture();assert.equal(b.binding.snapshot(),null);a.binding.close();b.binding.close()});
 test('popup sender window when supplied must match API-selected window',async()=>{const f=fixture();const r=await f.call({type:'cor3-center-auto-bind',windowId:10},{...f.popup,tab:{id:90,windowId:20}});assert.equal(r.code,'CENTER_WINDOW_UNAVAILABLE');assert.equal(f.calls.length,0);assert.equal(f.binding.snapshot(),null);f.binding.close()});
 
@@ -130,5 +179,42 @@ test('status reads compact counts for modern caches and fetches only the legacy 
  delete f.data[prefix+'marketDataSummaryV1'].activeJobsCount;
  requested.length=0;const legacy=await read();assert.equal(legacy.counts.marketData,1);
  assert.deepEqual(markets.filter(key=>requested.includes(prefix+key)),['marketData']);
+ f.binding.close();
+});
+
+test('cached diagnostics sanitize legacy messages and owner labels before returning the projection',async()=>{
+ const f=fixture(),tab=f.records.get(1),prefix='center:'+tab.account+':';
+ f.loadRedactor();
+ f.data[prefix+'networkRuntimeStatus']={
+  accountId:tab.account,documentId:tab.documentId,
+  active:'auto-jobs',queued:['Authorization: Bearer fixture-private-owner'],updatedAt:123
+ };
+ f.data[prefix+'automationRunLogs']={
+  accountId:tab.account,documentId:tab.documentId,
+  entries:[{at:123,code:'queue.waiting',message:'token="fixture-private-event tail'}]
+ };
+ const result=await f.call({type:'cor3CenterCacheSummary',documentId:tab.documentId},{id:'fixture',frameId:0,tab:{...tab},url:tab.url});
+ assert.equal(result.ok,true);
+ assert.equal(result.operationState.active,'auto-jobs');
+ assert.match(result.operationEvents[0].message,/REDACTED/);
+ assert.doesNotMatch(JSON.stringify(result),/fixture-private|event tail/);
+ f.binding.close();
+});
+
+test('the worker keeps missing status fields unknown while preserving explicit idle and an empty queue',async()=>{
+ const f=fixture(),tab=f.records.get(1),key='center:'+tab.account+':networkRuntimeStatus';
+ const scope={accountId:tab.account,documentId:tab.documentId};
+ f.loadRedactor();
+ const read=()=>f.call({type:'cor3CenterCacheSummary',documentId:tab.documentId},{id:'fixture',frameId:0,tab:{...tab},url:tab.url});
+ f.data[key]={...scope,queued:['known',null],active:42,lease:{owner:[]}};
+ const incomplete=(await read()).operationState;
+ assert.equal(incomplete.queued,null);
+ assert.equal(incomplete.active,undefined);
+ assert.equal(incomplete.endpointOwner,undefined);
+ f.data[key]={...scope,queued:[],active:null,lease:null};
+ const idle=(await read()).operationState;
+ assert.deepEqual(Array.from(idle.queued),[]);
+ assert.equal(idle.active,null);
+ assert.equal(idle.endpointOwner,null);
  f.binding.close();
 });

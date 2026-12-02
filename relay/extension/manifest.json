@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "COR3 Relay",
-  "version": "2.3.8",
-  "description": "COR3 Relay — browser-scoped COR3 automation, market scheduling, expeditions and diagnostics. Based on COR3 Helper.",
+  "version": "2.4.0.1",
+  "description": "__MSG_extension_description__",
+  "default_locale": "en",
   "permissions": [
     "storage",
     "scripting",
@@ -64,6 +65,7 @@
         "errors.js",
         "ws-messages.js",
         "expedition-cost.js",
+        "expedition-goals.js",
         "expedition-priority.js",
         "helper-ui-shell.js",
         "expedition-diagnostics.js",
@@ -72,8 +74,12 @@
         "job-batch.js",
         "auto-market-jobs.js",
         "loadout-details.js",
+        "loadout-algorithms.js",
+        "loadout-presets.js",
         "inpage-controls-core.js",
         "market-refresh-clock.js",
+        "stash-space.js",
+        "expedition-mailbox.js",
         "content.js",
         "page-data-loader.js",
         "inpage-controls.js"
@@ -120,24 +126,45 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "msgpack-codec.js",
-        "ws-interceptor.js",
         "decrypt-solver.js",
         "daily-hack-solver.js",
         "auto-job-solver.js",
         "auto-valuable-seller.js",
         "ice-wall-solver.js",
-        "simple-decrypt-solver.js",
-        "devtools-log-viewer.html",
-        "devtools-log-viewer.js"
+        "simple-decrypt-solver.js"
       ],
       "matches": [
-        "<all_urls>"
+        "https://cor3.gg/*",
+        "https://os.cor3.gg/*"
+      ]
+    },
+    {
+      "resources": [
+        "simple-decrypt-solver.js"
+      ],
+      "matches": [
+        "https://svc-corie.cor3.gg/*"
+      ]
+    },
+    {
+      "resources": [
+        "factions/core_faction-96x96.png",
+        "factions/bmi_faction-96x96.png",
+        "factions/soyuz_faction-96x96.png",
+        "factions/usol_faction-96x96.png",
+        "art/relay-orbit.webp"
+      ],
+      "matches": [
+        "https://cor3.gg/*",
+        "https://os.cor3.gg/*"
       ]
     }
   ],
-  "version_name": "2.3.8-relay-chrome",
+  "version_name": "2.4.0",
   "side_panel": {
-    "default_path": "popup.html"
+    "default_path": "popup.html?mode=sidepanel"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none';"
   }
 }

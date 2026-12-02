@@ -75,6 +75,7 @@ export function SettingsPage({
     const [dataStatus, setDataStatus] = useState<string | null>(null);
     const [dataBusy, setDataBusy] = useState(false);
     const [resetArmed, setResetArmed] = useState(false);
+    const dataPending = useRef(false);
     const fileInput = useRef<HTMLInputElement | null>(null);
 
     const helperMode = settings?.helperMode ?? false;
@@ -105,46 +106,32 @@ export function SettingsPage({
         void onChangeHelperMode(false);
     };
 
-    const runDataAction = async (action: 'export' | 'import' | 'reset', payload?: string) => {
+    const runDataAction = async (action: 'export' | 'import' | 'reset', file?: File) => {
+        if (dataPending.current) return;
+        dataPending.current = true;
         setDataBusy(true);
         setDataStatus(t(language, 'settings.data.busy'));
+        const finished = action === 'export' ? 'settings.data.exported'
+            : action === 'import' ? 'settings.data.imported' : 'settings.data.resetDone';
         try {
-            const error = action === 'export'
-                ? await onExportSettings()
-                : action === 'import'
-                    ? await onImportSettings(payload ?? '')
-                    : await onResetSettings();
-            setDataStatus(error ?? (action === 'export'
-                ? t(language, 'settings.data.exported')
-                : action === 'import'
-                    ? t(language, 'settings.data.imported')
-                    : t(language, 'settings.data.resetDone')));
+            let error: string | null;
+            if (action === 'export') error = await onExportSettings();
+            else if (action === 'reset') error = await onResetSettings();
+            else if (!file || file.size > 1024 * 1024) error = t(language, 'settings.data.fileTooLarge');
+            else error = await onImportSettings(await file.text());
+            setDataStatus(error === null ? t(language, finished)
+                : action === 'import' ? t(language, 'settings.data.importFailed', { message: error }) : error);
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            setDataStatus(action === 'import' ? t(language, 'settings.data.importFailed', { message }) : message);
         } finally {
+            dataPending.current = false;
             setDataBusy(false);
         }
     };
 
     const pickImport = () => {
         fileInput.current?.click();
-    };
-
-    const readImport = async (file: File | null) => {
-        if (!file) return;
-        setDataBusy(true);
-        setDataStatus(t(language, 'settings.data.busy'));
-        try {
-            const text = await file.text();
-            const error = await onImportSettings(text);
-            setDataStatus(error
-                ? t(language, 'settings.data.importFailed', { message: error })
-                : t(language, 'settings.data.imported'));
-        } catch (error) {
-            setDataStatus(t(language, 'settings.data.importFailed', {
-                message: error instanceof Error ? error.message : String(error),
-            }));
-        } finally {
-            setDataBusy(false);
-        }
     };
 
     return (
@@ -244,7 +231,7 @@ export function SettingsPage({
                             const input = event.currentTarget as HTMLInputElement;
                             const file = input.files?.[0] ?? null;
                             input.value = '';
-                            void readImport(file);
+                            if (file) void runDataAction('import', file);
                         }}
                     />
                     {dataStatus ? <p class="v2-muted">{dataStatus}</p> : null}

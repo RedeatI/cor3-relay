@@ -48,6 +48,7 @@ export function useNetwork(portal: PopupPortal, deps: NetworkDeps): NetworkState
     const [marketProgress, setMarketProgress] = useState<Readonly<Record<string, MarketOptionsView>>>({});
     const marketProgressRef = useRef<Record<string, MarketOptionsView>>({});
     const marketProgressBusy = useRef(false);
+    const marketEventRevision = useRef(new Map<string, number>());
     const [marketProgressStatus, setMarketProgressStatus] = useState('Market data not loaded');
     const [diagnostics, setDiagnostics] = useState<Record<string, unknown> | null>(null);
     const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
@@ -93,14 +94,16 @@ export function useNetwork(portal: PopupPortal, deps: NetworkDeps): NetworkState
         if (marketProgressBusy.current) return;
         marketProgressBusy.current = true;
         setMarketProgressStatus(force ? tt('Refreshing market reputation...') : tt('Loading market reputation...'));
-        const next: Record<string, MarketOptionsView> = { ...marketProgressRef.current };
-        const commit = (key: string, value: MarketOptionsView) => {
-            next[key] = value;
-            marketProgressRef.current = { ...next };
-            setMarketProgress({ ...next });
+        const revisionsAtStart = new Map(marketEventRevision.current);
+        const commit = (key: string, value: MarketOptionsView, revision: number | undefined) => {
+            if (marketEventRevision.current.get(key) !== revision) return;
+            const next = { ...marketProgressRef.current, [key]: value };
+            marketProgressRef.current = next;
+            setMarketProgress(next);
         };
         try {
             for (const market of JOB_MARKETS) {
+                const revision = revisionsAtStart.get(market.key);
                 const cached = await portal.cachedMarket(market);
                 if (cached.ok && cached.value) {
                     commit(market.key, {
@@ -108,7 +111,7 @@ export function useNetwork(portal: PopupPortal, deps: NetworkDeps): NetworkState
                         marketName: cached.value.view.marketName,
                         credits: cached.value.view.credits,
                         reputation: cached.value.view.reputation,
-                    });
+                    }, revision);
                     // The Progress page is a persisted status view. Refreshing
                     // four markets every minute used to move the game endpoint
                     // and race Auto Jobs, so only fetch live on first load or
@@ -116,20 +119,19 @@ export function useNetwork(portal: PopupPortal, deps: NetworkDeps): NetworkState
                     if (!force) continue;
                 }
                 const fresh = await portal.marketOptions(market);
-                if (fresh.ok) commit(market.key, fresh.value);
+                if (fresh.ok) commit(market.key, fresh.value, revision);
             }
-            setMarketProgressStatus(tt('{loaded}/{total} market(s) loaded', { loaded: Object.keys(next).length, total: JOB_MARKETS.length }));
+            setMarketProgressStatus(tt('{loaded}/{total} market(s) loaded', { loaded: Object.keys(marketProgressRef.current).length, total: JOB_MARKETS.length }));
         } finally {
             marketProgressBusy.current = false;
         }
     }, [portal, tt]);
 
     const mergeMarketProgress = useCallback((key: string, value: MarketOptionsView) => {
-        setMarketProgress((current) => {
-            const next = { ...current, [key]: value };
-            marketProgressRef.current = { ...next };
-            return next;
-        });
+        marketEventRevision.current.set(key, (marketEventRevision.current.get(key) ?? 0) + 1);
+        const next = { ...marketProgressRef.current, [key]: value };
+        marketProgressRef.current = next;
+        setMarketProgress(next);
     }, []);
 
     useEffect(() => {

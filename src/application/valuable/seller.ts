@@ -252,9 +252,8 @@ export class ValuableSellerService {
     }
 
     /**
-     * Sell downloaded valuables market-by-market. Each market is queried once
-     * and all of its sellable items are sold together, instead of walking every
-     * downloaded file through every market.
+     * Sell downloaded valuables market-by-market. Query each market once, then
+     * report the acknowledgement for every item separately.
      */
     async sell(request: ValuableSellRequest, control: ValuableRunControl = this.control): Promise<Result<ValuableSaleSummary, GameError>> {
         let stopped = false;
@@ -309,11 +308,14 @@ export class ValuableSellerService {
                     downloadedFiles: 0, downloadedLogs: 0, soldItems,
                 });
                 const sold = await this.markets.sellItems(market.marketId, [item]);
-                if (sold.ok && sold.value.sold > 0) {
-                    soldItems += sold.value.sold;
-                    credits += sold.value.credits > 0 ? sold.value.credits : item.price > 0 ? item.price : fallbackCredits;
-                    reputation += sold.value.reputation > 0 ? sold.value.reputation : item.reputation > 0 ? item.reputation : fallbackReputation;
+                if (!sold.ok || !(sold.value.sold > 0)) {
+                    const message = sold.ok ? 'Sale not confirmed' : sold.error.message;
+                    marketFailures.push({ target: market.label, message: `${item.itemId}: ${message}` });
+                    continue;
                 }
+                soldItems += sold.value.sold;
+                credits += sold.value.credits > 0 ? sold.value.credits : item.price > 0 ? item.price : fallbackCredits;
+                reputation += sold.value.reputation > 0 ? sold.value.reputation : item.reputation > 0 ? item.reputation : fallbackReputation;
             }
             if (stopped) break;
         }

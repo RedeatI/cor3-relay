@@ -37,8 +37,11 @@ export function planNextDailyRun(input: DailyScheduleInput): DailyScheduleDecisi
     if (Number.isFinite(nextAt) && nextAt > now + 60_000) {
         return { at: nextAt + DAILY_HACK_GRACE_MS, reason: 'next-task' };
     }
+    const interval = Number.isFinite(input.intervalMinutes) && input.intervalMinutes > 0
+        ? Math.min(input.intervalMinutes * 60_000, DAILY_HACK_UNKNOWN_RESET_MS)
+        : DAILY_HACK_UNKNOWN_RESET_MS;
     return {
-        at: now + Math.min(input.intervalMinutes * 60_000, DAILY_HACK_UNKNOWN_RESET_MS),
+        at: now + interval,
         reason: 'unknown-reset',
     };
 }

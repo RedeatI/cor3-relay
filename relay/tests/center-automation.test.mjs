@@ -1,6 +1,41 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
 const source=n=>readFileSync(new URL('../extension/'+n,import.meta.url),'utf8');
 const flush=()=>new Promise(r=>setImmediate(r));
+test('the legacy toolbar handler requires its current proof before invoking a retained command',async()=>{
+ const background=source('background.js');
+ const marker='  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {';
+ const body=background.slice(background.indexOf(marker),background.lastIndexOf('\n})();'));
+ const calls=[];
+ let receive,verified=true;
+ const expected={tabId:4,windowId:1,accountId:'FREEL_FF000009-0009',documentId:'fixture',url:'https://cor3.gg/',epoch:2};
+ const runtime={id:'fixture',getURL:path=>'chrome-extension://fixture/'+path,onMessage:{addListener:fn=>receive=fn}};
+ const same=given=>given?.epoch===expected.epoch;
+ vm.runInNewContext(body,{
+  chrome:{runtime},Cor3CenterBinding:{isCurrent:same,async guard(tab,run,binding){
+   assert.equal(tab,expected.tabId);
+   assert.equal(binding,expected);
+   if(!verified)throw Error('Proof unavailable');
+   return run();
+  }},
+  Cor3FullScheduleAutoFinishAll:async()=>{calls.push('toolbar command');return {success:true};},
+ });
+ const toolbar={id:runtime.id,url:runtime.getURL('popup.html')};
+ const invoke=(request,sender=toolbar)=>new Promise(resolve=>{
+  let called=false;
+  if(!receive(request,sender,value=>{called=true;resolve(value);})&&!called)resolve(undefined);
+ });
+ const action='scheduleAutoFinishAll';
+ assert.equal((await invoke({action})).error,'CENTER_BINDING_CHANGED');
+ assert.equal((await invoke({action,centerExpectedBinding:expected},{...toolbar,documentLifecycle:'cached'})).error,'CENTER_PRIVILEGED_UI_REQUIRED');
+ assert.equal((await invoke({action,centerExpectedBinding:expected},{...toolbar,tab:{windowId:2}})).error,'CENTER_BINDING_CHANGED');
+ assert.equal((await invoke({action,centerExpectedBinding:{...expected,epoch:1}})).error,'CENTER_BINDING_CHANGED');
+ verified=false;
+ assert.equal((await invoke({action,centerExpectedBinding:expected})).error,'CENTER_COMMAND_UNCONFIRMED');
+ assert.equal(calls.length,0);
+ verified=true;
+ assert.equal((await invoke({action,centerExpectedBinding:expected})).success,true);
+ assert.equal(calls.length,1);
+});
 function fixture({old=undefined,fail=false,bound=false}={}){
  const data={helperMode:old,autoFinishAllJobsEnabled:true,cor3FullCandidateStartupVersion:'full-test-v1'},changes=[],messages=[],calls=[],hooks=[],boundHooks=[],alarms=[];
  let binding={tabId:4,accountId:'fixture-account',documentId:'fixture-doc',url:'https://cor3.gg/',epoch:1,windowId:1},probeHook,framePaused=true; if(!bound)binding=null;
@@ -49,14 +84,46 @@ test('real account binding enables account gate but does not start independent p
  const capi={runtime:{id:'fixture',getURL:api.runtime.getURL,onMessage:contentMessages,sendMessage:m=>dispatch(bgMessages,m,sender)},storage};
  content=vm.createContext({window:w,location:w.location,chrome:capi,URL,crypto,setTimeout,clearTimeout,queueMicrotask,console,Cor3CenterIdentity:{snapshot:()=>({accountId:account,documentId:identityDoc,url:tab.url})}});
  for(const f of ['center-store.js','automation-master-core.js','automation-startup-policy.js','automation-main.js','automation-client.js'])vm.runInContext(source(f),content,{filename:f});await content.Cor3Automation.ready;assert.equal(content.Cor3Automation.allowed(),false);
- const started=[];Object.assign(content,{network:()=>({snapshot:()=>({active:null,queued:[]})}),cor3AutomationAllowed:()=>content.Cor3Automation.allowed(),lifecycleScheduler:content.Cor3ObservableScheduler,solverPreferenceRevision:{decrypt:0,ice:0,simple:0},stopDecryptSolver(){},stopIceWallSolver(){},stopSimpleDecryptSolver(){},injectDecryptSolver:()=>started.push('decrypt'),injectIceWallSolver:()=>started.push('ice'),injectSimpleDecryptSolver:()=>started.push('simple'),setAutoUpdateMarkets(){},_initAutoUpdateMarketsTimer(){},autoStartDailyHackOnLoad:()=>started.push('daily')});
+ const started=[];const mailReads=[];Object.assign(content,{expeditionMailbox:{requestMail:()=>mailReads.push('mail')},network:()=>({snapshot:()=>({active:null,queued:[]})}),cor3AutomationAllowed:()=>content.Cor3Automation.allowed(),lifecycleScheduler:content.Cor3ObservableScheduler,solverPreferenceRevision:{decrypt:0,ice:0,simple:0},stopDecryptSolver(){},stopIceWallSolver(){},stopSimpleDecryptSolver(){},injectDecryptSolver:()=>started.push('decrypt'),injectIceWallSolver:()=>started.push('ice'),injectSimpleDecryptSolver:()=>started.push('simple'),setAutoUpdateMarkets(){},_initAutoUpdateMarketsTimer(){},autoStartDailyHackOnLoad:()=>started.push('daily')});
  const body=source('content.js');const a=body.indexOf('  // CENTER_CURRENT_GENERATION_START'),b=body.indexOf('  // END_CENTER_CURRENT_GENERATION_START');vm.runInContext(body.slice(a,b),content);
  const response=await dispatch(bgMessages,{type:'cor3-center-auto-bind',windowId:10},{id:'fixture',url:api.runtime.getURL('popup.html')});assert.equal(response.ok,true);
- for(let i=0;i<50&&!content.Cor3Automation.allowed();i++)await flush();assert.deepEqual(started,['daily']);assert.equal(data.helperMode,false);assert.equal(content.Cor3Automation.allowed(),true);assert.equal(bg.Cor3Automation.allowed(),true);
+ for(let i=0;i<50&&(!content.Cor3Automation.allowed()||!started.length);i++)await flush();assert.deepEqual(started,['daily']);assert.deepEqual(mailReads,['mail']);assert.equal(data.helperMode,false);assert.equal(content.Cor3Automation.allowed(),true);assert.equal(bg.Cor3Automation.allowed(),true);
  const old=await bg.Cor3Automation.begin();const oldBoot=data.cor3CenterRuntimeEpoch;const restarted=vm.createContext({crypto});vm.runInContext(source('automation-startup-policy.js'),restarted);await restarted.Cor3CandidateStartup.initializeBackground(api);await flush();assert.notEqual(data.cor3CenterRuntimeEpoch,oldBoot);assert.equal(content.Cor3Automation.allowed(),false);assert.equal(w.__cor3MasterGate.allowed(),false);bg.Cor3CenterBinding.revoke();await flush();assert.equal(bg.Cor3Automation.valid(old),false);assert.equal(data.helperMode,false);bg.Cor3CenterBinding.close();
 });
-test('account Daily onReady callback remains generation fenced; no page solver is started',async()=>{const f=clientFixture();await f.ctx.Cor3Automation.ready;const callbacks=[],started=[];Object.assign(f.ctx,{cor3AutomationAllowed:()=>f.ctx.Cor3Automation.allowed(),lifecycleScheduler:f.ctx.Cor3ObservableScheduler,solverPreferenceRevision:{decrypt:0,ice:0,simple:0},stopDecryptSolver(){},stopIceWallSolver(){},stopSimpleDecryptSolver(){},network:()=>({snapshot:()=>({active:null,queued:[]})}),Cor3CenterStore:{get:(_keys,cb)=>callbacks.push(cb),reconcileJobs:async()=>({cleared:false})},injectDecryptSolver:()=>started.push('decrypt'),injectIceWallSolver:()=>started.push('ice'),injectSimpleDecryptSolver:()=>started.push('simple'),setAutoUpdateMarkets(){},_initAutoUpdateMarketsTimer(){},autoStartDailyHackOnLoad:()=>started.push('daily')});const body=source('content.js'),a=body.indexOf('  // CENTER_CURRENT_GENERATION_START'),b=body.indexOf('  // END_CENTER_CURRENT_GENERATION_START');vm.runInContext(body.slice(a,b),f.ctx);f.allow();await f.apply(false);assert.equal(callbacks.length,1);await f.apply(true);await f.apply(false);assert.equal(callbacks.length,2);callbacks[0]({autoDecryptEnabled:true,autoIceWallEnabled:true,autoSimpleDecryptEnabled:true,autoDailyHackEnabled:true});assert.equal(started.length,0);callbacks[1]({autoDecryptEnabled:true,autoIceWallEnabled:false,autoSimpleDecryptEnabled:true,autoDailyHackEnabled:true});assert.deepEqual(started,['daily']);await f.apply(false);assert.equal(callbacks.length,2);assert.ok(!started.includes('decrypt'))});
+test('account Daily onReady callback remains generation fenced; no page solver is started',async()=>{const f=clientFixture();await f.ctx.Cor3Automation.ready;const callbacks=[],started=[];Object.assign(f.ctx,{expeditionMailbox:{requestMail(){}},cor3AutomationAllowed:()=>f.ctx.Cor3Automation.allowed(),lifecycleScheduler:f.ctx.Cor3ObservableScheduler,solverPreferenceRevision:{decrypt:0,ice:0,simple:0},stopDecryptSolver(){},stopIceWallSolver(){},stopSimpleDecryptSolver(){},network:()=>({snapshot:()=>({active:null,queued:[]})}),Cor3CenterStore:{get:(_keys,cb)=>callbacks.push(cb),reconcileJobs:async()=>({cleared:false})},injectDecryptSolver:()=>started.push('decrypt'),injectIceWallSolver:()=>started.push('ice'),injectSimpleDecryptSolver:()=>started.push('simple'),setAutoUpdateMarkets(){},_initAutoUpdateMarketsTimer(){},autoStartDailyHackOnLoad:()=>started.push('daily')});const body=source('content.js'),a=body.indexOf('  // CENTER_CURRENT_GENERATION_START'),b=body.indexOf('  // END_CENTER_CURRENT_GENERATION_START');vm.runInContext(body.slice(a,b),f.ctx);f.allow();await f.apply(false);assert.equal(callbacks.length,1);await f.apply(true);await f.apply(false);assert.equal(callbacks.length,2);callbacks[0]({autoDecryptEnabled:true,autoIceWallEnabled:true,autoSimpleDecryptEnabled:true,autoDailyHackEnabled:true});assert.equal(started.length,0);callbacks[1]({autoDecryptEnabled:true,autoIceWallEnabled:false,autoSimpleDecryptEnabled:true,autoDailyHackEnabled:true});assert.deepEqual(started,['daily']);await f.apply(false);assert.equal(callbacks.length,2);assert.ok(!started.includes('decrypt'))});
 test('late MAIN resume ACK cannot reopen after new pause',async()=>{const f=clientFixture();await f.ctx.Cor3Automation.ready;f.allow();const post=f.win.postMessage;let late;f.win.postMessage=data=>{if(data.type==='COR3_MASTER_ACK'&&data.state.allowed){late=()=>post(data);return;}post(data)};const old=f.apply(false);await flush();assert.equal(typeof late,'function');await f.apply(true);late();assert.equal((await old).ok,false);assert.equal(f.ctx.Cor3Automation.allowed(),false);assert.equal(f.win.__cor3MasterGate.allowed(),false)});
 test('wrong-tab send, revoked alarm and extra expected-binding fields remain rejected',async()=>{const f=fixture();await f.context.Cor3Automation.ready;f.bind();await settled(f);const token=await f.context.Cor3Automation.begin();await assert.rejects(()=>f.context.Cor3Automation.send(token,99,{action:'testWrite'}));const r=await f.request({action:'cor3SetHelperMode',paused:false,centerExpectedBinding:{...f.b.snapshot(),extra:true}});assert.equal(r.error,'CENTER_BINDING_CHANGED');f.revoke();assert.equal(await f.context.Cor3Automation.alarm(token,'autoFinishAllJobs',{}),false);assert.ok(!f.alarms.some(x=>x[0]==='create'))});
 
 test('new background runtime epoch closes resident client and MAIN without changing desired pause',async()=>{const f=clientFixture();await f.ctx.Cor3Automation.ready;f.allow();const starts=[];f.ctx.Cor3Automation.onReady(t=>starts.push(t));await f.apply(false);const old=starts[0];assert.equal(f.ctx.Cor3Automation.allowed(),true);f.deny();for(const cb of f.storageListeners)cb({cor3CenterRuntimeEpoch:{oldValue:'aa'.repeat(16),newValue:'bb'.repeat(16)}},'local');await flush();assert.equal(f.ctx.Cor3Automation.allowed(),false);assert.equal(f.ctx.Cor3Automation.validRun(old),false);assert.equal(f.win.__cor3MasterGate.allowed(),false);f.allow();await f.apply(false);assert.equal(starts.length,2);assert.equal(f.ctx.Cor3Automation.validRun(old),false)});
+
+test('a failed cleanup keeps the gate closed and still runs every later stop hook',()=>{
+ const context=vm.createContext({});
+ vm.runInContext(source('automation-master-core.js'),context);
+ const gate=context.Cor3MasterCore.createGate();
+ gate.apply(false);
+ const token=gate.token(),hooks=[];
+ gate.onStop(()=>{hooks.push('first');throw Error('fixture private exception');});
+ gate.onStop(()=>hooks.push('second'));
+ assert.throws(()=>gate.apply(true),/^Error: MASTER_CLEANUP_UNCONFIRMED$/);
+ assert.deepEqual(hooks,['first','second']);
+ assert.equal(gate.allowed(),false);
+ assert.equal(gate.valid(token),false);
+});
+
+test('MAIN confirms a closed gate with one fixed cleanup issue even if multiple hooks throw',async()=>{
+ const f=clientFixture();
+ await f.ctx.Cor3Automation.ready;
+ f.allow();
+ assert.equal((await f.apply(false)).ok,true);
+ let finished=0;
+ f.win.__cor3MasterGate.onStop(()=>{throw Error('fixture-private-one');});
+ f.win.__cor3MasterGate.onStop(()=>{throw Error('fixture-private-two');});
+ f.win.__cor3MasterGate.onStop(()=>finished++);
+ const stopped=await f.apply(true);
+ assert.equal(stopped.ok,false);
+ assert.equal(stopped.state.allowed,false);
+ assert.deepEqual(Array.from(stopped.errors),['MASTER_CLEANUP_UNCONFIRMED']);
+ assert.ok(finished>=1);
+ assert.equal(f.win.__cor3MasterGate.allowed(),false);
+ assert.equal(f.ctx.Cor3Automation.allowed(),false);
+});

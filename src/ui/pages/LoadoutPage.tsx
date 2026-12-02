@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { LoadoutHardwareView, LoadoutSoftwareView, LoadoutView } from '../../application/loadout/view.js';
 import { LOADOUT_RESOURCE_KEYS, softwareConsumptionRows } from '../../application/loadout/consumption.js';
 import { Modal } from '../components/Modal.js';
@@ -27,7 +27,7 @@ export interface LoadoutPageProps {
     readonly onPanelOpenChange: (key: string, open: boolean) => void;
     readonly onApply: () => void | Promise<void>;
     readonly onApplyWeakest: () => void | Promise<void>;
-    readonly onCopyLoadout: (text: string) => void | Promise<void>;
+    readonly onCopyLoadout: (text: string) => Promise<boolean>;
     readonly onEquipHardware: (id: string) => void | Promise<void>;
     readonly onEquipSoftware: (id: string) => void | Promise<void>;
     readonly onUnequipSoftware: (id: string) => void | Promise<void>;
@@ -97,7 +97,7 @@ function formatted(value: number): string {
     return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-const LOWER_IS_BETTER = new Set(['cpuConsuming', 'gpuConsuming']);
+const LOWER_IS_BETTER = new Set(['cpuConsuming', 'gpuConsuming', 'itemVulnerability']);
 
 function specDelta(value: number, current: number | undefined, key: string): 'up' | 'down' | null {
     if (current === undefined || value === current) return null;
@@ -107,7 +107,7 @@ function specDelta(value: number, current: number | undefined, key: string): 'up
 
 function specRows(hardware: LoadoutHardwareView, compareTo: LoadoutHardwareView | undefined, tr: TranslateSource) {
     const rows = Object.entries(hardware.specs)
-        .filter(([key]) => HW_SPEC_DISPLAY[key])
+        .filter(([key]) => Object.hasOwn(HW_SPEC_DISPLAY, key))
         .map(([key, value]) => ({ key, label: tr(HW_SPEC_DISPLAY[key]![0]), unit: HW_SPEC_DISPLAY[key]![1], value }));
     return (
         <>
@@ -194,12 +194,14 @@ function SoftwareDetails({ item }: { readonly item: LoadoutSoftwareView }) {
 function SoftwareCard({
     item,
     busy,
+    pending,
     onInstall,
     onUninstall,
     onInfo,
 }: {
     readonly item: LoadoutSoftwareView;
     readonly busy: boolean;
+    readonly pending: boolean;
     readonly onInstall: () => void;
     readonly onUninstall: () => void;
     readonly onInfo: () => void;
@@ -235,7 +237,7 @@ function SoftwareCard({
                     disabled={busy}
                     onClick={installed ? onUninstall : onInstall}
                 >
-                    {busy ? '...' : installed ? tr('UNINSTALL') : tr('INSTALL')}
+                    {pending ? '...' : installed ? tr('UNINSTALL') : tr('INSTALL')}
                 </button>
             </div>
 
@@ -286,6 +288,12 @@ export function LoadoutPage({
     const [softwareBusyId, setSoftwareBusyId] = useState<string | null>(null);
     const [hardwareBusyId, setHardwareBusyId] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
+    const copyRevision = useRef(0);
+    const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => () => {
+        ++copyRevision.current;
+        clearTimeout(copyTimer.current);
+    }, []);
 
     const equipped = useMemo(() => {
         const result: Record<string, LoadoutHardwareView | undefined> = {};
@@ -333,9 +341,12 @@ export function LoadoutPage({
         ];
         const software = loadout?.software.filter((item) => item.equipped).map((item) => item.name) ?? [];
         lines.push(`${tr('Software')}: ${software.length > 0 ? software.join(', ') : tr('None')}`);
-        await onCopyLoadout(lines.join('\n'));
+        const revision = ++copyRevision.current;
+        clearTimeout(copyTimer.current);
+        setCopied(false);
+        if (!(await onCopyLoadout(lines.join('\n'))) || revision !== copyRevision.current) return;
         setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
+        copyTimer.current = setTimeout(() => setCopied(false), 1500);
     };
 
     const changeAbility = (next: LoadoutAbility) => {
@@ -422,7 +433,7 @@ export function LoadoutPage({
                                 <div class="v2-loadout-hw-actions">
                                     <button
                                         type="button"
-                                        disabled={replacements.length === 0}
+                                        disabled={busy || replacements.length === 0}
                                         onClick={() => {
                                             setReplaceSearch('');
                                             setReplaceSlot(slot);
@@ -470,7 +481,8 @@ export function LoadoutPage({
                         <SoftwareCard
                             key={item.id}
                             item={item}
-                            busy={softwareBusyId === item.id}
+                            busy={busy}
+                            pending={softwareBusyId === item.id}
                             onInfo={() => setInfoSoftware(item)}
                             onInstall={() => {
                                 setSoftwareBusyId(item.id);
@@ -559,7 +571,7 @@ export function LoadoutPage({
                             <div class="v2-loadout-hw-actions">
                                 <button
                                     type="button"
-                                    disabled={hardwareBusyId === item.id}
+                                    disabled={busy}
                                     onClick={() => {
                                         setHardwareBusyId(item.id);
                                         void Promise.resolve(onEquipHardware(item.id)).finally(() => {

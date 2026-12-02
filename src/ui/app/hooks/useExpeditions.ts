@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { AutoExpeditionStatus, PopupPortal } from '../../../application/popup/portal.js';
 import type { SettingsPatch, SettingsV1 } from '../../../contracts/storage.js';
 import type { ExpeditionOverview } from '../../../domains/expeditions/model.js';
@@ -32,24 +32,34 @@ export interface ExpeditionsState {
 export function useExpeditions(portal: PopupPortal, deps: ExpeditionsDeps): ExpeditionsState {
     const { activePage, expeditionPanelOpen, reportDetail, reloadSettings, setSettings, loadAutoDrone } = deps;
     const [expeditions, setExpeditions] = useState<ExpeditionOverview | null>(null);
-    const [expeditionBusy, setExpeditionBusy] = useState(false);
+    const [expeditionActionBusy, setExpeditionBusy] = useState(false);
+    const [expeditionViewBusy, setExpeditionViewBusy] = useState(false);
+    const expeditionViewRevision = useRef(0);
+    const expeditionStatusRevision = useRef(0);
     const [autoExpedition, setAutoExpedition] = useState<AutoExpeditionStatus | null>(null);
     const [autoExpeditionInterval, setAutoExpeditionInterval] = useState(30);
 
     const loadExpeditions = useCallback(async () => {
-        setExpeditionBusy(true);
-        const response = await portal.expeditionView();
-        if (response.ok) {
-            setExpeditions(response.value);
-        } else {
-            reportDetail(response.error.message);
+        const revision = ++expeditionViewRevision.current;
+        setExpeditionViewBusy(true);
+        try {
+            const response = await portal.expeditionView();
+            if (revision !== expeditionViewRevision.current) return;
+            if (response.ok) setExpeditions(response.value);
+            else reportDetail(response.error.message);
+        } catch (error) {
+            if (revision === expeditionViewRevision.current) {
+                reportDetail(error instanceof Error ? error.message : String(error));
+            }
+        } finally {
+            if (revision === expeditionViewRevision.current) setExpeditionViewBusy(false);
         }
-        setExpeditionBusy(false);
     }, [portal, reportDetail]);
 
     const loadAutoExpedition = useCallback(async () => {
-        const response = await portal.autoExpeditionStatus();
-        if (response.ok) {
+        const revision = ++expeditionStatusRevision.current;
+        const response = await portal.autoExpeditionStatus().catch(() => null);
+        if (revision === expeditionStatusRevision.current && response?.ok) {
             setAutoExpedition(response.value);
             setAutoExpeditionInterval(response.value.intervalMinutes);
         }
@@ -57,6 +67,10 @@ export function useExpeditions(portal: PopupPortal, deps: ExpeditionsDeps): Expe
 
     useEffect(() => {
         void loadAutoExpedition();
+        return () => {
+            expeditionViewRevision.current += 1;
+            expeditionStatusRevision.current += 1;
+        };
     }, [loadAutoExpedition]);
 
     const toggleAutoExpedition = useCallback(async (): Promise<string | null> => {
@@ -98,7 +112,7 @@ export function useExpeditions(portal: PopupPortal, deps: ExpeditionsDeps): Expe
 
     return {
         expeditions,
-        expeditionBusy,
+        expeditionBusy: expeditionActionBusy || expeditionViewBusy,
         autoExpedition,
         loadExpeditions,
         loadAutoExpedition,

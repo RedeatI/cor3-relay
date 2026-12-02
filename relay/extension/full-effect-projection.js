@@ -30,10 +30,14 @@
     const expeditions = Array.isArray(data) ? data : [data];
     if (!expeditions.length || expeditions.length > 1000) return null;
     const rows = [], seen = new Set();
+    let remaining = 8192;
     for (const expedition of expeditions) {
-      if (!object(expedition) || !own(expedition, "id") || !id(expedition.id) || !Array.isArray(expedition.messages)) continue;
-      if (expedition.messages.length > 1000) return null;
-      for (const message of expedition.messages) {
+      if (!object(expedition) || !own(expedition, "id") || !id(expedition.id) ||
+          !own(expedition, "messages") || !Array.isArray(expedition.messages)) continue;
+      const messages = expedition.messages;
+      if (messages.length > 1000 || messages.length > remaining) return null;
+      remaining -= messages.length;
+      for (const message of messages) {
         // isAutoResolved, a missing row, or a selected option alone is not explicit resolution.
         if (!object(message) || !own(message, "id") || !id(message.id) ||
             !own(message, "selectedOption") || !(message.selectedOption === null || id(message.selectedOption)) ||

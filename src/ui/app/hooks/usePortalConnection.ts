@@ -30,22 +30,32 @@ export function usePortalConnection(portal: PopupPortal): PortalConnection {
     const [ping, setPing] = useState<PingState>('idle');
     const [version, setVersion] = useState<PopupVersionInfo | null>(null);
     const [detail, setDetail] = useState('Waiting for background service worker');
+    const pingRevision = useRef(0);
 
     const check = useCallback(async (tr: TranslateSource) => {
+        const revision = ++pingRevision.current;
         setPing('checking');
         setDetail(tr('Contacting background service worker...'));
-        const response = await portal.ping();
-        if (response.ok) {
+        try {
+            const response = await portal.ping();
+            if (revision !== pingRevision.current) return;
+            if (!response.ok) {
+                setPing('error');
+                setDetail(response.error.message);
+                return;
+            }
             setPing('ok');
             setDetail(tr('Background online ({version}, {phase})', { version: response.value.version, phase: response.value.phase }));
-        } else {
+        } catch (error) {
+            if (revision !== pingRevision.current) return;
             setPing('error');
-            setDetail(response.error.message);
+            setDetail(error instanceof Error ? error.message : String(error));
         }
     }, [portal]);
 
     useEffect(() => {
         setVersion(portal.versionInfo());
+        return () => { pingRevision.current += 1; };
     }, [portal]);
 
     return { ping, version, detail, setDetail, check };
@@ -68,7 +78,7 @@ export interface PortalEventHandlers {
     readonly reloadAutoDaily: () => void | Promise<void>;
     readonly reloadAutoExpedition: () => void | Promise<void>;
     readonly reloadExpeditions: () => void | Promise<void>;
-    readonly applyQueueProgress: (progress: JobQueueProgress) => void;
+    readonly applyQueueProgress: (runId: string, progress: JobQueueProgress) => void;
 }
 
 /**
@@ -150,7 +160,13 @@ export function usePortalEvents(portal: PopupPortal, handlers: PortalEventHandle
         if (event.type === 'job.queue.progress') {
             const payload = event.payload as { runId?: unknown; progress?: unknown } | undefined;
             if (payload && typeof payload.runId === 'string' && payload.progress && typeof payload.progress === 'object') {
-                current.applyQueueProgress(payload.progress as JobQueueProgress);
+                const progress = payload.progress as Partial<JobQueueProgress>;
+                if (typeof progress.jobId === 'string' && typeof progress.jobName === 'string'
+                    && (progress.serverName === null || typeof progress.serverName === 'string')
+                    && [progress.index, progress.total, progress.doneCount, progress.failedCount]
+                        .every(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) {
+                    current.applyQueueProgress(payload.runId, progress as JobQueueProgress);
+                }
             }
         }
     }), [portal]);

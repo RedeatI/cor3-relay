@@ -53,27 +53,44 @@
   var PAGE_SIZE = 1e3;
 
   // src/shared/devtools-msg-utils.js
+  const utcClock = new Intl.DateTimeFormat("en-US", { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" });
   function formatTime(isoStr) {
-    try {
-      const d = new Date(isoStr);
-      return d.toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" }) + "." + String(d.getUTCMilliseconds()).padStart(3, "0");
-    } catch (e) {
-      return "??:??:??";
-    }
+    if (/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?$/.test(isoStr)) return isoStr;
+    const date = new Date(isoStr);
+    if (!Number.isFinite(date.getTime())) return "??:??:??";
+    return utcClock.format(date) + "." + String(date.getUTCMilliseconds()).padStart(3, "0");
   }
   function formatSize(str) {
     const len = str ? str.length : 0;
     if (len < 1024) return len + " B";
     return (len / 1024).toFixed(1) + " KB";
   }
-  function escapeHtml(str) {
-    const d = document.createElement("div");
-    d.textContent = str;
-    return d.innerHTML;
+  const knownLogLevels = new Set(["log", "info", "success", "warn", "error"]);
+  function setLogLevel(node, value) {
+    const level = typeof value === "string" && value ? value.toLowerCase() : "info";
+    node.className = "log-level " + (knownLogLevels.has(level) ? level : "info");
+    node.textContent = level.slice(0, 40).toUpperCase();
   }
-  function safeSetHtml(el, html) {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    el.replaceChildren(...doc.body.childNodes);
+  const metadataKeys = Object.freeze({
+    Time: "devtools.meta.time", Level: "devtools.meta.level", Category: "devtools.meta.category",
+    Event: "devtools.meta.event", Action: "devtools.meta.action", Server: "devtools.meta.server", Size: "devtools.meta.size"
+  });
+  function metadata(label, value, strong = false) {
+    const node = document.createElement("span");
+    const caption = document.createElement("span");
+    const field = document.createElement(strong ? "strong" : "span");
+    setDevToolsLabel(caption, metadataKeys[label], label + ": ");
+    field.setAttribute?.("data-language-raw", "");
+    if (label === "Level") setLogLevel(field, value);
+    else field.textContent = value;
+    node.append(caption, field);
+    return node;
+  }
+  function setDevToolsLabel(node, id, fallback, values) {
+    const language = globalThis.Cor3UiLanguage;
+    if (id && language?.setMessage) language.setMessage(node, id, values);
+    else if (language?.setText) language.setText(node, fallback);
+    else node.textContent = fallback;
   }
   function stripSioPrefix(msg) {
     if (!msg || typeof msg !== "string") return msg;
@@ -104,25 +121,15 @@
     return null;
   }
   function extractAction(data) {
-    if (!data || typeof data !== "object") return "\u2014";
-    if (data.event && data.event.action) return data.event.action;
-    if (data.action) return data.action;
-    return "\u2014";
+    if (typeof data?.event?.action === "string") return data.event.action;
+    return typeof data?.action === "string" ? data.action : "\u2014";
   }
   function resolveServer(data) {
-    if (!data || typeof data !== "object") return "\u2014";
-    const action = extractAction(data);
-    if (NO_SERVER_ACTIONS.has(action)) return "\u2014";
-    if (data.serverId && SERVER_ID_MAP[data.serverId]) return SERVER_ID_MAP[data.serverId];
-    if (data.serverId) return data.serverId.substring(0, 8) + "\u2026";
-    if (data.data && data.data.serverId && SERVER_ID_MAP[data.data.serverId]) return SERVER_ID_MAP[data.data.serverId];
-    if (data.data && data.data.serverId) return data.data.serverId.substring(0, 8) + "\u2026";
-    if (data.data && data.data.currentEndpointId && SERVER_ID_MAP[data.data.currentEndpointId]) return SERVER_ID_MAP[data.data.currentEndpointId];
-    if (data.data && data.data.currentEndpointId) return data.data.currentEndpointId.substring(0, 8) + "\u2026";
-    if (data.marketId && MARKET_ID_MAP[data.marketId]) return MARKET_ID_MAP[data.marketId];
-    if (data.data && data.data.marketId && MARKET_ID_MAP[data.data.marketId]) return MARKET_ID_MAP[data.data.marketId];
-    if (data.data && data.data.market && data.data.market.id && MARKET_ID_MAP[data.data.market.id]) return MARKET_ID_MAP[data.data.market.id];
-    return "\u2014";
+    if (!data || typeof data !== "object" || NO_SERVER_ACTIONS.has(extractAction(data))) return "\u2014";
+    const server = [data.serverId, data.data?.serverId, data.data?.currentEndpointId].find(id => typeof id === "string" && id);
+    if (server) return Object.hasOwn(SERVER_ID_MAP, server) ? SERVER_ID_MAP[server] : server.slice(0, 8) + "\u2026";
+    const market = [data.marketId, data.data?.marketId, data.data?.market?.id].find(id => typeof id === "string" && Object.hasOwn(MARKET_ID_MAP, id));
+    return market ? MARKET_ID_MAP[market] : "\u2014";
   }
   function tryPrettyPrint(raw) {
     if (!raw) return "";
@@ -290,13 +297,13 @@
     detailSearchMatches = [];
     detailSearchCurrent = -1;
     detailSearchQuery = "";
-    if (_detailSearchCount) _detailSearchCount.textContent = "";
+    if (_detailSearchCount) setDevToolsLabel(_detailSearchCount, null, "");
   }
   function performDetailSearch(query) {
     detailSearchQuery = query;
     detailSearchMatches = [];
     detailSearchCurrent = -1;
-    _detailSearchCount.textContent = "";
+    setDevToolsLabel(_detailSearchCount, null, "");
     if (!query) return;
     if (_getDetailFormat() === "tree") {
       performTreeSearch(query);
@@ -313,7 +320,7 @@
       idx = found + 1;
     }
     if (detailSearchMatches.length === 0) {
-      _detailSearchCount.textContent = "0 matches";
+      setDevToolsLabel(_detailSearchCount, "devtools.match.none", "0 matches");
       return;
     }
     detailSearchCurrent = 0;
@@ -330,7 +337,7 @@
       }
     });
     if (detailSearchMatches.length === 0) {
-      _detailSearchCount.textContent = "0 matches";
+      setDevToolsLabel(_detailSearchCount, "devtools.match.none", "0 matches");
       return;
     }
     detailSearchCurrent = 0;
@@ -357,7 +364,8 @@
     }
     m.node.style.background = "#f9e2af33";
     m.node.scrollIntoView({ block: "center", behavior: "smooth" });
-    _detailSearchCount.textContent = `${detailSearchCurrent + 1}/${detailSearchMatches.length}`;
+    const index = detailSearchCurrent + 1, count = detailSearchMatches.length;
+    setDevToolsLabel(_detailSearchCount, "devtools.match.position", `${index}/${count}`, { index, count });
   }
   function highlightDetailMatches() {
     if (detailSearchMatches.length === 0) return;
@@ -380,7 +388,8 @@
       fragment.appendChild(document.createTextNode(text.substring(lastEnd)));
     }
     _detailBody.replaceChildren(fragment);
-    _detailSearchCount.textContent = `${detailSearchCurrent + 1}/${detailSearchMatches.length}`;
+    const index = detailSearchCurrent + 1, count = detailSearchMatches.length;
+    setDevToolsLabel(_detailSearchCount, "devtools.match.position", `${index}/${count}`, { index, count });
     const current = document.getElementById("currentSearchMatch");
     if (current) current.scrollIntoView({ block: "center", behavior: "smooth" });
   }
@@ -423,8 +432,11 @@
     const result = await runInTab(() => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        let blocked = false;
+        req.onblocked = () => { blocked = true; req.onerror(); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -438,6 +450,7 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
+          if (blocked) { db.close(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             db.close();
             resolve(0);
@@ -464,8 +477,11 @@
     const result = await runInTab((s, l) => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        let blocked = false;
+        req.onblocked = () => { blocked = true; req.onerror(); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -479,6 +495,7 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
+          if (blocked) { db.close(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             db.close();
             resolve([]);
@@ -514,12 +531,16 @@
     }, [start, limit]);
     return result || [];
   }
-  async function dbGetAfter(isoTimestamp) {
-    const result = await runInTab((ts) => {
+  async function dbGetAfter(minId, category = null) {
+    return runInTab((after, cat, limit) => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        const storeName = cat === null ? "messages" : "logs";
+        let blocked = false;
+        req.onblocked = () => { blocked = true; resolve(null); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -533,42 +554,56 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
-          if (!db.objectStoreNames.contains("messages")) {
-            db.close();
-            resolve([]);
-            return;
-          }
-          const tx = db.transaction("messages", "readonly");
-          const idx = tx.objectStore("messages").index("timestamp");
-          const range = IDBKeyRange.lowerBound(ts, true);
-          const results = [];
-          const cur = idx.openCursor(range);
-          cur.onsuccess = (ev) => {
-            const cursor = ev.target.result;
-            if (!cursor) {
-              resolve(results);
-              db.close();
+          if (blocked) { db.close(); return; }
+          const finish = result => { db.close(); resolve(result); };
+          try {
+            const store = db.transaction(storeName, "readonly").objectStore(storeName);
+            const index = cat === null ? null : store.index("category");
+            const range = index ? IDBKeyRange.only(cat) : after === null ? null : IDBKeyRange.lowerBound(after, true);
+            if (after === null) {
+              // Seed from the committed tail instead of trusting wall-clock timestamps.
+              const tail = (index || store).openKeyCursor(range, "prev");
+              tail.onsuccess = () => finish({ id: tail.result?.primaryKey ?? 0, rows: [] });
+              tail.onerror = () => finish(null);
               return;
             }
-            results.push(cursor.value);
-            cursor.continue();
-          };
-          cur.onerror = () => {
-            resolve(results);
-            db.close();
-          };
+            const rows = [];
+            let id = after;
+            const next = (index || store).openCursor(range);
+            next.onsuccess = () => {
+              const cursor = next.result;
+              if (!cursor) { finish({ id, rows }); return; }
+              const key = cursor.primaryKey;
+              if (index && key <= after) {
+                if (typeof cursor.continuePrimaryKey === "function") cursor.continuePrimaryKey(cat, after + 1);
+                else cursor.continue();
+                return;
+              }
+              if (Number.isSafeInteger(key) && key > id) {
+                id = key;
+                rows.push(cursor.value);
+              }
+              if (rows.length >= limit) finish({ id, rows });
+              else cursor.continue();
+            };
+            next.onerror = () => finish(null);
+          } catch {
+            finish(null);
+          }
         };
-        req.onerror = () => resolve([]);
+        req.onerror = () => resolve(null);
       });
-    }, [isoTimestamp]);
-    return result || [];
+    }, [minId, category, PAGE_SIZE]);
   }
   async function dbClear() {
     await runInTab(() => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        let blocked = false;
+        req.onblocked = () => { blocked = true; req.onerror(); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -582,6 +617,7 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
+          if (blocked) { db.close(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             db.close();
             resolve();
@@ -606,8 +642,11 @@
     const result = await runInTab((cat) => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        let blocked = false;
+        req.onblocked = () => { blocked = true; req.onerror(); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -621,6 +660,7 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
+          if (blocked) { db.close(); return; }
           if (!db.objectStoreNames.contains("logs")) {
             db.close();
             resolve(0);
@@ -647,8 +687,11 @@
     const result = await runInTab((cat, s, l) => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        let blocked = false;
+        req.onblocked = () => { blocked = true; req.onerror(); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -662,6 +705,7 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
+          if (blocked) { db.close(); return; }
           if (!db.objectStoreNames.contains("logs")) {
             db.close();
             resolve([]);
@@ -698,61 +742,15 @@
     }, [category, start, limit]);
     return result || [];
   }
-  async function logDbGetAfter(category, isoTs) {
-    const result = await runInTab((cat, ts) => {
-      return new Promise((resolve) => {
-        const req = indexedDB.open("cor3_ws_db", 2);
-        req.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          if (!db.objectStoreNames.contains("messages")) {
-            const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
-            ms.createIndex("timestamp", "timestamp", { unique: false });
-          }
-          if (!db.objectStoreNames.contains("logs")) {
-            const ls = db.createObjectStore("logs", { keyPath: "id", autoIncrement: true });
-            ls.createIndex("timestamp", "timestamp", { unique: false });
-            ls.createIndex("category", "category", { unique: false });
-            ls.createIndex("cat_ts", ["category", "timestamp"], { unique: false });
-          }
-        };
-        req.onsuccess = (e) => {
-          const db = e.target.result;
-          if (!db.objectStoreNames.contains("logs")) {
-            db.close();
-            resolve([]);
-            return;
-          }
-          const tx = db.transaction("logs", "readonly");
-          const idx = tx.objectStore("logs").index("cat_ts");
-          const range = IDBKeyRange.bound([cat, ts], [cat, "\uFFFF"], true);
-          const results = [];
-          const cur = idx.openCursor(range);
-          cur.onsuccess = (ev) => {
-            const cursor = ev.target.result;
-            if (!cursor) {
-              resolve(results);
-              db.close();
-              return;
-            }
-            results.push(cursor.value);
-            cursor.continue();
-          };
-          cur.onerror = () => {
-            resolve(results);
-            db.close();
-          };
-        };
-        req.onerror = () => resolve([]);
-      });
-    }, [category, isoTs]);
-    return result || [];
-  }
   async function logDbClear(category) {
     await runInTab((cat) => {
       return new Promise((resolve) => {
         const req = indexedDB.open("cor3_ws_db", 2);
+        let blocked = false;
+        req.onblocked = () => { blocked = true; req.onerror(); };
         req.onupgradeneeded = (e) => {
           const db = e.target.result;
+          if (blocked) { e.target.transaction.abort(); return; }
           if (!db.objectStoreNames.contains("messages")) {
             const ms = db.createObjectStore("messages", { keyPath: "id", autoIncrement: true });
             ms.createIndex("timestamp", "timestamp", { unique: false });
@@ -766,6 +764,7 @@
         };
         req.onsuccess = (e) => {
           const db = e.target.result;
+          if (blocked) { db.close(); return; }
           if (!db.objectStoreNames.contains("logs")) {
             db.close();
             resolve();
@@ -802,7 +801,7 @@
   var selectedIndex = -1;
   var liveMode = false;
   var liveTimer = null;
-  var lastLiveTimestamp = null;
+  let lastLiveId = null, viewGeneration = 0, pulling = false, closed = false;
   var detailFormat = "pretty";
   var selectedRawMessage = "";
   var currentPage = -1;
@@ -841,23 +840,29 @@
   function isLogCategory() {
     return currentCategory !== "ws-messages";
   }
-  async function refreshPageSelector() {
-    totalCount = isLogCategory() ? await logDbCount(currentCategory) : await dbCount();
+  async function refreshPageSelector(generation) {
+    const category = currentCategory;
+    const count = isLogCategory() ? await logDbCount(category) : await dbCount();
+    if (closed || generation !== viewGeneration || category !== currentCategory) return false;
+    totalCount = count;
     const pages = Math.ceil(totalCount / PAGE_SIZE);
-    const prevVal = pageSelector.value;
     pageSelector.replaceChildren();
     if (pages === 0) {
       const opt = document.createElement("option");
       opt.value = "-1";
-      opt.textContent = "0-now";
+      setDevToolsLabel(opt, "devtools.page.current", "0–now", { start: 0 });
       pageSelector.appendChild(opt);
+      pageSelector.value = "-1";
+      currentPage = 0;
+      return true;
     } else {
       for (let i = 0; i < pages; i++) {
         const start = i * PAGE_SIZE;
         const isLast = i === pages - 1;
         const opt = document.createElement("option");
         opt.value = String(i);
-        opt.textContent = isLast ? `${start}-now` : `${start}-${start + PAGE_SIZE}`;
+        if (isLast) setDevToolsLabel(opt, "devtools.page.current", `${start}–now`, { start });
+        else opt.textContent = `${start}-${start + PAGE_SIZE}`;
         pageSelector.appendChild(opt);
       }
     }
@@ -867,38 +872,57 @@
     } else {
       pageSelector.value = String(currentPage);
     }
+    return true;
   }
-  async function loadCurrentPage() {
+  async function loadCurrentPage(generation) {
     const start = currentPage * PAGE_SIZE;
-    if (isLogCategory()) {
-      allMessages = await logDbGetPage(currentCategory, start, PAGE_SIZE);
-    } else {
-      allMessages = await dbGetPage(start, PAGE_SIZE);
-    }
+    const category = currentCategory;
+    const network = !isLogCategory();
+    const rows = network ? await dbGetPage(start, PAGE_SIZE) : await logDbGetPage(category, start, PAGE_SIZE);
+    if (closed || generation !== viewGeneration || category !== currentCategory) return;
+    allMessages = Cor3RunLog.diagnosticRows(rows, {network, limit: PAGE_SIZE});
     applyFilters();
   }
+  async function refreshHistory() {
+    const generation = ++viewGeneration;
+    if (await refreshPageSelector(generation)) await loadCurrentPage(generation);
+  }
+  function clearLiveTimer() {
+    if (liveTimer !== null) clearTimeout(liveTimer);
+    liveTimer = null;
+  }
+  function scheduleLive(delay = 1500) {
+    if (closed || !liveMode || pulling || liveTimer !== null || document.visibilityState === "hidden") return;
+    liveTimer = setTimeout(() => {
+      liveTimer = null;
+      void pullLiveMessages();
+    }, delay);
+  }
   async function pullLiveMessages() {
+    if (closed || !liveMode || pulling || document.visibilityState === "hidden") return;
+    const generation = viewGeneration;
+    const category = currentCategory;
+    const network = !isLogCategory();
+    pulling = true;
     try {
-      if (!lastLiveTimestamp) return;
-      let newMsgs;
-      if (isLogCategory()) {
-        newMsgs = await logDbGetAfter(currentCategory, lastLiveTimestamp);
-      } else {
-        newMsgs = await dbGetAfter(lastLiveTimestamp);
-      }
-      if (newMsgs.length === 0) return;
-      for (const m of newMsgs) allMessages.push(m);
-      if (allMessages.length > PAGE_SIZE) {
-        allMessages = allMessages.slice(allMessages.length - PAGE_SIZE);
-      }
-      lastLiveTimestamp = newMsgs[newMsgs.length - 1].timestamp;
+      const page = await dbGetAfter(lastLiveId, network ? null : category);
+      if (closed || generation !== viewGeneration || category !== currentCategory || !page ||
+          !Number.isSafeInteger(page.id) || page.id < (lastLiveId ?? 0) || !Array.isArray(page.rows)) return;
+      lastLiveId = page.id;
+      if (!page.rows.length) return;
+      const messages = Cor3RunLog.diagnosticRows(page.rows, {network, limit: PAGE_SIZE});
+      allMessages = allMessages.concat(messages).slice(-PAGE_SIZE);
       applyFilters();
-      await refreshPageSelector();
-    } catch (e) {
-      console.log("[COR3 Panel] Failed to pull live messages:", e);
+      await refreshPageSelector(generation);
+    } catch {
+      console.log("[COR3 Panel] Live log read incomplete.");
+    } finally {
+      pulling = false;
+      scheduleLive(generation === viewGeneration ? 1500 : 0);
     }
   }
   function applyFilters() {
+    const selection = filteredMessages[selectedIndex];
     const search = searchInput.value.toLowerCase().trim();
     const showSent = filterSent.checked;
     const showReceived = filterReceived.checked;
@@ -922,6 +946,10 @@
         return true;
       });
     }
+    if (selection) {
+      selectedIndex = filteredMessages.indexOf(selection);
+      if (selectedIndex < 0) closeDetail();
+    }
     renderList();
     updateStats();
   }
@@ -940,13 +968,14 @@
         const row = document.createElement("div");
         row.className = "log-row" + (i === selectedIndex ? " selected" : "");
         row.dataset.index = i;
+        row.setAttribute("data-language-raw", "");
         const time = document.createElement("span");
         time.className = "msg-time";
         time.textContent = formatTime(m.timestamp);
+        time.setAttribute("data-language-raw", "");
         row.appendChild(time);
         const lvl = document.createElement("span");
-        lvl.className = "log-level " + (m.level || "info");
-        lvl.textContent = (m.level || "info").toUpperCase();
+        setLogLevel(lvl, m.level);
         row.appendChild(lvl);
         const msg = document.createElement("span");
         msg.className = "log-message";
@@ -970,25 +999,30 @@
         dir.className = "msg-dir " + m.direction;
         dir.textContent = m.direction === "sent" ? "\u25B2" : "\u25BC";
         dir.title = m.direction;
+        dir.setAttribute("data-i18n-title-key", m.direction === "sent" ? "devtools.sent" : "devtools.received");
         row.appendChild(dir);
         const time = document.createElement("span");
         time.className = "msg-time";
         time.textContent = formatTime(m.timestamp);
+        time.setAttribute("data-language-raw", "");
         row.appendChild(time);
         const evt = document.createElement("span");
         evt.className = "msg-event";
         evt.textContent = parsed.event;
         evt.title = parsed.event;
+        evt.setAttribute("data-language-raw", "");
         row.appendChild(evt);
         const act = document.createElement("span");
         act.className = "msg-action";
         act.textContent = action;
         act.title = action;
+        act.setAttribute("data-language-raw", "");
         row.appendChild(act);
         const srv = document.createElement("span");
         srv.className = "msg-server";
         srv.textContent = server;
         srv.title = server;
+        srv.setAttribute("data-language-raw", "");
         row.appendChild(srv);
         const preview = document.createElement("span");
         preview.className = "msg-preview";
@@ -1005,10 +1039,12 @@
         if (previewText.length > 200) previewText = previewText.substring(0, 200) + "\u2026";
         preview.textContent = previewText;
         preview.title = previewText;
+        preview.setAttribute("data-language-raw", "");
         row.appendChild(preview);
         const size = document.createElement("span");
         size.className = "msg-size";
         size.textContent = formatSize(m.message);
+        size.setAttribute("data-language-raw", "");
         row.appendChild(size);
         row.addEventListener("click", () => selectMessage(i));
         fragment.appendChild(row);
@@ -1027,7 +1063,8 @@
     rows.forEach((r, i) => r.classList.toggle("selected", i === index));
     detailPanel.classList.add("open");
     if (isLogCategory()) {
-      safeSetHtml(detailMeta, `<span>Time: ${formatTime(m.timestamp)}</span><span>Level: <strong class="log-level ${m.level || "info"}">${(m.level || "info").toUpperCase()}</strong></span><span>Category: <strong>${escapeHtml(m.category || currentCategory)}</strong></span>`);
+      detailMeta.replaceChildren(metadata("Time", formatTime(m.timestamp)), metadata("Level", m.level, true),
+        metadata("Category", m.category || currentCategory, true));
       selectedRawMessage = m.message || "";
     } else {
       const parsed = parseEvent(m.message);
@@ -1035,8 +1072,13 @@
       const action = msgData ? extractAction(msgData) : "\u2014";
       const server = msgData ? resolveServer(msgData) : "\u2014";
       const dirClass = m.direction === "sent" ? "dir-sent" : "dir-received";
-      const dirLabel = m.direction === "sent" ? "\u25B2 SENT" : "\u25BC RECEIVED";
-      safeSetHtml(detailMeta, `<span class="${dirClass}">${dirLabel}</span><span>Time: ${formatTime(m.timestamp)}</span><span>Event: <strong>${escapeHtml(parsed.event)}</strong></span><span>Action: <strong>${escapeHtml(action)}</strong></span><span>Server: <strong>${escapeHtml(server)}</strong></span><span>Size: ${formatSize(m.message)}</span>`);
+      const sent = m.direction === "sent";
+      const direction = document.createElement("span");
+      direction.className = dirClass;
+      setDevToolsLabel(direction, sent ? "devtools.detail.sent" : "devtools.detail.received", sent ? "\u25B2 SENT" : "\u25BC RECEIVED");
+      detailMeta.replaceChildren(direction, metadata("Time", formatTime(m.timestamp)),
+        metadata("Event", parsed.event, true), metadata("Action", action, true),
+        metadata("Server", server, true), metadata("Size", formatSize(m.message)));
       selectedRawMessage = m.message;
     }
     renderDetailBody();
@@ -1066,28 +1108,33 @@
   }
   function updateStats() {
     if (isLogCategory()) {
-      statsLabel.textContent = `(${filteredMessages.length} entries)`;
+      const count = filteredMessages.length;
+      setDevToolsLabel(statsLabel, "devtools.entries.count", `(${count} entries)`, { count });
     } else {
       const sent = filteredMessages.filter((m) => m.direction === "sent").length;
       const recv = filteredMessages.filter((m) => m.direction === "received").length;
-      statsLabel.textContent = `(\u25B2${sent} \u25BC${recv})`;
+      setDevToolsLabel(statsLabel, "devtools.wire.count", `(\u25B2${sent} \u25BC${recv})`, { sent, received: recv });
     }
   }
+  function setLive(enabled) {
+    liveMode = enabled;
+    ++viewGeneration;
+    clearLiveTimer();
+    btnLive.classList.toggle("active", enabled);
+    btnLive.removeAttribute("data-i18n-key");
+    btnLive.setAttribute("aria-pressed", String(enabled));
+    setDevToolsLabel(btnLive, enabled ? "devtools.live.on" : "devtools.live.off", enabled ? "\u25CF Live ON" : "\u25CF Live");
+  }
   function toggleLive() {
-    liveMode = !liveMode;
-    btnLive.classList.toggle("active", liveMode);
-    btnLive.textContent = liveMode ? "\u25CF Live ON" : "\u25CF Live";
+    setLive(!liveMode);
     if (liveMode) {
-      lastLiveTimestamp = (/* @__PURE__ */ new Date()).toISOString();
+      lastLiveId = null;
       allMessages = [];
+      closeDetail();
       applyFilters();
-      liveTimer = setInterval(pullLiveMessages, 1500);
-      console.log("[COR3 Panel] Live mode ON from", lastLiveTimestamp);
+      void pullLiveMessages();
     } else {
-      if (liveTimer) clearInterval(liveTimer);
-      liveTimer = null;
-      console.log("[COR3 Panel] Live mode OFF");
-      refreshPageSelector().then(() => loadCurrentPage());
+      void refreshHistory();
     }
   }
   function getPreviewText(msgData, raw) {
@@ -1131,29 +1178,25 @@
       downloadFile("cor3-ws-export.json", JSON.stringify(data, null, 2), "application/json");
     }
   }
+  function markdownCell(value) {
+    return String(value).replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+  }
   function exportAsMd() {
     if (isLogCategory()) {
-      let md = "| Time | Level | Message |\n";
-      md += "|------|-------|---------|\n";
+      let md = "| Time | Level | Message |\n|------|-------|---------|\n";
       for (const m of filteredMessages) {
-        const msg = (m.message || "").replace(/\|/g, "\\|").replace(/\n/g, " ");
-        md += `| ${formatTime(m.timestamp)} | ${(m.level || "info").toUpperCase()} | ${msg} |
-`;
+        const values = [formatTime(m.timestamp), (m.level || "info").toUpperCase(), m.message || ""];
+        md += "| " + values.map(markdownCell).join(" | ") + " |\n";
       }
       downloadFile("cor3-" + currentCategory + "-export.md", md, "text/markdown");
     } else {
-      let md = "| Dir | Time | Event | Action | Server | Preview | Size |\n";
-      md += "|-----|------|-------|--------|--------|---------|------|\n";
+      let md = "| Dir | Time | Event | Action | Server | Preview | Size |\n|-----|------|-------|--------|--------|---------|------|\n";
       for (const m of filteredMessages) {
         const parsed = parseEvent(m.message);
         const msgData = parseMsgData(m.message);
-        const action = msgData ? extractAction(msgData) : "\u2014";
-        const server = msgData ? resolveServer(msgData) : "\u2014";
-        const dir = m.direction === "sent" ? "\u25B2" : "\u25BC";
-        let preview = getPreviewText(msgData, m.message);
-        preview = preview.replace(/\|/g, "\\|");
-        md += `| ${dir} | ${formatTime(m.timestamp)} | ${parsed.event} | ${action} | ${server} | ${preview} | ${formatSize(m.message)} |
-`;
+        const values = [m.direction === "sent" ? "\u25B2" : "\u25BC", formatTime(m.timestamp), parsed.event,
+          extractAction(msgData), resolveServer(msgData), getPreviewText(msgData, m.message), formatSize(m.message)];
+        md += "| " + values.map(markdownCell).join(" | ") + " |\n";
       }
       downloadFile("cor3-ws-export.md", md, "text/markdown");
     }
@@ -1180,22 +1223,22 @@
       console.log("[COR3 Panel] Sent WS message to tab", tabId);
     } catch (e) {
       console.log("[COR3 Panel] Failed to send WS message:", e);
-      alert("Failed to send: " + e.message);
+      alert(globalThis.Cor3UiLanguage?.message?.("devtools.composer.failed", { error: String(e.message) }) ?? ("Failed to send: " + e.message));
     }
   }
   async function clearMessages() {
+    setLive(false);
+    const generation = viewGeneration;
     allMessages = [];
     filteredMessages = [];
     selectedIndex = -1;
-    lastLiveTimestamp = (/* @__PURE__ */ new Date()).toISOString();
     closeDetail();
     if (isLogCategory()) {
       await logDbClear(currentCategory);
     } else {
       await dbClear();
     }
-    await refreshPageSelector();
-    applyFilters();
+    if (await refreshPageSelector(generation)) applyFilters();
   }
   var COL_VAR_MAP = {
     time: "--col-time",
@@ -1240,25 +1283,19 @@
       sendPanel.classList.remove("open");
       btnSendToggle.classList.remove("active");
     }
-    if (liveMode) {
-      liveMode = false;
-      btnLive.classList.remove("active");
-      btnLive.textContent = "\u25CF Live";
-      if (liveTimer) clearInterval(liveTimer);
-      liveTimer = null;
-    }
+    setLive(false);
     allMessages = [];
     filteredMessages = [];
     selectedIndex = -1;
     currentPage = -1;
     closeDetail();
-    await refreshPageSelector();
-    await loadCurrentPage();
+    applyFilters();
+    await refreshHistory();
   });
   btnLive.addEventListener("click", toggleLive);
-  btnRefresh.addEventListener("click", async () => {
-    await refreshPageSelector();
-    await loadCurrentPage();
+  btnRefresh.addEventListener("click", () => {
+    if (liveMode) { clearLiveTimer(); scheduleLive(0); }
+    else void refreshHistory();
   });
   btnClear.addEventListener("click", clearMessages);
   detailClose.addEventListener("click", closeDetail);
@@ -1285,20 +1322,17 @@
     performDetailSearch(detailSearchInput.value.trim());
   });
   pageSelector.addEventListener("change", () => {
-    currentPage = parseInt(pageSelector.value) || 0;
-    if (liveMode) {
-      liveMode = false;
-      btnLive.classList.remove("active");
-      btnLive.textContent = "\u25CF Live";
-      if (liveTimer) clearInterval(liveTimer);
-      liveTimer = null;
-    }
-    loadCurrentPage();
+    currentPage = Math.max(0, Number.parseInt(pageSelector.value, 10) || 0);
+    setLive(false);
+    closeDetail();
+    void loadCurrentPage(viewGeneration);
   });
   var btnPopout = document.getElementById("btnPopout");
   btnPopout.addEventListener("click", () => {
-    const url = chrome.runtime.getURL("devtools-log-viewer.html");
-    window.open(url, "_blank", "width=1200,height=700,menubar=no,toolbar=no,location=no,status=no");
+    const url = new URL(chrome.runtime.getURL("devtools-log-viewer.html"));
+    const tabId = getInspectedTabId();
+    if (Number.isSafeInteger(tabId) && tabId >= 0) url.searchParams.set("sourceTab", String(tabId));
+    window.open(url.href, "_blank", "width=1200,height=700,menubar=no,toolbar=no,location=no,status=no");
   });
   btnExport.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1374,13 +1408,12 @@
       if (rows[prev]) rows[prev].scrollIntoView({ block: "nearest" });
     }
   });
-  (async function init() {
-    console.log("[COR3 Panel] Initializing, inspected tab:", getInspectedTabId());
-    await refreshPageSelector();
-    await loadCurrentPage();
-    console.log("[COR3 Panel] Init complete \u2014 totalCount:", totalCount, "loaded:", allMessages.length);
-  })();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      if (liveMode) ++viewGeneration;
+      clearLiveTimer();
+    } else scheduleLive(0);
+  });
+  window.addEventListener("pagehide", () => { closed = true; ++viewGeneration; clearLiveTimer(); }, {once: true});
+  void refreshHistory();
 })();
-
-
-

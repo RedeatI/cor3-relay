@@ -64,3 +64,12 @@ describe('planNextDailyRun', () => {
         })).toEqual({ at: now + DAILY_HACK_UNKNOWN_RESET_MS, reason: 'unknown-reset' });
     });
 });
+
+it('uses the bounded default if the fallback interval is missing or invalid', () => {
+    for (const intervalMinutes of [Number.NaN, 0, -5]) {
+        expect(planNextDailyRun({ now, state: state({ hasClaimedToday: true }), intervalMinutes })).toEqual({
+            at: now + DAILY_HACK_UNKNOWN_RESET_MS,
+            reason: 'unknown-reset',
+        });
+    }
+});

@@ -184,6 +184,36 @@ describe('ValuableSellerService', () => {
         }
     });
 
+    it('reports each unconfirmed sale alongside successes from the same market', async () => {
+        const clock = new FakeClock(0);
+        const items = ['first', 'second', 'third'].map((itemId) => ({
+            itemType: 'collectible', itemId, price: 10, reputation: 1,
+        }));
+        const service = new ValuableSellerService(
+            { get: async () => ({ ok: true, value: snapshot }) },
+            executor(clock),
+            fakeServers().port,
+            {
+                getSellableItems: async () => ({ ok: true, value: { items, totalPrice: 30, totalRepGain: 3 } }),
+                sellItems: async (_market, requested) => {
+                    const id = requested[0]?.itemId;
+                    return id === 'first'
+                        ? { ok: false, error: { code: 'GAME_TIMEOUT', message: 'Sale timed out' } }
+                        : { ok: true, value: { sold: id === 'second' ? 0 : 1, credits: 10, reputation: 1 } };
+                },
+            },
+            clock,
+        );
+        const result = await service.sell({ markets: [{ label: 'CORE', marketId: 'test', routeServerId: null }], owner: 'test' });
+        expect(result).toMatchObject({ ok: true, value: {
+            soldItems: 1, credits: 10, reputation: 1,
+            marketFailures: [
+                { target: 'CORE', message: 'first: Sale timed out' },
+                { target: 'CORE', message: 'second: Sale not confirmed' },
+            ],
+        } });
+    });
+
     it('records market route failures without aborting the sale', async () => {
         const clock = new FakeClock(0);
         const service = new ValuableSellerService(

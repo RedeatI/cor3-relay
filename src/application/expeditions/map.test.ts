@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mapExpeditionOverview } from './map.js';
+import { partitionExpeditions } from './view.js';
 
 const expedition = {
     id: 'exp-1',
@@ -14,6 +15,18 @@ const expedition = {
 };
 
 describe('expedition mapping', () => {
+    it('keeps incomplete or negated statuses active while marking explicit completion', () => {
+        const pending = ['NOT_READY', 'INCOMPLETE', 'CLAIM_FAILED', 'PARTIAL_SUCCESS'];
+        const complete = ['COMPLETED', ' ready-to-claim ', 'CLAIMED', 'FULL_SUCCESS'];
+        const overview = mapExpeditionOverview({
+            expeditions: [...pending, ...complete].map(status => ({ ...expedition, id: status, status })),
+        }, {}, {}, {});
+        const partition = partitionExpeditions(overview);
+
+        expect(partition.active.map(entry => entry.status)).toEqual(pending);
+        expect(partition.completed.map(entry => entry.status)).toEqual(complete);
+    });
+
     it('keeps an active expedition whose optional fields are null', () => {
         const overview = mapExpeditionOverview({ expeditions: [expedition] }, {}, {}, {});
         expect(overview.active).toHaveLength(1);
@@ -87,4 +100,19 @@ describe('expedition mapping', () => {
         expect(overview.decisions).toHaveLength(1);
         expect(overview.decisions[0]?.options[0]).toMatchObject({ id: 'opt-1', label: 'Go' });
     });
+});
+
+it('discards malformed and already expired direct decisions without hiding the active view', () => {
+    const overview = mapExpeditionOverview({
+        expeditions: [expedition],
+        decisions: [
+            null,
+            { id: 'bad', expeditionId: expedition.id, options: {} },
+            { id: 'expired', expeditionId: expedition.id, decisionDeadline: '2000-01-01T00:00:00Z', options: [{ id: 'a' }] },
+            { id: 'current', expeditionId: expedition.id, options: [{ id: 'b' }] },
+            { id: 'orphan', options: [{ id: 'c' }] },
+        ],
+    }, {}, {}, {});
+    expect(overview.active).toHaveLength(1);
+    expect(overview.decisions.map(decision => decision.id)).toEqual(['current']);
 });

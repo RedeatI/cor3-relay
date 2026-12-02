@@ -63,7 +63,15 @@ export function useJobs(portal: PopupPortal, deps: JobsDeps): JobsState {
     const [marketReport, setMarketReport] = useState<readonly AutoJobsMarket[] | null>(null);
     const [jobStatus, setJobStatus] = useState('No market synced yet');
     const [jobBusy, setJobBusy] = useState(false);
-    const [jobRunId, setJobRunId] = useState<string | null>(null);
+    const [jobRunId, setRenderedJobRunId] = useState<string | null>(null);
+    const currentJobRun = useRef<string | null>(null);
+    const snapshotRevision = useRef(0);
+    const syncing = useRef(false);
+    const setJobRunId = useCallback((runId: string | null) => {
+        currentJobRun.current = runId;
+        ++snapshotRevision.current;
+        setRenderedJobRunId(runId);
+    }, []);
     const [jobReport, setJobReport] = useState<readonly UiJobReport[]>([]);
     const [jobRunStatusById, setJobRunStatusById] = useState<Readonly<Record<string, JobRunStatus>>>({});
     const [jobProgress, setJobProgress] = useState<JobQueueProgress | null>(null);
@@ -71,42 +79,50 @@ export function useJobs(portal: PopupPortal, deps: JobsDeps): JobsState {
     const currentMarketSelectedCount = (jobsByMarket[marketKey] ?? []).filter((job) => selectedJobs.has(job.id)).length;
 
     const syncJobs = useCallback(async (allMarkets: boolean) => {
+        if (syncing.current || currentJobRun.current !== null) return;
+        syncing.current = true;
+        ++snapshotRevision.current;
         setJobBusy(true);
         setJobStatus(allMarkets ? tt('Syncing all markets...') : tt('Syncing selected market...'));
-        if (allMarkets) {
-            const response = await portal.syncAllJobs();
-            if (response.ok) {
-                setJobs(response.value.jobs);
-                setJobsByMarket(groupJobsByMarket(response.value.jobs));
-                setJobResetByMarket(resetAtByMarket(response.value.markets));
-                setJobRunStatusById({});
-                setSelectedJobs(new Set(response.value.jobs.map((job) => job.id)));
-                setMarketReport(response.value.markets);
-                setJobStatus(tt('Synced {jobs} job(s) across {markets} market(s)', { jobs: response.value.jobs.length, markets: response.value.markets.length }));
+        try {
+            if (allMarkets) {
+                const response = await portal.syncAllJobs();
+                if (response.ok) {
+                    setJobs(response.value.jobs);
+                    setJobsByMarket(groupJobsByMarket(response.value.jobs));
+                    setJobResetByMarket(resetAtByMarket(response.value.markets));
+                    setJobRunStatusById({});
+                    setSelectedJobs(new Set(response.value.jobs.map((job) => job.id)));
+                    setMarketReport(response.value.markets);
+                    setJobStatus(tt('Synced {jobs} job(s) across {markets} market(s)', { jobs: response.value.jobs.length, markets: response.value.markets.length }));
+                } else {
+                    setJobStatus(tt('Market refresh failed'));
+                }
             } else {
-                setJobStatus(tt('Market refresh failed'));
+                const market = jobMarketByKey(marketKey);
+                if (!market) {
+                    setJobStatus(tt('Unknown market: {market}', { market: marketKey }));
+                    return;
+                }
+                const response = await portal.syncJobs(market);
+                if (response.ok) {
+                    setJobs(response.value.jobs);
+                    setJobsByMarket((current) => ({ ...current, [marketKey]: response.value.jobs }));
+                    setJobResetByMarket((current) => ({ ...current, [marketKey]: response.value.resetAt }));
+                    setJobRunStatusById({});
+                    setSelectedJobs(new Set(response.value.jobs.map((job) => job.id)));
+                    setMarketReport(null);
+                    setJobStatus(tt('Synced {jobs} job(s) from {market}; skipped {skipped}', { jobs: response.value.jobs.length, market: market.label, skipped: response.value.skipped }));
+                } else {
+                    setJobStatus(tt('Market refresh failed'));
+                }
             }
-        } else {
-            const market = jobMarketByKey(marketKey);
-            if (!market) {
-                setJobStatus(tt('Unknown market: {market}', { market: marketKey }));
-                setJobBusy(false);
-                return;
-            }
-            const response = await portal.syncJobs(market);
-            if (response.ok) {
-                setJobs(response.value.jobs);
-                setJobsByMarket((current) => ({ ...current, [marketKey]: response.value.jobs }));
-                setJobResetByMarket((current) => ({ ...current, [marketKey]: response.value.resetAt }));
-                setJobRunStatusById({});
-                setSelectedJobs(new Set(response.value.jobs.map((job) => job.id)));
-                setMarketReport(null);
-                setJobStatus(tt('Synced {jobs} job(s) from {market}; skipped {skipped}', { jobs: response.value.jobs.length, market: market.label, skipped: response.value.skipped }));
-            } else {
-                setJobStatus(tt('Market refresh failed'));
-            }
+        } catch (error) {
+            setJobStatus(String(error));
+        } finally {
+            syncing.current = false;
+            setJobBusy(false);
         }
-        setJobBusy(false);
     }, [portal, marketKey, tt]);
 
     const loadJobHistory = useCallback(async () => {
@@ -115,8 +131,10 @@ export function useJobs(portal: PopupPortal, deps: JobsDeps): JobsState {
     }, [portal]);
 
     const loadAutoJobsSnapshot = useCallback(async () => {
-        if (jobRunId !== null) return;
+        if (currentJobRun.current !== null || syncing.current) return;
+        const revision = ++snapshotRevision.current;
         const response = await portal.autoJobsSnapshot();
+        if (revision !== snapshotRevision.current) return;
         if (!response.ok) {
             setJobStatus(tt('Auto Jobs snapshot failed'));
             return;
@@ -139,7 +157,7 @@ export function useJobs(portal: PopupPortal, deps: JobsDeps): JobsState {
         setJobStatus((current) => current === tt('No market synced yet')
             ? tt('Ready sync: {jobs} job(s) across {markets} market(s)', { jobs: snapshot.jobs.length, markets: snapshot.markets.filter((market) => market.ok).length })
             : current);
-    }, [portal, jobRunId, tt]);
+    }, [portal, tt]);
 
     const toggleJob = useCallback((jobId: string) => {
         setSelectedJobs((current) => {

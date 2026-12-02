@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { CapturingLogger, redact, redactText } from './logger.js';
+import { describe, expect, it, vi } from 'vitest';
+import { BufferedLogger, CapturingLogger, redact, redactText } from './logger.js';
 
 describe('redaction', () => {
     it('redacts bearer tokens and JWT strings', () => {
@@ -35,5 +35,34 @@ describe('redaction', () => {
         logger.info('test', 'request failed', { authorization: 'Bearer secret', safe: 'value' });
         expect(JSON.stringify(logger.events)).not.toContain('secret');
         expect(JSON.stringify(logger.events)).toContain('value');
+    });
+
+    it('redacts HTTP credential headers, structured message fields and alternate spelling', () => {
+        expect(redactText('Request failed\r\nCookie: sid=fixture-one; other=fixture-two\r\nStatus: 401'))
+            .toBe('Request failed\r\nCookie: [REDACTED]\r\nStatus: 401');
+        expect(redactText('Proxy-Authorization: Basic hidden\nRetry: yes')).toBe('Proxy-Authorization: [REDACTED]\nRetry: yes');
+        expect(redactText('Report: {"bearerToken":"fixture\\"token","safe":"keep","session_id":"old"}'))
+            .toBe('Report: {"bearerToken":"[REDACTED]","safe":"keep","session_id":"[REDACTED]"}');
+        expect(redact({ bearerToken: 'a', session_id: 'b', clientSecret: 'c', safe: 3 })).toEqual({
+            bearerToken: '[REDACTED]', session_id: '[REDACTED]', clientSecret: '[REDACTED]', safe: 3,
+        });
+    });
+
+    it('scrubs restored logs and only delegates sanitized events to the downstream logger', () => {
+        const sink = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        const logger = new BufferedLogger(sink);
+        logger.hydrate([{
+            at: 1, level: 'debug', scope: 'storage', message: 'Set-Cookie: sid=old-credential',
+            data: { bearerToken: 'stored-credential', detail: 'remaining context' },
+        }]);
+        const line = logger.events()[0];
+        expect(line).toMatchObject({
+            message: 'Set-Cookie: [REDACTED]',
+            data: { bearerToken: '[REDACTED]', detail: 'remaining context' },
+        });
+        logger.warn('Authorization: Basic scope-credential', 'Cookie: session=live-credential', {
+            session_id: 'nested-credential',
+        });
+        expect(sink.warn).toHaveBeenCalledWith('Authorization: [REDACTED]', 'Cookie: [REDACTED]', { session_id: '[REDACTED]' });
     });
 });

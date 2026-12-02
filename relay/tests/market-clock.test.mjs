@@ -39,3 +39,30 @@ test('a queue that becomes busy before dispatch does not spend a market retry',a
  assert.deepEqual(f.data.marketRefreshClockV1.retryByMarket,{});
  f.hook(null);f.busy(false);await f.runner.tick();assert.equal(f.calls.length,1);
 });
+
+test('turning off the real page market switch during a checkpoint prevents queue admission',async()=>{
+ const page=readFileSync(new URL('../extension/content.js',import.meta.url),'utf8');
+ const start=page.indexOf('  let marketRefreshClock=null;');
+ const end=page.indexOf('  function _initAutoUpdateMarketsTimer()',start);
+ const scope={accountId:'FREEL_FF000009-0009',documentId:'fixture'};
+ let release,entered;
+ const checkpoint=new Promise(resolve=>release=resolve);
+ const writing=new Promise(resolve=>entered=resolve);
+ const admissions=[];
+ const c=vm.createContext({
+  Cor3MarketClockFactory:factory(),
+  _autoUpdateMarkets:true,_autoJobsActive:false,_initialFetchDone:true,
+  _marketRefreshInProgress:false,_seqRefreshRunning:false,runtimeLog:null,
+  isContextValid:()=>true,cor3AutomationAllowed:()=>true,networkScope:()=>scope,
+  network:()=>({snapshot:()=>({})}),Cor3PageBusy:()=>false,
+  Cor3CenterStore:{get:async()=>({...cached(Date.now()-10000),autoUpdateMarkets:true}),set:()=>{entered();return checkpoint;}},
+  queueMarketRefresh:request=>admissions.push(request)
+ });
+ vm.runInContext(page.slice(start,end),c);
+ const tick=c.checkMarketRefreshClock();
+ await writing;
+ c._autoUpdateMarkets=false;
+ release();
+ await tick;
+ assert.deepEqual(admissions,[]);
+});

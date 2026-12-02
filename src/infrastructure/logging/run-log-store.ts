@@ -30,7 +30,7 @@ export class RunLogStore {
         lines.push({
             at: Date.now(),
             level,
-            scope,
+            scope: redactText(scope),
             message: redactText(message),
             ...(data !== undefined ? { data: redact(data) } : {}),
         });

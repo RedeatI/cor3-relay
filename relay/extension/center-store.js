@@ -8,51 +8,197 @@
  const helper='helperMode';
  const dailyLockTtlMs=10*60*1000;
  const enabledDefaults=Object.freeze(['autoDecryptEnabled','autoIceWallEnabled','autoSimpleDecryptEnabled','autoUpdateMarkets','autoDailyHackEnabled','autoRunMarketJobsEnabled']);
+ const consoleKey='cor3_console_logs',errorKey='cor3_errors';
+ const redactErrors=value=>root.Cor3RunLog?.errorRows(value)??[];
+ const safeDiagnostic=(value,max)=>root.Cor3RunLog?.diagnosticMessage(value).slice(0,max)??'[Log redaction unavailable]';
+ const redactConsoleArgs=args=>safeDiagnostic(args,2048);
+ const validConsoleRow=entry=>entry&&typeof entry.args==='string'&&['background','popup','content'].includes(entry.source)
+  &&['log','warn','error'].includes(entry.level)&&typeof entry.timestamp==='string'&&entry.timestamp.length===24&&Number.isFinite(Date.parse(entry.timestamp));
+ function redactConsoleRows(rows){
+  if(!Array.isArray(rows))return rows===undefined?undefined:[];
+  return rows.slice(-5000).filter(validConsoleRow).map(row=>({
+   timestamp:row.timestamp,source:row.source,level:row.level,args:redactConsoleArgs(row.args),
+   ...(Number.isSafeInteger(row.batchSize)&&row.batchSize>0&&row.batchSize<=128?{batchSize:row.batchSize}:{})
+  }));
+ }
+ const solverStatusKeys=new Set(['decryptSolverStatus','iceWallSolverStatus','simpleDecryptSolverStatus']);
+ function sanitizeSolverStatus(value){
+  if(value==null)return value;
+  if(!root.Cor3RunLog||typeof value.message!=='string')return null;
+  const timestamp=Number.isFinite(value.timestamp)&&value.timestamp>0?value.timestamp:0;
+  const code=typeof value.code==='string'&&/^[A-Z0-9_]{1,64}$/.test(value.code)?value.code:null;
+  return {message:safeDiagnostic(value.message,240),
+   level:['info','success','warn','error','debug'].includes(value.level)?value.level:'info',timestamp,...(code?{code}:{})};
+ }
+ function scrubStored(key,value){
+  if(key===consoleKey)return redactConsoleRows(value);
+  if(key===errorKey)return redactErrors(value);
+  if(Object.hasOwn(summarySources,key)&&value&&typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,'reputation')){
+   return {...value,reputation:marketReputation(value.reputation)};
+  }
+  return solverStatusKeys.has(key)?sanitizeSolverStatus(value):value;
+ }
  const marketKeys=['marketData','darkMarketData','soyuzMarketData','usolMarketData'];
  const summarySources=Object.fromEntries(marketKeys.map(k=>[k+'SummaryV1',k]));
- const summarize=value=>value&&typeof value==='object'?{activeJobsCount:root.Cor3CenterBindingFactory?.countActiveJobs(value),nextJobsResetAt:typeof value.nextJobsResetAt==='string'?value.nextJobsResetAt:null,jobsCount:Array.isArray(value.jobs)?value.jobs.length:0,recentJobsCount:Array.isArray(value.recentJobs)?value.recentJobs.length:0}:undefined;
- let summaryGeneration=null,summaryRevision=0;const legacySummaries=new Map();
+ function marketReputation(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const points=n=>Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER?n:null;
+  const flag=n=>typeof n==='boolean'?n:null;
+  const reputation={
+   level:Number.isSafeInteger(value.level)?points(value.level):null,
+   progress:points(value.progress),
+   requiredReputation:points(value.requiredReputation),
+   isLevelLocked:flag(value.isLevelLocked),
+   isMaxLevel:flag(value.isMaxLevel)
+  };
+  return Object.values(reputation).some(field=>field!==null)?reputation:null;
+ }
+ function summarize(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return;
+  return {
+   activeJobsCount:root.Cor3CenterBindingFactory?.countActiveJobs(value),
+   nextJobsResetAt:typeof value.nextJobsResetAt==='string'?value.nextJobsResetAt:null,
+   jobsCount:Array.isArray(value.jobs)?value.jobs.length:0,
+   recentJobsCount:Array.isArray(value.recentJobs)?value.recentJobs.length:0,
+   reputation:marketReputation(value.reputation)
+  };
+ }
+ let legacyScope=null;
+ async function hydrateLegacySummaries(data,keys,needed,prefix,binding){
+  const stamp=JSON.stringify([binding.windowId,binding.tabId,binding.accountId,binding.documentId,binding.url,binding.epoch]);
+  if(legacyScope?.stamp!==stamp)legacyScope={stamp,prefix,entries:new Map()};
+  const {entries}=legacyScope;
+  const requested=new Set(keys),fallbacks=new Map(),unread=[];
+  for(const key of needed){
+   const source=summarySources[key];
+   if(requested.has(source))fallbacks.set(key,summarize(data[prefix+source])??null);
+   else if(entries.has(key))fallbacks.set(key,entries.get(key));
+   else unread.push(key);
+  }
+  if(unread.length){
+   const batch=Promise.resolve().then(()=>raw.get(unread.map(key=>prefix+summarySources[key])));
+   for(const key of unread){
+    const pending=batch.then(values=>summarize(values[prefix+summarySources[key]])??null);
+    entries.set(key,pending);
+    fallbacks.set(key,pending);
+    pending.catch(()=>{if(entries.get(key)===pending)entries.delete(key);});
+   }
+  }
+  await Promise.all([...fallbacks].map(async ([key,pending])=>{
+   const fallback=await pending;
+   const name=prefix+key,existing=data[name];
+   if(existing)data[name]={...existing,reputation:fallback?.reputation??null};
+   else if(fallback)data[name]=fallback;
+  }));
+ }
+ function invalidateLegacySummaries(keys){
+  if(!legacyScope)return;
+  const {prefix,entries}=legacyScope;
+  for(const key of keys){
+   if(!key.startsWith(prefix))continue;
+   const local=key.slice(prefix.length);
+   entries.delete(Object.hasOwn(summarySources,local)?local:local+'SummaryV1');
+  }
+ }
+ const childReadable=new Set(['autoSimpleDecryptEnabled','simpleDecryptSolverStatus']);
+ async function verifyFrame(tabId,frameId,documentId,browserDocumentId){
+  let timer;
+  try{
+   const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('CENTER_STORE_TIMEOUT')),2500);});
+   const request=api.scripting.executeScript({target:{tabId,frameIds:[frameId]},func:()=>globalThis.Cor3Automation?.contentDocumentId});
+   const frames=await Promise.race([request,deadline]);
+   if(frames?.length!==1||frames[0].frameId!==frameId||frames[0].result!==documentId||
+       (browserDocumentId&&frames[0].documentId!==browserDocumentId))throw Error('CENTER_STORE_UNBOUND');
+  }finally{clearTimeout(timer);}
+ }
  async function dispatch(op,value,sender,documentId,uiBinding){
   const binding=root.Cor3CenterBinding,internal=sender===undefined,expected=binding.snapshot(),ui=privileged(sender);
   if(ui&&!binding.isCurrent(uiBinding))throw Error('CENTER_UI_REOPEN_REQUIRED');
   let child=false;
   if(!internal&&!ui&&!binding.matchesTopFrame(sender,documentId,expected)){
     let u;try{u=new URL(sender?.url)}catch{}
-    if(!expected||sender?.id!==api.runtime.id||sender.tab?.id!==expected.tabId||!Number.isSafeInteger(sender.frameId)||sender.frameId<=0||!u||u.protocol!=='https:'||u.hostname!=='svc-corie.cor3.gg'||!u.pathname.startsWith('/games/simple-hack')||u.port||u.username||u.password||!/^[a-f0-9]{32}$/.test(documentId))throw Error('CENTER_STORE_UNBOUND');
-    const frames=await api.scripting.executeScript({target:{tabId:expected.tabId,frameIds:[sender.frameId]},func:()=>globalThis.Cor3Automation?.contentDocumentId});
-    if(frames?.length!==1||frames[0].frameId!==sender.frameId||frames[0].result!==documentId||!binding.isCurrent(expected))throw Error('CENTER_STORE_UNBOUND');
+    if(!expected||sender?.id!==api.runtime.id||sender.tab?.id!==expected.tabId||
+       (sender.documentLifecycle!==undefined&&sender.documentLifecycle!=='active')||
+       !Number.isSafeInteger(sender.frameId)||sender.frameId<=0||!u||u.protocol!=='https:'||
+       u.hostname!=='svc-corie.cor3.gg'||!u.pathname.startsWith('/games/simple-hack')||
+       u.port||u.username||u.password||typeof documentId!=='string'||!/^[a-f0-9]{32}$/.test(documentId))throw Error('CENTER_STORE_UNBOUND');
     const keys=typeof value==='string'?[value]:Array.isArray(value)?value:value&&typeof value==='object'?Object.keys(value):[];
-    if(op!=='scope'&&(keys.length===0||keys.some(k=>!['autoSimpleDecryptEnabled','simpleDecryptSolverStatus'].includes(k))))throw Error('CENTER_STORE_UNBOUND');
+    const canRead=op==='get'&&keys.length>0&&keys.every(k=>childReadable.has(k));
+    const canWriteStatus=op==='set'&&keys.length===1&&keys[0]==='simpleDecryptSolverStatus';
+    if(op!=='scope'&&!canRead&&!canWriteStatus)throw Error('CENTER_STORE_UNBOUND');
     child=true;
   }
   const helperRead=op==='get'&&value===helper;
   if(internal&&helperRead)return raw.get(helper);
   if(!expected||!binding.isCurrent(expected))throw Error('CENTER_STORE_UNBOUND');
+  const verifyChild=async()=>{
+   if(!child)return;
+   await verifyFrame(expected.tabId,sender.frameId,documentId,sender.documentId);
+   if(!binding.isCurrent(expected))throw Error('CENTER_STORE_UNBOUND');
+  };
   if(op==='scope'){
    if(!await binding.resolve()||!binding.isCurrent(expected))throw Error('CENTER_STORE_UNBOUND');
-   return {accountId:expected.accountId};
+   await verifyChild();
+   return {accountId:expected.accountId,...(child?{child:true}:{})};
   }
   const b=expected;
   const prefix='center:'+b.accountId+':';
-  const verifyChild=async()=>{if(!child)return;const f=await api.scripting.executeScript({target:{tabId:expected.tabId,frameIds:[sender.frameId]},func:()=>globalThis.Cor3Automation?.contentDocumentId});if(f?.length!==1||f[0].frameId!==sender.frameId||f[0].result!==documentId||!binding.isCurrent(expected))throw Error('CENTER_STORE_UNBOUND');};
   const execute=()=>binding.guard(b.tabId,async()=>{await verifyChild();
    if(op==='get'){
     const keys=value===null||value===undefined?null:typeof value==='string'?[value]:Array.isArray(value)?value:Object.keys(value);
     if(keys&&(!keys.every(validKey)||keys.length>1000))throw Error('CENTER_STORE_KEYS');
     const data=await raw.get(keys===null?null:keys.map(k=>k===helper?helper:prefix+k));const result={};
-    // Old profiles can derive small summaries without migrating or deleting their market cache.
-    const missing=(keys||[]).filter(k=>summarySources[k]&&!Object.hasOwn(data,prefix+k));
-    if(missing.length){const generation=JSON.stringify([b.accountId,b.id,b.documentId]);if(summaryGeneration!==generation){summaryGeneration=generation;legacySummaries.clear();}const uncached=missing.filter(k=>!legacySummaries.has(k)),captured=summaryRevision;if(uncached.length){const legacy=await raw.get(uncached.map(k=>prefix+summarySources[k]));for(const k of uncached){const summary=summarize(legacy[prefix+summarySources[k]]);if(summary)data[prefix+k]=summary;if(captured===summaryRevision&&generation===summaryGeneration)legacySummaries.set(k,summary||null);}}for(const k of missing)if(legacySummaries.get(k))data[prefix+k]=legacySummaries.get(k);}
-    if(keys===null){for(const [k,v]of Object.entries(data))if(k.startsWith(prefix))result[k.slice(prefix.length)]=v;for(const k of enabledDefaults)if(!Object.hasOwn(result,k))result[k]=true;}
-    else for(const k of keys){const pk=k===helper?helper:prefix+k;if(Object.hasOwn(data,pk))result[k]=data[pk];else if(enabledDefaults.includes(k))result[k]=true;else if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,k))result[k]=value[k];}return result;
+    // Old summaries may be absent or lack the reputation field. This read does not migrate stored data.
+    const needsSummary=(keys||[]).filter(k=>{
+     if(!Object.hasOwn(summarySources,k))return false;
+     const name=prefix+k,summary=data[name];
+     return !Object.hasOwn(data,name)||(summary&&typeof summary==='object'&&!Object.hasOwn(summary,'reputation'));
+    });
+    if(needsSummary.length){
+     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+     await hydrateLegacySummaries(data,keys,[...new Set(needsSummary)],prefix,b);
+    }
+    if(keys===null){for(const [k,v]of Object.entries(data))if(k.startsWith(prefix))result[k.slice(prefix.length)]=scrubStored(k.slice(prefix.length),v);for(const k of enabledDefaults)if(!Object.hasOwn(result,k))result[k]=true;}
+    else for(const k of keys){const pk=k===helper?helper:prefix+k;if(Object.hasOwn(data,pk))result[k]=scrubStored(k,data[pk]);else if(enabledDefaults.includes(k))result[k]=true;else if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,k))result[k]=value[k];}return result;
+   }
+   if(op==='rewardSaleIntent'){
+    if(internal||ui||child||!value||!['reserve','release'].includes(value.action)||
+       typeof value.messageId!=='string'||!/^[a-z0-9_-]{1,100}$/i.test(value.messageId)||
+       typeof value.token!=='string'||!/^relay-sale-[a-f0-9-]{36}$/i.test(value.token))
+      throw Error('CENTER_REWARD_SALE_SCOPE');
+    const key=prefix+'expeditionRewardSale:'+value.messageId;
+    const optIn=prefix+'autoSellForExpeditionRewards';
+    const state=await raw.get([key,optIn,helper]);
+    if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+    const existing=state[key];
+    if(value.action==='release'){
+     const owned=existing?.token===value.token&&existing.documentId===b.documentId;
+     if(owned)await raw.remove([key]);
+     return {released:owned};
+    }
+    if(typeof value.itemId!=='string'||!value.itemId.trim()||value.itemId.length>160||
+       !Number.isSafeInteger(value.quantity)||value.quantity<1||value.quantity>5)
+      throw Error('CENTER_REWARD_SALE_VALUE');
+    if(existing||state[helper]===true||state[optIn]!==true)return {reserved:false};
+    await raw.set({[key]:{itemId:value.itemId,quantity:value.quantity,at:Date.now(),token:value.token,documentId:b.documentId}});
+    return {reserved:true};
+   }
+   if(op==='appendError'){
+    if(child)throw Error('CENTER_STORE_UNBOUND');
+    const [entry]=redactErrors([value]);
+    if(!entry)throw Error('CENTER_LOG_ENTRY');
+    const key=prefix+errorKey;
+    const saved=(await raw.get(key))[key];
+    if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+    await raw.set({[key]:[...redactErrors(saved).slice(-199),entry]});
+    return {};
    }
    if(op==='appendConsole'){
     if(child||!Array.isArray(value)||!value.length||value.length>128)throw Error('CENTER_LOG_BATCH');
-    const key=prefix+'cor3_console_logs';
+    const key=prefix+consoleKey;
     const batch=value.map(entry=>{
-     if(!entry||typeof entry.args!=='string'||entry.args.length>2048||!['background','popup','content'].includes(entry.source)
-       ||!['log','warn','error'].includes(entry.level)||typeof entry.timestamp!=='string'||entry.timestamp.length!==24||!Number.isFinite(Date.parse(entry.timestamp)))throw Error('CENTER_LOG_ENTRY');
-     return {timestamp:entry.timestamp,source:entry.source,level:entry.level,args:entry.args};
+     if(!validConsoleRow(entry)||entry.args.length>2048)throw Error('CENTER_LOG_ENTRY');
+     return {timestamp:entry.timestamp,source:entry.source,level:entry.level,args:redactConsoleArgs(entry.args)};
     });
     const saved=(await raw.get(key))[key];
     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
@@ -123,22 +269,40 @@
     return {cleared:true};
    }
    if(op==='update'){
-    if(!value||!validKey(value.key)||value.key===helper||!value.patch||typeof value.patch!=='object'||Array.isArray(value.patch)||Object.keys(value.patch).length>1000)throw Error('CENTER_STORE_KEYS');
-    const pk=prefix+value.key,stored=(await raw.get(pk))[pk];
+    if(!value||!validKey(value.key)||value.key===helper||value.key===consoleKey||value.key===errorKey||solverStatusKeys.has(value.key)||!value.patch||typeof value.patch!=='object'||Array.isArray(value.patch)||Object.keys(value.patch).length>1000)throw Error('CENTER_STORE_KEYS');
+    const pk=prefix+value.key,droneDataKey=prefix+'droneData';
+    const matchDroneLocation=Object.hasOwn(value,'expectedDroneLocationId');
+    const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id);
+    const mission=value.patch.missionId,expectedLocation=value.expectedDroneLocationId;
+    if(matchDroneLocation&&(value.key!=='autoDrone'||!Object.hasOwn(value.patch,'missionId')||Object.hasOwn(value.patch,'locationConfigId')||
+      (expectedLocation!==null&&!validId(expectedLocation))||(mission!==null&&!validId(mission))))throw Error('CENTER_STORE_KEYS');
+    const snapshots=await raw.get(matchDroneLocation&&mission!==null?[pk,droneDataKey]:pk),stored=snapshots[pk];
     if(!binding.isCurrent(expected))throw Error('CENTER_STORE_UNBOUND');
-    const next={...(stored&&typeof stored==='object'&&!Array.isArray(stored)?stored:{}),...value.patch};
+    const previous=stored&&typeof stored==='object'&&!Array.isArray(stored)?stored:{};
+    if(matchDroneLocation){
+     const location=validId(previous.locationConfigId)?previous.locationConfigId:null;
+     if(location!==expectedLocation)return {updated:false,reason:'location-changed'};
+     if(mission!==null){
+      const places=snapshots[droneDataKey]?.locations;
+      const choices=(Array.isArray(places)?places:[]).find(row=>row?.id===location)?.missions;
+      if(!Array.isArray(choices)||!choices.some(row=>row?.id===mission))return {updated:false,reason:'mission-unavailable'};
+     }
+    }
+    const next={...previous,...value.patch};
     const patch = {[pk]:next};
     if (marketKeys.includes(value.key)) patch[pk+'SummaryV1'] = summarize(next);
-    await raw.set(patch);return next;
+    await raw.set(patch);return matchDroneLocation?{updated:true}:next;
    }
    if(op==='set'){
-    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>1000||!Object.keys(value).every(k=>validKey(k)&&k!==helper))throw Error('CENTER_STORE_KEYS');
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>1000||!Object.keys(value).every(k=>validKey(k)&&k!==helper&&k!==consoleKey))throw Error('CENTER_STORE_KEYS');
     const values={...value};
+    if(Object.hasOwn(values,errorKey))values[errorKey]=redactErrors(values[errorKey]);
+    for(const key of solverStatusKeys)if(Object.hasOwn(values,key))values[key]=sanitizeSolverStatus(values[key]);
     if(typeof value.autoJobsRunning==='boolean')values.autoJobsRunDocumentId=value.autoJobsRunning?b.documentId:null;
     if(value.autoDailyHackEnabled===false)values.dailyHackNextCheckAt=null;for(const k of marketKeys)if(Object.hasOwn(value,k))values[k+'SummaryV1']=summarize(value[k])||null;
     await raw.set(Object.fromEntries(Object.entries(values).map(([k,v])=>[prefix+k,v])));return {};
    }
-   if(op==='remove'){const keys=typeof value==='string'?[value]:value;if(!Array.isArray(keys)||!keys.every(k=>validKey(k)&&k!==helper))throw Error('CENTER_STORE_KEYS');const all=[...keys,...keys.filter(k=>marketKeys.includes(k)).map(k=>k+'SummaryV1')];await raw.remove(all.map(k=>prefix+k));return {};}
+   if(op==='remove'){const keys=typeof value==='string'?[value]:value;if(!Array.isArray(keys)||keys.length>1000||!keys.every(k=>validKey(k)&&k!==helper))throw Error('CENTER_STORE_KEYS');const all=[...keys,...keys.filter(k=>marketKeys.includes(k)).map(k=>k+'SummaryV1')];await raw.remove(all.map(k=>prefix+k));return {};}
    throw Error('CENTER_STORE_OPERATION');
   },expected);const result=await (op==='get'?writeTail.then(execute,execute):serialize(execute));await verifyChild();return result;
  }
@@ -174,24 +338,36 @@
   const {cor3_console_logs:history,...other}=mapped;
   const view=copy(other);
   Object.defineProperty(view,'cor3_console_logs',{enumerable:true,configurable:true,get(){
-   const value=copy(history);
+   const value={oldValue:redactConsoleRows(history?.oldValue),newValue:redactConsoleRows(history?.newValue)};
    Object.defineProperty(view,'cor3_console_logs',{enumerable:true,configurable:true,writable:true,value});
    return value;
   },set(value){Object.defineProperty(view,'cor3_console_logs',{enumerable:true,configurable:true,writable:true,value});}});
   return view;
+ }
+ // Share only an outstanding event proof for this context. Never cache an authorization result.
+ let eventProof=null;
+ function proveEventScope(stamp){
+  if(eventProof?.stamp===stamp)return eventProof.promise;
+  const promise=readOnly('scope');
+  eventProof={stamp,promise};
+  promise.finally(()=>{if(eventProof?.promise===promise)eventProof=null;}).catch(()=>{});
+  return promise;
  }
  const events={addListener(fn){if(typeof fn==='function')listeners.add(fn);},removeListener(fn){listeners.delete(fn);}};
  api.storage.onChanged.addListener(async(changes,area)=>{
   if(area!=='local')return;
   const keys=Object.keys(changes), localScope=root.Cor3CenterBinding?.snapshot()||root.Cor3CenterIdentity?.snapshot();
   if(!keys.some(k=>k===helper||k.startsWith(localScope?.accountId?'center:'+localScope.accountId+':':'center:')))return;
-  ++revision;reads.clear();if(Object.keys(changes).some(k=>marketKeys.some(m=>k.endsWith(':'+m)||k.endsWith(':'+m+'SummaryV1')))){++summaryRevision;legacySummaries.clear();}if(!listeners.size)return;
+  ++revision;reads.clear();invalidateLegacySummaries(keys);if(!listeners.size)return;
   const stamp=context();let mapped={};
-  try{const scope=await readOnly('scope');if(stamp!==context())return;const prefix='center:'+scope.accountId+':';for(const[k,v]of Object.entries(changes))if(k.startsWith(prefix))mapped[k.slice(prefix.length)]=v;else if(k===helper)mapped[k]=v;}
-  catch{if(changes[helper])mapped[helper]=changes[helper];}
+  try{const scope=await proveEventScope(stamp);if(stamp!==context())return;const prefix='center:'+scope.accountId+':';for(const[k,v]of Object.entries(changes))if(k.startsWith(prefix)){const localKey=k.slice(prefix.length);if(!scope.child||childReadable.has(localKey))mapped[localKey]=v;}else if(k===helper&&!scope.child)mapped[k]=v;}
+  catch{if(stamp!==context())return;if(changes[helper])mapped[helper]=changes[helper];}
+  for(const [key,change] of Object.entries(mapped)){
+   if(key===errorKey||solverStatusKeys.has(key))mapped[key]=Object.fromEntries(Object.entries(change).map(([k,v])=>[k,scrubStored(key,v)]));
+  }
   if(!Object.keys(mapped).length)return;for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(mapped),'local');}catch{}
  });
- root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),remove:(v,cb)=>call('remove',v,cb),appendConsole:v=>call('appendConsole',v),daily:v=>call('daily',v),reconcileJobs:()=>call('reconcileJobs'),onChanged:events});
+ root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:()=>call('reconcileJobs'),onChanged:events});
 })(globalThis);
 
 

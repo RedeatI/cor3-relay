@@ -5,7 +5,7 @@
   const gate = Cor3MasterCore.createGate(true);
   const threeGate = Cor3MasterCore.createGate(true);
   const featureAllowed = name => name === "daily" ? gate.allowed() : threeGate.allowed();
-  const errors = [];
+  const errors = new Set();
   const stopHooks = new Set();
   const readyHooks = new Set();
   let announcedReady = false;
@@ -17,7 +17,7 @@
     if (window.__cor3AntiAfkTimer) clearInterval(window.__cor3AntiAfkTimer);
     window.__cor3AntiAfkTimer = null;
     for (const hook of stopHooks) {
-      try { hook(); } catch (error) { errors.push(String(error && error.message || error)); }
+      try { hook(); } catch { errors.add("MASTER_CLEANUP_UNCONFIRMED"); }
     }
     for (const type of ["COR3_AUTOJOB_STOP", "COR3_VALUABLE_STOP", "COR3_STOP_DAILY_HACK"]) {
       window.postMessage({ type }, location.origin);
@@ -117,12 +117,12 @@
       window.postMessage({type:'COR3_THREE_ACK',requestId:event.data.requestId,allowed:threeGate.allowed()},location.origin);return;
     }
     if (event.data.type !== "COR3_MASTER_STATE") return;
-    gate.apply(event.data.paused);
+    try { gate.apply(event.data.paused); } catch { errors.add("MASTER_CLEANUP_UNCONFIRMED"); }
     if (gate.allowed() && !announcedReady) {
       announcedReady = true;
-      for (const fn of readyHooks) { try { fn(); } catch (error) { errors.push(String(error && error.message || error)); } }
+      for (const fn of readyHooks) { try { fn(); } catch { errors.add("MASTER_READY_HOOK_FAILED"); } }
     }
-    window.postMessage({ type: "COR3_MASTER_ACK", requestId: event.data.requestId, state: gate.snapshot(), errors: errors.slice() }, location.origin);
+    window.postMessage({ type: "COR3_MASTER_ACK", requestId: event.data.requestId, state: gate.snapshot(), errors: [...errors] }, location.origin);
   });
 })();
 

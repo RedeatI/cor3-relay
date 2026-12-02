@@ -5,6 +5,7 @@ import { BridgeServer } from './bridge-server.js';
 import { CapturingLogger } from '../logging/logger.js';
 import { FakeClock } from '../../kernel/fake-clock.js';
 import { ok } from '../../kernel/result.js';
+import { makeBridgeResponse, type BridgeEnvelope } from '../../contracts/bridge.js';
 
 const logger = new CapturingLogger({ now: () => 1 });
 
@@ -16,6 +17,15 @@ function createHarness() {
     };
     const client = new BridgeClient(transport, 'popup', 'background');
     return { server, client };
+}
+
+function clientWithResponse(override: Partial<BridgeEnvelope>): BridgeClient {
+    return new BridgeClient({
+        send: async (request) => ({
+            ...makeBridgeResponse({ request, id: 'response', result: ok(undefined) }),
+            ...override,
+        }),
+    }, 'popup', 'background');
 }
 
 describe('BridgeClient / BridgeServer', () => {
@@ -45,6 +55,48 @@ describe('BridgeClient / BridgeServer', () => {
             payload: {},
         });
         expect(response).toBeNull();
+    });
+
+    it('does not dispatch a response envelope as a fresh request', async () => {
+        const { server } = createHarness();
+        const response = await server.handle({
+            version: 1,
+            id: 'response',
+            replyTo: 'request',
+            source: 'popup',
+            target: 'background',
+            type: 'system.ping',
+            payload: {},
+        });
+        expect(response).toBeNull();
+    });
+
+    it('preserves the original result if its audit observer fails', async () => {
+        const server = new BridgeServer('background', logger, () => { throw new Error('Diagnostic failure'); });
+        server.register('system.ping', z.object({}).strict(), async () => ok('ready'));
+        const client = new BridgeClient({ send: (request) => server.handle(request) }, 'popup', 'background');
+        await expect(client.request('system.ping', {}, z.string())).resolves.toEqual(ok('ready'));
+    });
+
+    it.each([{ source: 'content' }, { target: 'content' }, { type: 'system.other' }] as const)(
+        'rejects incorrect response routing %j even when the reply id matches',
+        async (override) => {
+            const result = await clientWithResponse(override).request('system.ping', {}, z.undefined());
+            expect(result).toMatchObject({ ok: false, error: { code: 'BRIDGE_BAD_REPLY' } });
+        },
+    );
+
+    it.each([{ ok: false }, { ok: false, error: { code: 1, message: 'failed' } }, { ok: 'false' }])(
+        'returns a typed error for a malformed response result %j',
+        async (payload) => {
+            const result = await clientWithResponse({ payload }).request('system.ping', {}, z.undefined());
+            expect(result).toMatchObject({ ok: false, error: { code: 'BRIDGE_INVALID_RESULT' } });
+        },
+    );
+
+    it('accepts successful void replies from browser transports that omit undefined fields', async () => {
+        const result = await clientWithResponse({ payload: { ok: true } }).request('system.ping', {}, z.undefined());
+        expect(result).toEqual({ ok: true, value: undefined });
     });
 
     it('returns a timeout result when the transport never replies', async () => {

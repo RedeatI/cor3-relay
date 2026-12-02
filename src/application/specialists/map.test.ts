@@ -118,3 +118,17 @@ describe('mapSpecialistState status defaults', () => {
         expect(state?.expansions[0]?.status).toBe('ACTIVE');
     });
 });
+
+it('keeps known offers and valid expansions when a timestamp is malformed', () => {
+    const state = mapSpecialistState({
+        specialists: [{ temporary: [
+            { owned: true, expiresAt: 1e30 },
+            { owned: true, expiresAt: 'unknown' },
+            { owned: true, expiresAt: 1735776000, gracePeriodEndAt: 1e30 },
+            { owned: false, prices: [{ id: 'offer' }], bonusSlots: 5 },
+        ] }],
+    });
+    expect(state?.expansions).toHaveLength(1);
+    expect(state?.expansions[0]?.gracePeriodEndAt).toBeNull();
+    expect(state?.offers[0]?.priceId).toBe('offer');
+});

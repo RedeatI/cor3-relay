@@ -15,11 +15,14 @@ import {
 
 type RawDecision = import('zod').infer<typeof rawDecisionSchema>;
 
-function mapDecision(raw: RawDecision): ExpeditionDecision | null {
-    if (raw.isResolved === true) return null;
+function mapDecision(raw: RawDecision, now: number): ExpeditionDecision | null {
+    const id = raw.id ?? raw.messageId;
+    const expeditionId = raw.expeditionId;
+    const deadline = raw.decisionDeadline ? Date.parse(raw.decisionDeadline) : Number.NaN;
+    if (!id || !expeditionId || raw.isResolved === true || (Number.isFinite(deadline) && deadline <= now)) return null;
     return {
-        id: raw.id ?? raw.messageId ?? '',
-        expeditionId: raw.expeditionId ?? '',
+        id,
+        expeditionId,
         message: raw.message ?? raw.title ?? raw.content ?? 'Decision',
         options: (raw.options ?? raw.decisionOptions ?? []).map((option) => ({
             id: option.id ?? option.value ?? option.key ?? option.optionId ?? '',
@@ -101,14 +104,20 @@ export function mapMercenaries(raw: unknown): ExpeditionMercenary[] {
 
 interface ExtractedExpeditions {
     readonly expeditions: readonly unknown[];
-    readonly decisions: readonly RawDecision[];
+    readonly decisions: readonly unknown[];
 }
 
 function extractExpeditions(raw: unknown): ExtractedExpeditions {
+    const seen = new Set<object>();
+    while (raw && typeof raw === 'object' && !Array.isArray(raw) && Object.hasOwn(raw, 'data')) {
+        const { data } = raw as { readonly data?: unknown };
+        if (data === undefined || seen.has(raw)) break;
+        seen.add(raw);
+        raw = data;
+    }
     if (Array.isArray(raw)) return { expeditions: raw, decisions: [] };
     if (raw && typeof raw === 'object') {
         const entry = raw as {
-            data?: unknown;
             expeditions?: unknown;
             active?: unknown;
             activeExpeditions?: unknown;
@@ -116,22 +125,21 @@ function extractExpeditions(raw: unknown): ExtractedExpeditions {
             decisions?: unknown;
             id?: unknown;
         };
-        if (entry.data !== undefined) return extractExpeditions(entry.data);
         const decisions = Array.isArray(entry.decisions) ? entry.decisions : [];
         if (Array.isArray(entry.expeditions)) {
-            return { expeditions: entry.expeditions, decisions: decisions as RawDecision[] };
+            return { expeditions: entry.expeditions, decisions: decisions };
         }
         if (Array.isArray(entry.active)) {
-            return { expeditions: entry.active, decisions: decisions as RawDecision[] };
+            return { expeditions: entry.active, decisions: decisions };
         }
         if (Array.isArray(entry.activeExpeditions)) {
-            return { expeditions: entry.activeExpeditions, decisions: decisions as RawDecision[] };
+            return { expeditions: entry.activeExpeditions, decisions: decisions };
         }
         if (entry.expedition !== undefined && entry.expedition !== null) {
-            return { expeditions: [entry.expedition], decisions: decisions as RawDecision[] };
+            return { expeditions: [entry.expedition], decisions: decisions };
         }
         if (typeof entry.id === 'string') {
-            return { expeditions: [raw], decisions: decisions as RawDecision[] };
+            return { expeditions: [raw], decisions: decisions };
         }
         const values = Object.values(entry)
             .filter((value): value is Record<string, unknown> =>
@@ -143,7 +151,7 @@ function extractExpeditions(raw: unknown): ExtractedExpeditions {
     }
     const parsed = rawActiveExpeditionsSchema.safeParse(raw);
     return parsed.success
-        ? { expeditions: parsed.data.expeditions ?? [], decisions: (parsed.data.decisions ?? []) as RawDecision[] }
+        ? { expeditions: parsed.data.expeditions ?? [], decisions: parsed.data.decisions ?? [] }
         : { expeditions: [], decisions: [] };
 }
 
@@ -160,8 +168,6 @@ function decisionsFromMessages(expeditions: readonly unknown[]): RawDecision[] {
             const hasOptions = (message.data.decisionOptions?.length ?? 0) > 0
                 || (message.data.options?.length ?? 0) > 0;
             if (!hasOptions) continue;
-            const deadline = message.data.decisionDeadline ? Date.parse(message.data.decisionDeadline) : Number.NaN;
-            if (Number.isFinite(deadline) && deadline <= Date.now()) continue;
             result.push({
                 ...message.data,
                 expeditionId: typeof entry.id === 'string' ? entry.id : undefined,
@@ -180,9 +186,13 @@ export function mapExpeditionOverview(
 ): ExpeditionOverview {
     const active = extractExpeditions(activeRaw);
     const archived = extractExpeditions(archivedRaw);
-    const decisionMap = new Map<string, RawDecision>();
-    for (const decision of [...active.decisions, ...archived.decisions, ...decisionsFromMessages(active.expeditions), ...decisionsFromMessages(archived.expeditions)]) {
-        const key = `${decision.expeditionId ?? ''}:${decision.id ?? decision.messageId ?? ''}`;
+    const now = Date.now();
+    const decisionMap = new Map<string, ExpeditionDecision>();
+    for (const value of [...active.decisions, ...archived.decisions, ...decisionsFromMessages(active.expeditions), ...decisionsFromMessages(archived.expeditions)]) {
+        const parsed = rawDecisionSchema.safeParse(value);
+        const decision = parsed.success ? mapDecision(parsed.data, now) : null;
+        if (!decision || !decision.options.length) continue;
+        const key = `${decision.expeditionId}:${decision.id}`;
         if (!decisionMap.has(key)) decisionMap.set(key, decision);
     }
     const mappedActive = active.expeditions.map(mapExpedition).filter((entry): entry is ActiveExpedition => entry !== null);
@@ -199,9 +209,7 @@ export function mapExpeditionOverview(
         if (entry.id.length > 0 && !activeById.has(entry.id)) activeById.set(entry.id, entry);
     }
     const archivedActiveIds = new Set(fromArchive.map((entry) => entry.id));
-    const decisions = [...decisionMap.values()]
-        .map(mapDecision)
-        .filter((decision): decision is ExpeditionDecision => decision !== null);
+    const decisions = [...decisionMap.values()];
     for (const decision of decisions) {
         if (decision.expeditionId.length === 0 || activeById.has(decision.expeditionId)) continue;
         activeById.set(decision.expeditionId, {

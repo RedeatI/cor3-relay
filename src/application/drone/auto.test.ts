@@ -111,3 +111,22 @@ describe('DroneAutoService fixed target', () => {
         expect(port.launches).toEqual([]);
     });
 });
+
+it('observes the explicit automatic dispatch off switch', async () => {
+    const port = fakePort();
+    const result = await new DroneAutoService(new DroneService(port)).runOnce({ ...settings, autoSendEnabled: false });
+    expect(result).toMatchObject({ ok: true, value: { status: 'idle' } });
+    expect(port.launches).toEqual([]);
+});
+
+it('uses cached drone data for display without treating it as fresh enough to send a mission', async () => {
+    const port = fakePort();
+    const initial = await new DroneService(port).view();
+    expect(initial.ok).toBe(true);
+    port.getOptions = async () => ({ ok: false, error: { code: 'DRONE_TIMEOUT', message: 'unavailable' } });
+    const service = new DroneService(port, { get: async () => initial.ok ? initial.value : null, set: async () => undefined });
+    await expect(service.view()).resolves.toMatchObject({ ok: true });
+    const result = await new DroneAutoService(service).runOnce(settings);
+    expect(result).toMatchObject({ ok: false, error: { code: 'DRONE_TIMEOUT' } });
+    expect(port.launches).toEqual([]);
+});

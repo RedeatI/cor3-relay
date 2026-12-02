@@ -22,42 +22,18 @@ export interface PollingLoopOptions {
     readonly pauseWhenHidden?: boolean;
 }
 
-/** Delay {@link usePollingLoop} waits out while the panel is hidden. */
-const HIDDEN_RECHECK_MS = 1000;
-
-function pageHidden(): boolean {
-    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-}
+const POLLING_ERROR_RETRY_MS = 60_000;
 
 export function usePolling(
     task: () => void | Promise<void>,
     intervalMs: number,
     options: PollingOptions = {},
 ): void {
-    const { enabled = true, pauseWhenHidden = true, immediate = true } = options;
-    const taskRef = useRef(task);
-    taskRef.current = task;
-
-    useEffect(() => {
-        if (!enabled) return;
-        const run = () => {
-            if (pauseWhenHidden && pageHidden()) return;
-            void taskRef.current();
-        };
-        if (immediate) run();
-        const timer = setInterval(run, intervalMs);
-        return () => clearInterval(timer);
-    }, [enabled, immediate, intervalMs, pauseWhenHidden]);
-
-    useEffect(() => {
-        if (!enabled || !pauseWhenHidden || typeof document === 'undefined') return;
-        const onVisibilityChange = () => {
-            if (pageHidden()) return;
-            void taskRef.current();
-        };
-        document.addEventListener('visibilitychange', onVisibilityChange);
-        return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-    }, [enabled, pauseWhenHidden]);
+    const { immediate = true } = options;
+    useScheduledPolling(async () => {
+        await task();
+        return intervalMs;
+    }, immediate ? null : intervalMs, intervalMs, options);
 }
 
 /**
@@ -68,42 +44,74 @@ export function usePollingLoop(
     task: () => number | null | Promise<number | null>,
     options: PollingLoopOptions = {},
 ): void {
+    useScheduledPolling(task, null, POLLING_ERROR_RETRY_MS, options);
+}
+
+function useScheduledPolling(
+    task: () => number | null | Promise<number | null>,
+    initialDelayMs: number | null,
+    retryDelayMs: number,
+    options: PollingLoopOptions,
+): void {
     const { enabled = true, pauseWhenHidden = true } = options;
     const taskRef = useRef(task);
     taskRef.current = task;
+    const inFlight = useRef<Promise<number | null> | null>(null);
 
     useEffect(() => {
         if (!enabled) return;
+        const visibility = pauseWhenHidden && typeof document !== 'undefined' ? document : null;
+        const hidden = () => visibility?.visibilityState === 'hidden';
+        let running = false;
+        let stopped = false;
         let disposed = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
-        const schedule = (delayMs: number) => {
-            timer = setTimeout(() => { void tick(); }, delayMs);
-        };
-        const tick = async (): Promise<void> => {
-            if (disposed) return;
-            if (pauseWhenHidden && pageHidden()) {
-                schedule(HIDDEN_RECHECK_MS);
-                return;
-            }
-            const delayMs = await taskRef.current();
-            if (disposed || delayMs === null) return;
-            schedule(delayMs);
-        };
-        const onVisibilityChange = () => {
-            if (pageHidden()) return;
+        function clearTimer(): void {
             if (timer !== null) clearTimeout(timer);
-            void tick();
-        };
-        void tick();
-        if (pauseWhenHidden && typeof document !== 'undefined') {
-            document.addEventListener('visibilitychange', onVisibilityChange);
+            timer = null;
         }
+        function schedule(delayMs: number): void {
+            if (disposed || stopped || hidden()) return;
+            clearTimer();
+            timer = setTimeout(() => {
+                timer = null;
+                void tick();
+            }, delayMs);
+        }
+        async function tick(): Promise<void> {
+            if (disposed || stopped || running || hidden()) return;
+            running = true;
+            let delay: number | null = retryDelayMs;
+            try {
+                // A request can outlive an effect when the page or cadence changes.
+                await inFlight.current?.catch(() => undefined);
+                if (disposed || hidden()) return;
+                const request = Promise.resolve().then(() => taskRef.current());
+                inFlight.current = request;
+                try {
+                    delay = await request;
+                } finally {
+                    inFlight.current = null;
+                }
+            } catch {
+                // Unexpected request failures should leave the poll eligible to retry.
+            } finally {
+                running = false;
+            }
+            if (delay === null) stopped = true;
+            else schedule(delay);
+        }
+        const onVisibilityChange = () => {
+            clearTimer();
+            if (!hidden()) void tick();
+        };
+        visibility?.addEventListener('visibilitychange', onVisibilityChange);
+        if (initialDelayMs === null) void tick();
+        else schedule(initialDelayMs);
         return () => {
             disposed = true;
-            if (timer !== null) clearTimeout(timer);
-            if (pauseWhenHidden && typeof document !== 'undefined') {
-                document.removeEventListener('visibilitychange', onVisibilityChange);
-            }
+            clearTimer();
+            visibility?.removeEventListener('visibilitychange', onVisibilityChange);
         };
-    }, [enabled, pauseWhenHidden]);
+    }, [enabled, initialDelayMs, pauseWhenHidden, retryDelayMs]);
 }

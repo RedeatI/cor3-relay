@@ -1,6 +1,6 @@
-export function formatRemaining(timestamp: string, now: number): string {
+export function formatRemaining(timestamp: string | number, now: number): string {
     const target = new Date(timestamp).getTime();
-    if (!Number.isFinite(target)) return timestamp;
+    if (!Number.isFinite(target) || !Number.isFinite(now)) return typeof timestamp === 'string' ? timestamp : '--';
     const remaining = Math.max(0, target - now);
     const hours = Math.floor(remaining / 3_600_000);
     const minutes = Math.floor((remaining % 3_600_000) / 60_000);

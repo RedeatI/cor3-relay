@@ -32,6 +32,35 @@ test('late updates and newest-file order cannot select an unrelated file',()=>{
   const a=context().Cor3LoadoutAlgorithms,wrong={id:'unrelated',name:'other.eb52x',isEncrypted:true,isNew:true};
   assert.equal(a.inspectDownloaded([wrong],fixture(),{fileId:wrong.id,fileName:wrong.name}).file,null);
 });
+test('a single anonymous file of the expected format needs a correlated task update',()=>{
+  const a=context().Cor3LoadoutAlgorithms,f=file(),job={jobId:'task-1',fileType:'eb52x'};
+  assert.equal(a.inspectDownloaded([f],job).reason,'unmatched');
+  assert.equal(a.inspectDownloaded([f],job,{fileId:f.id,fileName:f.name}).file,f);
+});
+test('file decryption ignores other task notifications and leaves its known target unchanged',async()=>{
+  const hooks=new Set(),owned={id:'owned',name:'owned.eb52x'},bad={id:'other',name:'other.eb52x',jobId:'task-2'},scope='https://fixture.invalid';
+  const job={jobId:'task-1',fileInfo:owned};
+  const c=context({location:{origin:scope},state:{},masterAllowed:()=>true,log(){},jobLabel:()=>'',tryEarlyCompletion:async()=>null,
+   addEventListener:(_,fn)=>hooks.add(fn),removeEventListener:(_,fn)=>hooks.delete(fn),
+   openFolderAndFindFile:async(value,id)=>{assert.equal(value.fileInfo,owned);assert.equal(id,null);throw Error('fixture absent');},
+   runDecryptFlow:()=>assert.fail('must not run without a matching file')});
+  c.stepTakeJob=async()=>{for(const file of [bad,{...bad,jobId:undefined}])for(const fn of hooks){
+   fn({source:c.window,origin:scope,data:{type:'COR3_AUTOJOB_DESKTOP_FILE',data:{file}}});
+  }};
+  jobFunction(c,'  function createFileUpdateListener(','  function extractFileType(');
+  jobFunction(c,'  async function solveFileDecryption(','  async function solveIPInjection(');
+  await assert.rejects(c.solveFileDecryption(job),/fixture absent/);
+  assert.equal(job.fileInfo.id,'owned');assert.equal(hooks.size,0);
+});
+test('file elimination gives an unrelated file no authority from a generic job label',async()=>{
+  const selected=[],unrelated={fileId:'elsewhere',source:'job',jobId:'task-2'};
+  const c=context({log(){},jobLabel:()=>'',stepTakeJob:async()=>{},tryEarlyCompletion:async()=>null,
+    stepSetEndpoint:async()=>{},stepLogin:async()=>{},stepCompleteJob:async()=>null,
+    sendCmd:cmd=>selected.push(cmd),waitForEvent:async()=>({data:{files:[unrelated]}})});
+  jobFunction(c,'  async function solveFileElimination(','  async function solveDataUpload(');
+  await c.solveFileElimination({jobId:'task-1',serverId:'fixture',conditions:[{type:'DeleteFile',details:{fileIds:['elsewhere']}}]});
+  assert.deepEqual(selected,['get.files']);
+});
 test('a known different task cannot match by filename or an event',()=>{
   const a=context().Cor3LoadoutAlgorithms,f={...file(),jobId:'other-task'};
   const r=a.inspectDownloaded([f],fixture(),{fileId:f.id,fileName:f.name});

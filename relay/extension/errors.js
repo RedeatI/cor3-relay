@@ -1,58 +1,39 @@
-// errors.js
-// Centralized error logging for COR3 Helper extension.
-// Errors are stored in chrome.storage.local under 'cor3_errors' as an array.
-// Each entry: { timestamp, source, message, stack?, context? }
-// Max 200 entries stored (oldest trimmed).
-
+// Account-scoped error storage. Keep the newest 200 diagnostics.
 const COR3_ERRORS_KEY = 'cor3_errors';
-const COR3_ERRORS_MAX = 200;
+/**
+ * Read persisted errors, or sanitize errors already fetched by an export.
+ * @returns {Promise<Array>} Array of error entries
+ */
+async function cor3GetErrors(entries) {
+    if (entries === undefined) {
+        const data = await Cor3CenterStore.get(COR3_ERRORS_KEY);
+        entries = data[COR3_ERRORS_KEY];
+    }
+    return globalThis.Cor3RunLog?.errorRows(entries) ?? [];
+}
 
 /**
  * Log an error to storage.
- * @param {string} source - Where the error originated (e.g. 'background.js', 'popup.js', 'content.js', 'content-early.js')
+ * @param {string} source - The extension context where the error occurred
  * @param {string|Error} error - The error message or Error object
- * @param {object} [context] - Optional context data (e.g. { action: 'refreshMarket', tabId: 123 })
+ * @param {object} [context] - Additional diagnostic fields
  */
 async function cor3LogError(source, error, context) {
     try {
-        const entry = {
+        const [entry] = globalThis.Cor3RunLog?.errorRows([{
             timestamp: new Date().toISOString(),
-            source: source,
+            source,
             message: error instanceof Error ? error.message : String(error),
             stack: error instanceof Error ? error.stack : undefined,
             context: context || undefined
-        };
-
-        const data = await Cor3CenterStore.get(COR3_ERRORS_KEY);
-        const errors = data[COR3_ERRORS_KEY] || [];
-        errors.push(entry);
-
-        // Trim oldest entries if over max
-        while (errors.length > COR3_ERRORS_MAX) {
-            errors.shift();
-        }
-
-        await Cor3CenterStore.set({ [COR3_ERRORS_KEY]: errors });
-    } catch (e) {
-        // Last resort: console only
-        console.log('[COR3 Helper] Failed to log error to storage:', e);
+        }]) ?? [];
+        if (entry) await Cor3CenterStore.appendError(entry);
+    } catch {
+        console.warn('[COR3 Relay] Error storage is unavailable.');
     }
 }
 
-/**
- * Get all stored errors.
- * @returns {Promise<Array>} Array of error entries
- */
-async function cor3GetErrors() {
-    const data = await Cor3CenterStore.get(COR3_ERRORS_KEY);
-    return data[COR3_ERRORS_KEY] || [];
-}
-
-/**
- * Clear all stored errors.
- */
+/** Clear all stored errors for the current account. */
 async function cor3ClearErrors() {
     await Cor3CenterStore.remove(COR3_ERRORS_KEY);
 }
-
-

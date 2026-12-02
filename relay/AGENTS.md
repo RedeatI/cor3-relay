@@ -17,3 +17,12 @@ Before publishing: `npm run relay:check`, `npm run relay:lint`,
 `npm run relay:test`, plus the upstream checks listed in root `AGENTS.md`.
 Update `runtime-integrity.json` only for reviewed runtime changes; do not refresh
 it to conceal a failing retained-engine regression.
+
+For a bug report, establish what the user saw and which installed version
+handled it. Trace the failure through the affected entry point. Keep the
+feature usable and preserve the user's explicit switches. Exercise the original
+failure, a healthy path and the relevant recovery boundaries, such as a lost
+acknowledgement, a still-running job or a changed document. Verify that recovery
+does not repeat a committed action. Distinguish package checks from evidence
+on the affected page. If a live check must wait, record its owner, the next
+safe opportunity and the observable result that will close it.

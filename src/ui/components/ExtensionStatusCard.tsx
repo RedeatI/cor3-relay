@@ -126,7 +126,7 @@ export function ExtensionStatusCard({
         ? '--'
         : !autoJobs?.enabled
             ? tr('Off')
-            : `${tr('Next refresh')} ${overview.autoJobs.nextRefreshAt !== null ? formatRemaining(new Date(overview.autoJobs.nextRefreshAt).toISOString(), now) : '--'} · ${tr('Last sync')} ${overview.autoJobs.lastRefreshAt !== null ? formatAge(now - overview.autoJobs.lastRefreshAt) : tr('Never')}`;
+            : `${tr('Next refresh')} ${overview.autoJobs.nextRefreshAt !== null ? formatRemaining(overview.autoJobs.nextRefreshAt, now) : '--'} · ${tr('Last sync')} ${overview.autoJobs.lastRefreshAt !== null ? formatAge(now - overview.autoJobs.lastRefreshAt) : tr('Never')}`;
 
     return (
         <section class="v2-card v2-overview-card v2-activity-panel v2-extension-status">

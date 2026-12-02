@@ -34,28 +34,39 @@ function asBoolean(value: unknown): boolean {
     return false;
 }
 
-function extractMessages(raw: unknown): unknown[] | null {
-    if (Array.isArray(raw)) return raw;
-    if (!isRecord(raw)) return null;
-    if (Array.isArray(raw.messages)) return raw.messages;
-    if (isRecord(raw.messages)) return Object.values(raw.messages);
-    if (raw.mail !== undefined) {
-        const nested = extractMessages(raw.mail);
-        if (nested) return nested;
-    }
-    if (raw.data !== undefined) {
-        const nested = extractMessages(raw.data);
-        if (nested) return nested;
+function findInMailbox<T>(raw: unknown, extract: (value: unknown) => T | null): T | null {
+    const remaining = [raw];
+    const seen = new Set<object>();
+    while (remaining.length > 0) {
+        const value = remaining.pop();
+        if (value && typeof value === 'object') {
+            if (seen.has(value)) continue;
+            seen.add(value);
+        }
+        const result = extract(value);
+        if (result !== null) return result;
+        if (isRecord(value)) {
+            if (Object.hasOwn(value, 'data')) remaining.push(value.data);
+            if (Object.hasOwn(value, 'mail')) remaining.push(value.mail);
+        }
     }
     return null;
 }
 
+function extractMessages(raw: unknown): unknown[] | null {
+    return findInMailbox(raw, (value) => {
+        if (Array.isArray(value)) return value;
+        if (!isRecord(value)) return null;
+        if (Array.isArray(value.messages)) return value.messages;
+        return isRecord(value.messages) ? Object.values(value.messages) : null;
+    });
+}
+
 function extractPendingCount(raw: unknown): number | null {
-    if (!isRecord(raw)) return null;
-    if (raw.pendingCount !== undefined) return asNumber(raw.pendingCount, -1);
-    if (raw.mail !== undefined) return extractPendingCount(raw.mail);
-    if (raw.data !== undefined) return extractPendingCount(raw.data);
-    return null;
+    return findInMailbox(raw, (value) => {
+        if (!isRecord(value) || value.pendingCount === undefined) return null;
+        return asNumber(value.pendingCount, -1);
+    });
 }
 
 function mapAttachment(raw: unknown): MailAttachment | null {

@@ -62,6 +62,7 @@ export interface JobQueueResult {
 /** Sole owner of job queue run state and cancellation. */
 export class JobQueueCoordinator {
     private readonly runs = new Map<string, JobQueueRunState>();
+    private readonly inFlight = new Set<string>();
     private readonly cancelled = new Set<string>();
     private dismisser: DismissFailedJobsFn | null = null;
 
@@ -101,6 +102,9 @@ export class JobQueueCoordinator {
     }
 
     async run(request: JobQueueRunRequest): Promise<Result<JobQueueResult, { readonly code: string; readonly message: string }>> {
+        if (this.inFlight.has(request.runId)) {
+            return { ok: false, error: { code: 'JOB_QUEUE_BUSY', message: 'This job batch is already running' } };
+        }
         const state: JobQueueRunState = {
             runId: request.runId,
             status: 'running',
@@ -111,13 +115,28 @@ export class JobQueueCoordinator {
             updatedAt: this.deps.clock.now(),
         };
         this.runs.set(request.runId, state);
-        this.deps.runLogs.add(request.runId, 'info', 'job-queue', `Queue started with ${request.jobs.length} job(s)`);
-        this.cancelled.delete(request.runId);
-        while (this.runs.size > 20) {
-            const oldest = this.runs.keys().next().value;
-            if (!oldest) break;
-            this.runs.delete(oldest);
+        this.inFlight.add(request.runId);
+        try {
+            this.deps.runLogs.add(request.runId, 'info', 'job-queue', `Queue started with ${request.jobs.length} job(s)`);
+            for (const runId of this.runs.keys()) {
+                if (this.runs.size <= 20) break;
+                if (!this.inFlight.has(runId)) this.runs.delete(runId);
+            }
+            return await this.execute(request, state);
+        } catch (error) {
+            if (state.status === 'running') {
+                state.status = 'error';
+                state.error = error instanceof Error ? error.message : String(error);
+                state.updatedAt = this.deps.clock.now();
+            }
+            throw error;
+        } finally {
+            this.cancelled.delete(request.runId);
+            this.inFlight.delete(request.runId);
         }
+    }
+
+    private async execute(request: JobQueueRunRequest, state: JobQueueRunState): Promise<Result<JobQueueResult, { readonly code: string; readonly message: string }>> {
         const serverPriority = await buildServerPriority(this.deps.snapshots);
         const completedMarketIds = new Set<string>();
         const queued = await this.deps.networkOps.enqueue({ owner: request.owner, reason: `job-queue:${request.runId}`, priority: 90 }, async () => ({
@@ -150,6 +169,10 @@ export class JobQueueCoordinator {
             return { ok: false, error: { code: queued.error.code, message: queued.error.message } };
         }
         const result = queued.value;
+        state.done = result.done.map((job) => job.id);
+        state.failed = result.failed;
+        state.status = result.stopped ? 'cancelled' : 'done';
+        state.updatedAt = this.deps.clock.now();
         for (const [index, marketId] of [...completedMarketIds].entries()) {
             await this.deps.markets.refreshCachedOptions(marketId);
             if (index < completedMarketIds.size - 1) await humanDelay(350, 700);
@@ -158,10 +181,6 @@ export class JobQueueCoordinator {
             this.deps.runLogs.add(request.runId, 'warn', 'job-queue', `${failure.job.name}: ${failure.error.code} — ${failure.error.message}`);
         }
         this.deps.runLogs.add(request.runId, 'info', 'job-queue', `Queue finished: ${result.done.length} done, ${result.failed.length} failed${result.stopped ? ' (stopped)' : ''}`);
-        state.done = result.done.map((job) => job.id);
-        state.failed = result.failed;
-        state.status = result.stopped ? 'cancelled' : 'done';
-        state.updatedAt = this.deps.clock.now();
         await this.deps.history.record(result.done, result.failed);
         const currentSettings = await this.deps.settings.get();
         if (currentSettings.autoDismissFailedJobsEnabled && !result.stopped) {
@@ -178,7 +197,6 @@ export class JobQueueCoordinator {
                 }
             }
         }
-        this.cancelled.delete(request.runId);
         return {
             ok: true,
             value: {

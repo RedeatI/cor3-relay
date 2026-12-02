@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MemoryStorageArea } from './storage-area.js';
 import { VersionedRepository } from './versioned-repository.js';
 import { z } from 'zod';
 import { SettingsRepository } from './settings-repository.js';
 import { MarketCacheStore } from './market-cache-store.js';
+import { FeatureAvailabilityStore } from './feature-availability-store.js';
+import { JobHistoryStore } from './job-history-store.js';
 import { settingsV1Schema } from '../../contracts/storage.js';
 
 const schema = z.object({ value: z.number() });
@@ -118,5 +120,45 @@ describe('SettingsRepository concurrent patches', () => {
         const stored = await repo.get();
         expect(stored.autoJobsEnabled).toBe(true);
         expect(stored.dailyHackEnabled).toBe(true);
+    });
+});
+
+describe('FeatureAvailabilityStore', () => {
+    it('preserves simultaneous changes to different flags during initialization', async () => {
+        const area = new MemoryStorageArea();
+        const reader = vi.spyOn(area, 'get');
+        const store = new FeatureAvailabilityStore(area);
+        await Promise.all([
+            store.set({ mercenaryExpedition: false }),
+            store.set({ droneExpedition: false }),
+            store.get(),
+        ]);
+        expect(reader).toHaveBeenCalledOnce();
+        expect(await new FeatureAvailabilityStore(area).get()).toMatchObject({
+            mercenaryExpedition: false, droneExpedition: false, stashExpansion: true,
+        });
+    });
+
+    it('keeps the last persisted state after an unsuccessful write and can retry', async () => {
+        const area = new MemoryStorageArea();
+        const store = new FeatureAvailabilityStore(area);
+        vi.spyOn(area, 'set').mockRejectedValueOnce(new Error('write unavailable'));
+        await expect(store.set({ stashExpansion: false })).rejects.toThrow('write unavailable');
+        await expect(store.get()).resolves.toMatchObject({ stashExpansion: true });
+        await expect(store.set({ stashExpansion: false })).resolves.toMatchObject({ stashExpansion: false });
+        await expect(new FeatureAvailabilityStore(area).get()).resolves.toMatchObject({ stashExpansion: false });
+    });
+});
+
+describe('JobHistoryStore', () => {
+    it('retains both batches written concurrently', async () => {
+        const area = new MemoryStorageArea();
+        const store = new JobHistoryStore(area);
+        const row = { name: 'Fixture', type: 'fixture', serverName: null, status: 'done', at: 1 } as const;
+        await Promise.all([
+            store.append([{ ...row, jobId: 'one' }]),
+            store.append([{ ...row, jobId: 'two' }]),
+        ]);
+        expect((await new JobHistoryStore(area).list()).map(entry => entry.jobId)).toEqual(['one', 'two']);
     });
 });

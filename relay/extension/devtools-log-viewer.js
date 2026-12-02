@@ -53,27 +53,44 @@
   var PAGE_SIZE = 1e3;
 
   // src/shared/devtools-msg-utils.js
+  const utcClock = new Intl.DateTimeFormat("en-US", { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" });
   function formatTime(isoStr) {
-    try {
-      const d = new Date(isoStr);
-      return d.toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "UTC" }) + "." + String(d.getUTCMilliseconds()).padStart(3, "0");
-    } catch (e) {
-      return "??:??:??";
-    }
+    if (/^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?$/.test(isoStr)) return isoStr;
+    const date = new Date(isoStr);
+    if (!Number.isFinite(date.getTime())) return "??:??:??";
+    return utcClock.format(date) + "." + String(date.getUTCMilliseconds()).padStart(3, "0");
   }
   function formatSize(str) {
     const len = str ? str.length : 0;
     if (len < 1024) return len + " B";
     return (len / 1024).toFixed(1) + " KB";
   }
-  function escapeHtml(str) {
-    const d = document.createElement("div");
-    d.textContent = str;
-    return d.innerHTML;
+  const knownLogLevels = new Set(["log", "info", "success", "warn", "error"]);
+  function setLogLevel(node, value) {
+    const level = typeof value === "string" && value ? value.toLowerCase() : "info";
+    node.className = "log-level " + (knownLogLevels.has(level) ? level : "info");
+    node.textContent = level.slice(0, 40).toUpperCase();
   }
-  function safeSetHtml(el, html) {
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    el.replaceChildren(...doc.body.childNodes);
+  const metadataKeys = Object.freeze({
+    Time: "devtools.meta.time", Level: "devtools.meta.level", Category: "devtools.meta.category",
+    Event: "devtools.meta.event", Action: "devtools.meta.action", Server: "devtools.meta.server", Size: "devtools.meta.size"
+  });
+  function metadata(label, value, strong = false) {
+    const node = document.createElement("span");
+    const caption = document.createElement("span");
+    const field = document.createElement(strong ? "strong" : "span");
+    setDevToolsLabel(caption, metadataKeys[label], label + ": ");
+    field.setAttribute?.("data-language-raw", "");
+    if (label === "Level") setLogLevel(field, value);
+    else field.textContent = value;
+    node.append(caption, field);
+    return node;
+  }
+  function setDevToolsLabel(node, id, fallback, values) {
+    const language = globalThis.Cor3UiLanguage;
+    if (id && language?.setMessage) language.setMessage(node, id, values);
+    else if (language?.setText) language.setText(node, fallback);
+    else node.textContent = fallback;
   }
   function stripSioPrefix(msg) {
     if (!msg || typeof msg !== "string") return msg;
@@ -104,25 +121,15 @@
     return null;
   }
   function extractAction(data) {
-    if (!data || typeof data !== "object") return "\u2014";
-    if (data.event && data.event.action) return data.event.action;
-    if (data.action) return data.action;
-    return "\u2014";
+    if (typeof data?.event?.action === "string") return data.event.action;
+    return typeof data?.action === "string" ? data.action : "\u2014";
   }
   function resolveServer(data) {
-    if (!data || typeof data !== "object") return "\u2014";
-    const action = extractAction(data);
-    if (NO_SERVER_ACTIONS.has(action)) return "\u2014";
-    if (data.serverId && SERVER_ID_MAP[data.serverId]) return SERVER_ID_MAP[data.serverId];
-    if (data.serverId) return data.serverId.substring(0, 8) + "\u2026";
-    if (data.data && data.data.serverId && SERVER_ID_MAP[data.data.serverId]) return SERVER_ID_MAP[data.data.serverId];
-    if (data.data && data.data.serverId) return data.data.serverId.substring(0, 8) + "\u2026";
-    if (data.data && data.data.currentEndpointId && SERVER_ID_MAP[data.data.currentEndpointId]) return SERVER_ID_MAP[data.data.currentEndpointId];
-    if (data.data && data.data.currentEndpointId) return data.data.currentEndpointId.substring(0, 8) + "\u2026";
-    if (data.marketId && MARKET_ID_MAP[data.marketId]) return MARKET_ID_MAP[data.marketId];
-    if (data.data && data.data.marketId && MARKET_ID_MAP[data.data.marketId]) return MARKET_ID_MAP[data.data.marketId];
-    if (data.data && data.data.market && data.data.market.id && MARKET_ID_MAP[data.data.market.id]) return MARKET_ID_MAP[data.data.market.id];
-    return "\u2014";
+    if (!data || typeof data !== "object" || NO_SERVER_ACTIONS.has(extractAction(data))) return "\u2014";
+    const server = [data.serverId, data.data?.serverId, data.data?.currentEndpointId].find(id => typeof id === "string" && id);
+    if (server) return Object.hasOwn(SERVER_ID_MAP, server) ? SERVER_ID_MAP[server] : server.slice(0, 8) + "\u2026";
+    const market = [data.marketId, data.data?.marketId, data.data?.market?.id].find(id => typeof id === "string" && Object.hasOwn(MARKET_ID_MAP, id));
+    return market ? MARKET_ID_MAP[market] : "\u2014";
   }
   function tryPrettyPrint(raw) {
     if (!raw) return "";
@@ -290,13 +297,13 @@
     detailSearchMatches = [];
     detailSearchCurrent = -1;
     detailSearchQuery = "";
-    if (_detailSearchCount) _detailSearchCount.textContent = "";
+    if (_detailSearchCount) setDevToolsLabel(_detailSearchCount, null, "");
   }
   function performDetailSearch(query) {
     detailSearchQuery = query;
     detailSearchMatches = [];
     detailSearchCurrent = -1;
-    _detailSearchCount.textContent = "";
+    setDevToolsLabel(_detailSearchCount, null, "");
     if (!query) return;
     if (_getDetailFormat() === "tree") {
       performTreeSearch(query);
@@ -313,7 +320,7 @@
       idx = found + 1;
     }
     if (detailSearchMatches.length === 0) {
-      _detailSearchCount.textContent = "0 matches";
+      setDevToolsLabel(_detailSearchCount, "devtools.match.none", "0 matches");
       return;
     }
     detailSearchCurrent = 0;
@@ -330,7 +337,7 @@
       }
     });
     if (detailSearchMatches.length === 0) {
-      _detailSearchCount.textContent = "0 matches";
+      setDevToolsLabel(_detailSearchCount, "devtools.match.none", "0 matches");
       return;
     }
     detailSearchCurrent = 0;
@@ -357,7 +364,8 @@
     }
     m.node.style.background = "#f9e2af33";
     m.node.scrollIntoView({ block: "center", behavior: "smooth" });
-    _detailSearchCount.textContent = `${detailSearchCurrent + 1}/${detailSearchMatches.length}`;
+    const index = detailSearchCurrent + 1, count = detailSearchMatches.length;
+    setDevToolsLabel(_detailSearchCount, "devtools.match.position", `${index}/${count}`, { index, count });
   }
   function highlightDetailMatches() {
     if (detailSearchMatches.length === 0) return;
@@ -380,7 +388,8 @@
       fragment.appendChild(document.createTextNode(text.substring(lastEnd)));
     }
     _detailBody.replaceChildren(fragment);
-    _detailSearchCount.textContent = `${detailSearchCurrent + 1}/${detailSearchMatches.length}`;
+    const index = detailSearchCurrent + 1, count = detailSearchMatches.length;
+    setDevToolsLabel(_detailSearchCount, "devtools.match.position", `${index}/${count}`, { index, count });
     const current = document.getElementById("currentSearchMatch");
     if (current) current.scrollIntoView({ block: "center", behavior: "smooth" });
   }
@@ -408,6 +417,7 @@
   };
   var allMessages = [];
   var filteredMessages = [];
+  let networkRowSummaries = new WeakMap();
   var selectedIndex = -1;
   var detailFormat = "pretty";
   var selectedRawMessage = "";
@@ -463,127 +473,63 @@
     }
     return null;
   }
+  const categoryKey = Object.freeze({
+    "auto-jobs": "autoJobSolverLogs", "auto-valuable": "autoValuableSellerLogs", "error-logs": "extensionErrors",
+    "page-console": "pageConsoleLogs", "ext-console": "extensionConsoleLogs"
+  });
+  function emptyImport() {
+    return {wsLogs: [], autoJobSolverLogs: [], autoValuableSellerLogs: [], extensionErrors: [], pageConsoleLogs: [], extensionConsoleLogs: []};
+  }
   function parseJsonExport(data) {
-    const result = {
-      wsLogs: [],
-      autoJobSolverLogs: [],
-      autoValuableSellerLogs: [],
-      extensionErrors: [],
-      pageConsoleLogs: [],
-      extensionConsoleLogs: []
-    };
-    if (data.wsLogs || data.autoJobSolverLogs || data.autoValuableSellerLogs || data.extensionErrors || data.pageConsoleLogs || data.extensionConsoleLogs) {
-      if (Array.isArray(data.wsLogs)) {
-        result.wsLogs = data.wsLogs.map((e) => ({
-          timestamp: e.timestamp,
-          direction: e.direction || "received",
-          message: e.message || e.raw || ""
-        }));
+    const result = emptyImport();
+    const rows = Cor3RunLog.diagnosticRows;
+    if (Array.isArray(data)) {
+      const grouped = {};
+      for (const row of data.slice(-20000)) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+        const key = row.direction === "sent" || row.direction === "received" ? "wsLogs" :
+          (typeof row.category === "string" && Object.hasOwn(categoryKey, row.category) ? categoryKey[row.category] : "autoJobSolverLogs");
+        (grouped[key] ??= []).push(row);
       }
-      if (Array.isArray(data.autoJobSolverLogs)) {
-        result.autoJobSolverLogs = data.autoJobSolverLogs.map((e) => ({
-          timestamp: e.timestamp,
-          level: e.level || "info",
-          message: e.message || e.args || "",
-          category: "auto-jobs"
-        }));
-      }
-      if (Array.isArray(data.autoValuableSellerLogs)) {
-        result.autoValuableSellerLogs = data.autoValuableSellerLogs.map((e) => ({
-          timestamp: e.timestamp,
-          level: e.level || "info",
-          message: e.message || e.args || "",
-          category: "auto-valuable"
-        }));
-      }
-      if (Array.isArray(data.extensionErrors)) {
-        result.extensionErrors = data.extensionErrors.map((e) => ({
-          timestamp: e.timestamp || e.ts,
-          level: "error",
-          message: (e.source ? "[" + e.source + "] " : "") + (e.message || e.msg || ""),
-          category: "error-logs"
-        }));
-      }
-      if (Array.isArray(data.pageConsoleLogs)) {
-        result.pageConsoleLogs = data.pageConsoleLogs.map((e) => ({
-          timestamp: e.timestamp,
-          level: e.level || "log",
-          message: e.args || e.message || "",
-          category: "page-console"
-        }));
-      }
-      if (Array.isArray(data.extensionConsoleLogs)) {
-        result.extensionConsoleLogs = data.extensionConsoleLogs.map((e) => ({
-          timestamp: e.timestamp,
-          level: e.level || "log",
-          message: "[" + (e.source || "unknown") + "] " + (e.args || e.message || ""),
-          category: "ext-console"
-        }));
-      }
+      for (const [key, group] of Object.entries(grouped)) result[key] = rows(group, {network: key === "wsLogs", limit: 20000});
       return result;
     }
-    if (Array.isArray(data)) {
-      const sample = data[0];
-      if (!sample) return result;
-      if (sample.direction !== void 0 && sample.raw !== void 0) {
-        result.wsLogs = data.map((e) => ({
-          timestamp: e.timestamp,
-          direction: e.direction || "received",
-          message: e.raw || e.message || ""
-        }));
-      } else if (sample.level !== void 0 || sample.category !== void 0) {
-        const cat = sample.category || "auto-jobs";
-        const key = cat === "auto-valuable" ? "autoValuableSellerLogs" : cat === "error-logs" ? "extensionErrors" : cat === "page-console" ? "pageConsoleLogs" : cat === "ext-console" ? "extensionConsoleLogs" : "autoJobSolverLogs";
-        result[key] = data.map((e) => ({
-          timestamp: e.timestamp,
-          level: e.level || "info",
-          message: e.message || "",
-          category: cat
-        }));
-      }
-      return result;
+    result.wsLogs = rows(data.wsLogs, {network: true, limit: 20000});
+    for (const [category, key] of Object.entries(categoryKey)) {
+      result[key] = rows(data[key], {limit: 20000}).map(row => ({
+        ...row,
+        category,
+        message: (row.source ? "[" + row.source + "] " : "") + row.message
+      }));
     }
     return result;
   }
+  function tableCells(line) {
+    const cells = [];
+    let cell = "";
+    const row = line.trim().slice(1).replace(/\|$/, "");
+    for (let i = 0; i < row.length; i++) {
+      if (row[i] === "\\" && (row[i + 1] === "\\" || row[i + 1] === "|")) cell += row[++i];
+      else if (row[i] === "|") { cells.push(cell.trim()); cell = ""; }
+      else cell += row[i];
+    }
+    cells.push(cell.trim());
+    return cells;
+  }
   function parseMdExport(text) {
-    const result = {
-      wsLogs: [],
-      autoJobSolverLogs: [],
-      autoValuableSellerLogs: [],
-      extensionErrors: [],
-      pageConsoleLogs: [],
-      extensionConsoleLogs: []
-    };
-    const lines = text.split("\n").filter((l) => l.trim().startsWith("|"));
+    const result = emptyImport();
+    const lines = text.split("\n").filter(line => line.trim().startsWith("|"));
     if (lines.length < 3) return result;
-    const headerLine = lines[0];
-    const headerCells = headerLine.split("|").map((c) => c.trim()).filter((c) => c);
-    const isWsFormat = headerCells.some((h) => h === "Dir");
-    const dataLines = lines.slice(2);
+    const isWsFormat = tableCells(lines[0]).includes("Dir");
+    const rows = lines.slice(Math.max(2, lines.length - 20000)).map(tableCells).filter(cells => cells.length >= 3);
     if (isWsFormat) {
-      for (const line of dataLines) {
-        const cells = line.split("|").map((c) => c.trim()).filter((c) => c);
-        if (cells.length < 3) continue;
-        const dir = cells[0] === "\u25B2" ? "sent" : "received";
-        const timeStr = cells[1] || "";
-        const raw = cells.length >= 7 ? (cells[5] || "").replace(/\\\|/g, "|") : "";
-        result.wsLogs.push({
-          timestamp: timeStr,
-          direction: dir,
-          message: raw
-        });
-      }
+      result.wsLogs = Cor3RunLog.diagnosticRows(rows.map(cells => ({
+        timestamp: cells[1], direction: cells[0] === "\u25B2" ? "sent" : "received", message: cells[5]
+      })), {network: true, limit: 20000});
     } else {
-      for (const line of dataLines) {
-        const cells = line.split("|").map((c) => c.trim()).filter((c) => c);
-        if (cells.length < 3) continue;
-        result.autoJobSolverLogs.push({
-          timestamp: cells[0] || "",
-          level: (cells[1] || "info").toLowerCase(),
-          message: (cells[2] || "").replace(/\\\|/g, "|"),
-          category: "auto-jobs"
-        });
-      }
+      result.autoJobSolverLogs = Cor3RunLog.diagnosticRows(rows.map(cells => ({
+        timestamp: cells[0], level: cells[1]?.toLowerCase(), message: cells[2], category: "auto-jobs"
+      })), {limit: 20000});
     }
     return result;
   }
@@ -612,31 +558,47 @@
     pageSelector.value = String(currentPage);
     const start = currentPage * PAGE_SIZE;
     allMessages = catData.slice(start, start + PAGE_SIZE);
-    applyFilters();
+    networkRowSummaries = new WeakMap();
+    applyFilters(true);
   }
-  function applyFilters() {
+  function networkRowSummary(row) {
+    let summary = networkRowSummaries.get(row);
+    if (summary) return summary;
+    const { event } = parseEvent(row.message);
+    const data = parseMsgData(row.message);
+    summary = {
+      event,
+      action: data ? extractAction(data) : null,
+      server: data ? resolveServer(data) : null,
+      preview: data ? JSON.stringify(data) : (row.message || "")
+    };
+    if (summary.preview.length > 200) summary.preview = summary.preview.slice(0, 200) + "\u2026";
+    networkRowSummaries.set(row, summary);
+    return summary;
+  }
+  function applyFilters(forceRender = false) {
+    const selection = filteredMessages[selectedIndex];
     const search = searchInput.value.toLowerCase().trim();
     const showSent = filterSent.checked;
     const showReceived = filterReceived.checked;
-    if (isLogCategory()) {
-      filteredMessages = allMessages.filter((m) => {
-        if (search && !(m.message || "").toLowerCase().includes(search)) return false;
-        return true;
-      });
-    } else {
-      filteredMessages = allMessages.filter((m) => {
-        if (m.direction === "sent" && !showSent) return false;
-        if (m.direction === "received" && !showReceived) return false;
-        if (search) {
-          const parsed = parseEvent(m.message);
-          const msgData = parseMsgData(m.message);
-          const action = msgData ? extractAction(msgData) : "";
-          const server = msgData ? resolveServer(msgData) : "";
-          const haystack = (parsed.event + " " + action + " " + server + " " + (m.message || "")).toLowerCase();
-          if (!haystack.includes(search)) return false;
-        }
-        return true;
-      });
+    const logMode = isLogCategory();
+    const matches = allMessages.filter((m) => {
+      if (logMode) return !search || (m.message || "").toLowerCase().includes(search);
+      if (m.direction === "sent" && !showSent) return false;
+      if (m.direction === "received" && !showReceived) return false;
+      if (!search) return true;
+      const summary = networkRowSummary(m);
+      const searchText = summary.searchText ??
+        `${summary.event} ${summary.action ?? ""} ${summary.server ?? ""} ${m.message || ""}`.toLowerCase();
+      // Keep large imported payloads searchable without retaining a second full copy.
+      if (searchText.length <= 2048) summary.searchText = searchText;
+      return searchText.includes(search);
+    });
+    if (!forceRender && matches.length === filteredMessages.length && matches.every((m, i) => m === filteredMessages[i])) return;
+    filteredMessages = matches;
+    if (selection) {
+      selectedIndex = filteredMessages.indexOf(selection);
+      if (selectedIndex < 0) closeDetail();
     }
     renderList();
     updateStats();
@@ -656,13 +618,14 @@
         const row = document.createElement("div");
         row.className = "log-row" + (i === selectedIndex ? " selected" : "");
         row.dataset.index = i;
+        row.setAttribute("data-language-raw", "");
         const time = document.createElement("span");
         time.className = "msg-time";
         time.textContent = formatTime(m.timestamp);
+        time.setAttribute("data-language-raw", "");
         row.appendChild(time);
         const lvl = document.createElement("span");
-        lvl.className = "log-level " + (m.level || "info");
-        lvl.textContent = (m.level || "info").toUpperCase();
+        setLogLevel(lvl, m.level);
         row.appendChild(lvl);
         const msg = document.createElement("span");
         msg.className = "log-message";
@@ -675,10 +638,9 @@
     } else {
       for (let i = 0; i < filteredMessages.length; i++) {
         const m = filteredMessages[i];
-        const parsed = parseEvent(m.message);
-        const msgData = parseMsgData(m.message);
-        const action = msgData ? extractAction(msgData) : "\u2014";
-        const server = msgData ? resolveServer(msgData) : "\u2014";
+        const summary = networkRowSummary(m);
+        const action = summary.action ?? "\u2014";
+        const server = summary.server ?? "\u2014";
         const row = document.createElement("div");
         row.className = "msg-row" + (i === selectedIndex ? " selected" : "");
         row.dataset.index = i;
@@ -686,45 +648,41 @@
         dir.className = "msg-dir " + m.direction;
         dir.textContent = m.direction === "sent" ? "\u25B2" : "\u25BC";
         dir.title = m.direction;
+        dir.setAttribute("data-i18n-title-key", m.direction === "sent" ? "devtools.sent" : "devtools.received");
         row.appendChild(dir);
         const time = document.createElement("span");
         time.className = "msg-time";
         time.textContent = formatTime(m.timestamp);
+        time.setAttribute("data-language-raw", "");
         row.appendChild(time);
         const evt = document.createElement("span");
         evt.className = "msg-event";
-        evt.textContent = parsed.event;
-        evt.title = parsed.event;
+        evt.textContent = summary.event;
+        evt.title = summary.event;
+        evt.setAttribute("data-language-raw", "");
         row.appendChild(evt);
         const act = document.createElement("span");
         act.className = "msg-action";
         act.textContent = action;
         act.title = action;
+        act.setAttribute("data-language-raw", "");
         row.appendChild(act);
         const srv = document.createElement("span");
         srv.className = "msg-server";
         srv.textContent = server;
         srv.title = server;
+        srv.setAttribute("data-language-raw", "");
         row.appendChild(srv);
         const preview = document.createElement("span");
         preview.className = "msg-preview";
-        let previewText = "";
-        if (msgData) {
-          try {
-            previewText = JSON.stringify(msgData);
-          } catch (e) {
-            previewText = m.message || "";
-          }
-        } else {
-          previewText = m.message || "";
-        }
-        if (previewText.length > 200) previewText = previewText.substring(0, 200) + "\u2026";
-        preview.textContent = previewText;
-        preview.title = previewText;
+        preview.textContent = summary.preview;
+        preview.title = summary.preview;
+        preview.setAttribute("data-language-raw", "");
         row.appendChild(preview);
         const size = document.createElement("span");
         size.className = "msg-size";
         size.textContent = formatSize(m.message);
+        size.setAttribute("data-language-raw", "");
         row.appendChild(size);
         row.addEventListener("click", () => selectMessage(i));
         fragment.appendChild(row);
@@ -740,16 +698,19 @@
     rows.forEach((r, i) => r.classList.toggle("selected", i === index));
     detailPanel.classList.add("open");
     if (isLogCategory()) {
-      safeSetHtml(detailMeta, `<span>Time: ${formatTime(m.timestamp)}</span><span>Level: <strong class="log-level ${m.level || "info"}">${(m.level || "info").toUpperCase()}</strong></span><span>Category: <strong>${escapeHtml(m.category || currentCategory)}</strong></span>`);
+      detailMeta.replaceChildren(metadata("Time", formatTime(m.timestamp)), metadata("Level", m.level, true),
+        metadata("Category", m.category || currentCategory, true));
       selectedRawMessage = m.message || "";
     } else {
-      const parsed = parseEvent(m.message);
-      const msgData = parseMsgData(m.message);
-      const action = msgData ? extractAction(msgData) : "\u2014";
-      const server = msgData ? resolveServer(msgData) : "\u2014";
+      const summary = networkRowSummary(m);
       const dirClass = m.direction === "sent" ? "dir-sent" : "dir-received";
-      const dirLabel = m.direction === "sent" ? "\u25B2 SENT" : "\u25BC RECEIVED";
-      safeSetHtml(detailMeta, `<span class="${dirClass}">${dirLabel}</span><span>Time: ${formatTime(m.timestamp)}</span><span>Event: <strong>${escapeHtml(parsed.event)}</strong></span><span>Action: <strong>${escapeHtml(action)}</strong></span><span>Server: <strong>${escapeHtml(server)}</strong></span><span>Size: ${formatSize(m.message)}</span>`);
+      const sent = m.direction === "sent";
+      const direction = document.createElement("span");
+      direction.className = dirClass;
+      setDevToolsLabel(direction, sent ? "devtools.detail.sent" : "devtools.detail.received", sent ? "\u25B2 SENT" : "\u25BC RECEIVED");
+      detailMeta.replaceChildren(direction, metadata("Time", formatTime(m.timestamp)),
+        metadata("Event", summary.event, true), metadata("Action", summary.action ?? "\u2014", true),
+        metadata("Server", summary.server ?? "\u2014", true), metadata("Size", formatSize(m.message)));
       selectedRawMessage = m.message;
     }
     renderDetailBody();
@@ -776,11 +737,12 @@
   }
   function updateStats() {
     if (isLogCategory()) {
-      statsLabel.textContent = `(${filteredMessages.length} entries)`;
+      const count = filteredMessages.length;
+      setDevToolsLabel(statsLabel, "devtools.entries.count", `(${count} entries)`, { count });
     } else {
       const sent = filteredMessages.filter((m) => m.direction === "sent").length;
       const recv = filteredMessages.filter((m) => m.direction === "received").length;
-      statsLabel.textContent = `(\u25B2${sent} \u25BC${recv})`;
+      setDevToolsLabel(statsLabel, "devtools.wire.count", `(\u25B2${sent} \u25BC${recv})`, { sent, received: recv });
     }
   }
   function autoSelectCategory() {
@@ -801,15 +763,23 @@
       }
     }
   }
+  let importSerial = 0;
   btnImport.addEventListener("click", () => importFileInput.click());
   importFileInput.addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const serial = ++importSerial;
+    importFileInput.value = "";
+    if (file.size > 20 * 1024 * 1024) {
+      alert(globalThis.Cor3UiLanguage?.message?.("devtools.import.tooLarge") ?? "This log file exceeds 20 MB.");
+      return;
+    }
     try {
       const text = await file.text();
+      if (serial !== importSerial) return;
       const parsed = detectAndParse(text);
       if (!parsed) {
-        alert("Could not parse the imported file. Supported formats: JSON (Export or Copy-All-Logs), MD table, Discord clipboard format.");
+        alert(globalThis.Cor3UiLanguage?.message?.("devtools.import.invalid") ?? "Could not parse the imported file. Supported formats: JSON (Export or Copy-All-Logs), MD table, Discord clipboard format.");
         return;
       }
       importedData = parsed;
@@ -820,10 +790,9 @@
       filterSent.parentElement.style.display = logMode ? "none" : "";
       filterReceived.parentElement.style.display = logMode ? "none" : "";
       loadImportedData();
-    } catch (err) {
-      alert("Error reading file: " + err.message);
+    } catch {
+      if (serial === importSerial) alert(globalThis.Cor3UiLanguage?.message?.("devtools.import.unreadable") ?? "The log file could not be read.");
     }
-    importFileInput.value = "";
   });
   categorySelect.addEventListener("change", () => {
     currentCategory = categorySelect.value;
@@ -840,9 +809,9 @@
     currentPage = parseInt(pageSelector.value) || 0;
     loadImportedData();
   });
-  searchInput.addEventListener("input", applyFilters);
-  filterSent.addEventListener("change", applyFilters);
-  filterReceived.addEventListener("change", applyFilters);
+  searchInput.addEventListener("input", () => applyFilters());
+  filterSent.addEventListener("change", () => applyFilters());
+  filterReceived.addEventListener("change", () => applyFilters());
   detailClose.addEventListener("click", closeDetail);
   detailFormatSelect.addEventListener("change", () => {
     detailFormat = detailFormatSelect.value;

@@ -25,6 +25,45 @@ selection, automatic market batches, missed-refresh catch-up, and bounded logs.
 Runtime checksums in `relay/runtime-integrity.json` describe this public snapshot.
 They are an integrity record, not a signature or proof of live game success.
 
+## Packaged extension surfaces
+
+Relay exposes page-loaded resources to the two game origins and exposes only
+the relevant frame script to the puzzle service origin. The DevTools log
+viewer is opened from an extension page. It has no public web entrypoint.
+Extension pages load packaged scripts, reject embedded objects and ignore
+changes to their base URL. The package check resolves manifest and HTML
+entrypoints against the reviewed runtime inventory.
+
+When browser-native document metadata is available, background checks apply
+it alongside the Relay account and document proof. Follow-up requests target
+that browser document. Browsers that omit the metadata use the existing
+top-frame and page proof. Legacy popup messages are limited to the active
+toolbar context for the current binding. Runtime and account console logs
+use the same credential redactor before display or delivery to subscribers.
+
+The toolbar enables the native side-panel button after resolving its own normal
+browser window. The trusted click calls the browser API directly while the user
+gesture is active. The native sidebar loads the same extension page with the
+side-panel layout and independently verifies the existing window and account
+binding before admitting game operations.
+
+## Expedition roster transport outcome
+
+A remote roster-only read or a standalone market read can release its own
+lease when the page transport confirms that the queued endpoint request was
+never sent. This closes the read listeners and pending flag and reports a
+transport failure. The same confirmation ends an independent drone options
+read. The read coordinator decides when to try again. When an endpoint change
+remains uncertain, its lease awaits the correlated acknowledgement or the
+established recovery path. An uncertain drone options read still uses its own
+read timeout.
+
+An automatic mercenary launch with a positive reserve checks the verified
+post-payment balance while selecting a quote and again at the transport
+boundary. A configure or endpoint timeout with explicit proof that dispatch
+was never sent can schedule one earlier complete-list check per normal
+interval. Recovery keeps the spending hold until the current list is verified.
+
 ## Daily run ownership
 
 The account store serializes Daily lock acquisition, release and schedule
@@ -33,6 +72,27 @@ the preceding document in its tab. A lock from another tab remains until the
 browser verifies the tab has closed or the lease expires. Legacy locks without
 document metadata keep the original lease. A disabled Daily setting suppresses
 wakeup writes and cancels the stored schedule.
+
+## C3 market and drone views
+
+C3 reads level, progress, XP target and the locked or max flags from the
+account's compact market summary. An older compact cache without those fields
+can derive them from the stored market payload without a migration write or
+another game request. Missing fields remain unknown.
+
+The separate drone construction pane and its snapshot relay were retired.
+Drone expedition data continues to use its own cache and settings.
+
+The toolbar market details optionally project resource fit using fresh loadout
+data from the already-bound account. The projection is read-only and can show
+unknown values when a catalog or usage field is missing. A C3 preset suggestion
+runs the existing optimizer only after a user selects a supported role. Its work
+is bounded, uses only the verified local loadout, and returns display steps.
+The Status feed sorts
+and filters its existing scoped events locally. A transient read can retain a
+previous verified cache or set of preferences for the same document, visibly
+marked stale. The queue requires the latest successful read, and a binding loss
+or document change clears the retained projection.
 
 ## Automatic market triggers
 
@@ -56,6 +116,13 @@ remain eligible. If every path is ruled out for missing software, the batch
 records that reason and skips the job.
 When the batch still holds an expired endpoint lease, the panel shows this
 state and waits for completion acknowledgement before allowing another batch.
+An account's recent job tracker remains historical even when the previous
+document's batch flag is reconciled. Incomplete rows in history or a finished
+batch are shown as unconfirmed. Only the current scoped queue and batch decide
+whether execution is active or a new batch may be admitted. Existing market
+coverage and game results are kept. The recovery monitor still requires a
+current stall with fresh proof, and the next document logs the cause of a
+Relay-initiated reload once.
 
 ## Terminal puzzle support lists
 
@@ -164,6 +231,18 @@ long background operation, sleep recovery, or account progression.
 
 Startup and automatic panel reads request the mercenary roster and location configuration. A price quote is only requested by a caller that needs one. A roster result cannot stand in for a launch quote. The browser schedules transport and UI waits with positive-delay timers; a resumed tab checks the existing packet expiry and generation before sending. No timer catch-up replays an expired command.
 
+The startup reader keeps the remaining delay when the wall clock moves
+backwards. Opening the toolbar retries temporary proof transport failures for
+the same window. Its post-read proof compares the complete binding, and
+closing the toolbar cancels outstanding proof timers. Queue updates in C3
+update the current batch and executor state while retaining the settings and
+history from the verified view.
+
+Toolbar expedition archive labels, locations and loot names render as text.
+Their images use the existing game asset URL policy. When the outcome is
+absent or unknown, the archive shows an unconfirmed result. Cached search
+logs display text and line breaks without adopting markup from the cache.
+
 ## Relay 2.3.0 background lifetime
 
 A refresh owns its listener until its ticket is released. Cancellation removes
@@ -189,6 +268,431 @@ The last connection recovery is kept in tab session storage and enforces a
 ten-minute interval between connection reloads across documents. Routine
 idle and read recovery keep their existing limits.
 
+The Data Partition calibration window uses the same three-minute observation
+and connection cooldown while showing only its connection message. A visible
+play surface, another timed window, active work or a pending operation that
+the page cannot safely recreate keeps the tab open. A refresh returns to the
+current game page. Calibration attempts and payments remain user-initiated.
+
 The ICE Wall solver observes rendered board changes and the round counter.
 Timers remain a fallback for deadlines. The solver confirms a round advance
 before progressing and does not replay clicks when the outcome is unknown.
+
+Standalone market reads with a confirmed expired lease use the existing
+three-minute recovery check and page reload permission. Active batches and
+uncertain writes retain their leases. Mercenary dispatch ignores explicit
+`FAILED` and `EXPIRED` rows when checking slot occupancy. Completed rows
+remain subject to the existing claim flow, and unknown rows hold the slot.
+
+Automatic drone dispatch requires a positive durability reading. A durability refusal from the game suspends launches for that drone and document until its condition changes. Claiming rewards and the configured repair path remain available. Reading unchanged options does not acknowledge a pending launch or repair.
+
+## Runtime entry points and read boundaries
+
+The source manifest in `relay/extension/manifest.json` defines the public
+background worker, content script worlds, toolbar popup, side panel and
+DevTools entry points. The public build adds the browser label to the same
+manifest and toolbar footer. The build and package audit use the same manifest
+loader. The TypeScript reference under `src/` still builds independently.
+
+The account and storage bridge admits the current document before returning
+data. Concurrent storage notifications share an outstanding scope proof only
+within the same document context. A completed proof is never reused for a
+later notification, and each subscriber keeps an independent change payload.
+
+C3 uses a document-scoped cache for large read fields. One request combines
+lightweight settings and timestamps with missing fields. Storage events and
+changed timestamps invalidate only their dependent fields. If a relevant
+change arrives during a read, C3 makes at most one targeted follow-up, and
+does not cache a value invalidated during that follow-up. The inventory
+projection depends on loadout data and is cleared on document changes.
+
+## Passive UI reads and rendering in Relay 2.3.26
+
+| Layer | Responsibility |
+| --- | --- |
+| Account-scoped store | The existing admission guard owns account and document proof. Legacy market summary hydration shares work by market within that binding generation. A request for both the full record and its summary derives missing reputation from the same read. A changed market invalidates its own fallback. |
+| C3 Tasks, Operations and Status | Open views do periodic full reads while visible. Foreground restoration rechecks the current scope and data before enabling controls. Explicit reads can still be requested, and the launcher keeps its lightweight status snapshot. The game DOM observer is attached while C3 is open so new timed overlays can close it. |
+| View and clock rendering | C3 updates market rows in place. The toolbar runs a shared visual clock for visible sections and updates the warehouse countdown in place. Daily status and rewards are read together, with cache notifications and request ordering determining which values can be shown. |
+| Language | Mutation delivery coalesces duplicate work on the owned tree and skips detached nodes. Browser history keeps the language observer alive when the document is cached. Restoration rechecks one stored preference, and a newer preference event takes precedence over the read. |
+
+The UI read lifecycle uses Page Visibility and actual document transitions. Its
+performance counters count local storage replies, UI reads, DOM visits and
+replacements in controlled fixtures. The language history check also exercises
+real browser history caching on loopback pages.
+
+## Passive UI scheduling in Relay 2.3.27
+
+The C3 Status view renders page preferences and account cache independently as
+replies arrive. Each reply checks the current document, account and open view
+before rendering. An open Status view starts its read when it is visible.
+
+The browser language control keeps one verified write active and replaces any
+pending choice with the latest selection. An older confirmation cannot replace
+a newer storage event. The offline log viewer reuses sanitized summaries for the
+current page. A filter that matches the same rows preserves the list and the
+selected row. Large payloads remain searchable with bounded summary storage.
+
+The toolbar reads the saved expedition warning at open and on return to the
+foreground. It uses scoped storage notifications between reads and shares the
+visible countdown clock. The gameplay page owns the persisted warning. The
+toolbar only updates its presentation.
+
+## Expedition goals and loadout presets in Relay 2.3.28
+
+C3 saves an optional goal in each account's existing mercenary and drone
+settings. Automatic selection can rank eligible options by quoted duration,
+risk or cost. It uses the existing order for ties and when fewer than two
+candidates report the selected metric. Mercenary costs are explicit quoted
+totals. Drone ranking uses current battery, mission duration and recorded
+location risk. The available inputs do not establish expected Renown or
+Reliability. The goals do not enable dispatch; the existing toggles,
+eligibility, budget checks and confirmation paths still apply.
+
+C3 stores named loadouts in the same bound account namespace. A preset holds
+equipment identifiers, and its preview uses the current inventory to show the
+exact changes. The planner checks available hardware, software requirements
+and the power of each intermediate hardware configuration. Apply rechecks
+the plan with a fresh loadout and uses one equipment queue ticket. Each
+confirmed step precedes the next, and an uncertain step ends the remaining
+sequence. A separate command can restore the loadout captured before a
+switch using the same preview, preflight and confirmation rules.
+
+The C3 loadout suggestion uses a verified recent inventory and explicit
+role metadata on equipment owned by the account. The existing calculator
+compares up to 4,096 hardware and ability combinations on an explicit click.
+The result shows the calculated power and equipment differences. It neither
+changes the account's presets nor dispatches equipment or network commands.
+An inventory revision, read error or pending equipment change also retires the
+previous recommendation, even when its displayed timestamp has not changed.
+The panel carries the revision read with its data. A later notification cannot
+make an earlier inventory eligible for a suggestion.
+
+## Runtime audit changes in Relay 2.3.29
+
+C3 saves only the expedition form fields the user changed. A temporarily absent
+roster entry keeps its saved identifier until the user selects a replacement.
+A goal-only save reads the settings without loading the roster and destinations.
+Expedition ranking reads each eligible quote once. Under a confirmed battery
+reading, an unknown battery cost cannot qualify as a zero-cost mission.
+
+Preset application uses equipped-only checks when waiting for a receipt. A
+scoped loadout notification prompts another read, and a slower fallback still
+runs when events are absent. A late observation can settle a stopped step, without
+replaying or continuing the preset. Changing the restore point invalidates its
+preview even when the current loadout is unchanged.
+
+Toolbar refreshes share one wait for a scoped expedition-cache update. The prior
+list and timestamp survive uncertainty. A cached queue is idle only when its
+fields explicitly show a settled state. Returning through browser history
+requires a new verification of the panel's original binding.
+
+Diagnostics retain a batch on confirmed IndexedDB abort. Live follows committed
+record IDs, which advance even when wall time changes. Historical ordering still
+uses timestamps. The public package preflight checks optional as well as required
+permissions and keeps the worker's imported code outside web-accessible resources.
+
+## C3 artwork and visual hierarchy in Relay 2.3.30
+
+The C3 shell loads one local WebP through the extension runtime, from the same
+game origins that can access the faction icons. The image is decorative and
+applied only to an open, standard-height shell. Compact and forced-colors views
+use the plain header. The Tasks, Operations and Status visuals are owned by
+their existing shadow roots. Focus, dragging and the command paths retain their
+existing entry points.
+
+## Preference and diagnostics boundaries
+
+When an older profile has no migration marker, an existing Daily or market
+preference keeps its saved value. An account's first ownership record is written
+serially, and a page preference can only be saved while the same document
+identity still holds after its initial read.
+
+The toolbar expedition configuration coalesces bursts of cache changes and
+reuses options when their values and labels match. Toolbar and page diagnostics
+allow one request to be in flight per open view and discard results from an
+older view. Polling waits for visibility and stops when the view is disposed.
+The quote reader uses a bounded traversal and accepts an explicit total from
+an own field before a configured budget can be satisfied.
+
+Legacy error entries go through one redaction routine for storage, subscriptions
+and export. The background serializes appends through the existing scoped
+storage guard, and the main error log retains at most 200 bounded entries.
+Language changes walk only the changed local attribute during an attribute
+mutation. Full translation walks still occur when the selected language changes.
+
+## Historical diagnostics and package preflight
+
+DevTools and toolbar export normalize historical diagnostics before display or
+copy. Redaction recognizes structured session fields and credential header
+pairs. Imports and exports have size limits. A stale history result cannot
+replace the selected view, and live cursor paging uses the timestamp and the
+record's primary key so equal timestamps retain their ordering.
+
+A packaged build verifies generated content and public inputs before replacing
+old output. Every existing segment of the output directory must resolve to its
+expected repository-local path, with Windows junctions and symlinks rejected
+before recursive removal. The CLI audit can additionally parse every runtime
+script, while the package preflight shares the integrity and release-input checks.
+
+A child document proof has its own deadline and revocation cancellation. A
+malformed read-only roster response settles the attempt as partial and drops
+its listeners. The market clock uses the live settings gate after saving its
+snapshot, and an invalid Daily alarm due time clears the matching alarm.
+
+## Retained engine acknowledgements and settings
+
+The content bridge treats in-page engine activation messages as hints. It
+checks the current origin and lifecycle, then confirms the saved preference
+before loading an already enabled engine. The hints cannot write preferences.
+Solver diagnostics are bounded and normalized on receipt and again at the
+storage boundary, including records from the retained child-frame bridge.
+
+A retained engine clears its one-shot observers when it completes or exits
+early. Endpoint and loadout reads distinguish a confirmed state from a timed-out
+request. The existing workflows leave uncertain outcomes for inspection and keep
+a failed follow-up refresh separate from a completed task. Daily checks confirm
+a submission's outcome through an explicit result or a scoped claim read.
+
+The retained sale flow submits only download IDs originally checked in the
+popup. Newly downloaded items have no reliable selection acknowledgement and
+remain available for review. An unknown sale result stops subsequent sales
+during that run, since an uncorrelated late acknowledgement could otherwise be
+treated as the next item's result.
+
+The separate TypeScript reference build rejects linked output directories before
+removal. Its tab-bound reads reuse only requests from the same tab, and UI
+callbacks scope delayed results to the current item, run, or snapshot.
+
+## Market and status receipt attribution
+
+The passive market observer tracks lots and jobs separately for each socket.
+Only an attributable, well-formed result can refresh the corresponding cache.
+A partial or cancelled aggregate refresh retains the prior success time.
+A generic maintenance notice is informational. Only the target row in the
+existing read-only network map can confirm a maintenance expiry.
+
+The retained Simple child frame can read its own viewer preference and status
+and publish status only. Its storage proof has a deadline and checks the
+browser document identifier when supplied. Legacy log labels and entries are
+sanitized before the account status projection returns them.
+
+The C3 launcher distinguishes an unconfirmed queue from a confirmed idle
+queue. Confirmation of a software change requires an equipment snapshot that
+contains the relevant collections. Invalid optional cache rows are skipped
+independently by the view.
+
+## History restore and long-idle reads
+
+On a trusted persisted page hide, the isolated identity and automation layers
+revoke the previous generation. The page retains the closed C3 shell for browser
+history. On a persisted page show it creates new document proofs. Old reads and
+diagnostics cannot complete the restored page's session, and the saved pause
+remains authoritative. A non-persisted navigation still disposes the view.
+
+The passive market observer tracks options, jobs, and lots by their attributable
+socket and request. A request that timed out can still make an unlabeled late
+response ambiguous. A newer matching cache entry cannot be replaced by an old
+socket response. A read accepted before its options can be held without claiming
+freshness, and a local Relay refresh acknowledges its own request only.
+
+The pinned-market timer coalesces due checks and verifies the same account,
+document and preference after reading and again on queue admission. Busy status
+belongs to the admitted ticket. A cached preference or deadline cannot supply the
+proof needed to release an unconfirmed read lease.
+
+## Expedition reward confirmation and warehouse space
+
+Expedition and drone reward mail defaults to collection independently of
+dispatch. Explicit claim preferences, drone pause, account verification, and the
+current document still apply. A confirmed message, an attributable receipt, or
+observed attachment progress can advance the mail state. Silence is never
+treated as an empty or completed reward. For a paid mercenary container,
+unconfirmed payment is retained per account and expedition. A compatible
+receipt, confirmed reward mail, or an authoritative active-list result resolves
+the corresponding state. Drone launch and repair timeouts trigger read-only
+verification of the same document.
+
+Optional warehouse clearance defaults to off. One account-scoped intent for a
+pending message is recorded before sale. The selector requires a fresh,
+internally consistent stash snapshot, insufficient aggregate capacity, and a
+complete placement plan after removing one eligible common reward stack. The
+whole stack is limited to five items and 500 CR. Protected or ambiguous items
+and stock affected by sorting remain untouched. An uncertain sale leaves its
+intent in place to prevent repetition across reloads. Claiming can resume from a
+newly verified warehouse snapshot without another sale for that message.
+C3 can also save exact full-name minimum quantities per account. Sale planning
+counts known quantities across matching stacks and compares the remaining total
+after removing the entire candidate. Invalid keep rules or an ambiguous named
+count cannot authorize a sale. Saving rules rechecks eligibility before sale
+reservation can proceed and invalidates a queued sale in the active page.
+
+C3 and the toolbar edit the same account-scoped expedition settings. The C3
+forms stage changes and save one patch. Mercenary budget protections are
+independent. Validation applies to the protection being turned on or edited,
+and new dispatch settings are checked against the selected protections. A
+drone mission pin must belong to the chosen location. Moving to another
+location clears the old mission unless it is replaced by a matching one in
+the same patch. Unchanged saved settings survive incomplete option lists.
+
+Mercenary smart budgeting is an opt-in account preference. The spendable
+balance excludes the configured reserve when balance protection is enabled.
+The per-expedition fraction rises from 20 percent to the full spendable amount
+at 100,000 CR. An enabled fixed cap can lower the limit. Candidate selection
+uses the existing goal ranking and the existing quote reads. The MAIN-world
+configuration receipt must include a real total for guarded dispatch. Its final
+send checks the latest observed balance and rejects an above-limit total
+before writing, including packets waiting in the existing throttle queue.
+
+## Expedition write boundaries in Relay 2.3.32
+
+A change to the saved mercenary configuration cancels an unsubmitted launch
+associated with that dispatch ID. Work already handed to the game keeps its
+pending result and is reconciled before another launch can use the endpoint.
+A retired dispatch ID cannot complete a newer launch.
+
+Reward sales must still match the warehouse observation when the queued
+packet reaches the game socket. A newer observation, changed transport,
+sorting, timed activity, or revoked preference can make a queued sale
+ineligible. An exact, positively unsent receipt allows only the matching
+reservation to be removed. A late or unknown result retains its reservation.
+Before queueing, the planner can use a newer warehouse observation when the
+same candidate still satisfies the current rules. A settings change observed
+during the final read invalidates that read. Equivalent newer warehouse proof
+can trigger one retry after an exact unsent receipt. Read failures use capped
+backoff before reevaluating mail and rules.
+An expired pre-send observation also allows one bounded fresh read. Each
+reward settings read is checked against intervening claim and sale edits.
+Disabling automatic claims cancels queued automatic packets for that source
+at transport. An explicit manual claim remains available.
+Only a confirmed unsent reward claim can receive one retry after a fresh
+mailbox state. Missing drone reward pushes trigger bounded read-only recovery.
+
+The toolbar writes only the selected expedition preference. Setting a drone
+mission is conditional on the saved location and the latest known mission
+list inside the storage write queue. A conflicting location change leaves
+unrelated draft fields available for the next save.
+
+## Mercenary destination quotes in Relay 2.3.33
+
+The existing CORE and USOL quote reads use the saved destination and insurance
+captured for that dispatch round. A market that confirms it has no matching
+destination supplies an empty batch, so the other market can still be read.
+The ranking step uses only returned candidates and quotes from that round.
+It carries the winning market, location, zone, goal and insurance selection
+directly to the final configure-and-launch checks. Changing the destination
+or insurance discards the old batch and checks the new settings. Manual
+refreshes and initial roster-only reads keep their existing behaviour.
+
+## Queue confirmation and read-only views in Relay 2.3.35
+
+The market scheduler requires a current queue snapshot before recording market
+coverage. It can restore the previous coverage if the batch rejects admission
+before a task is created because the queue is unreadable. It keeps the durable
+reservation whenever the result of admission is unknown.
+
+An incomplete or missing mercenary dispatch receipt keeps the active lease.
+A matching late acknowledgement or a complete, current expedition list with
+the matching expedition can reconcile the lease. An empty or partial list is
+insufficient. The existing toolbar roster refresh requests a complete list
+while this lease is waiting for confirmation.
+
+The Status event feed marks stale account events inside the filtered view and
+checks the current document before handling a filter click. Daily events from
+the run log and its short-lived duplicate in Daily diagnostics appear once.
+The market details dialog maintains keyboard focus and uses only compatible
+resource ranges from a dated, scoped loadout snapshot.
+
+## Late confirmations in Relay 2.3.36
+
+When the verification read after recording market coverage fails before any
+admission is attempted, the current document can restore only that exact
+reservation from a fresh scoped snapshot. A superseding reservation or an
+unknown admission outcome is left intact.
+
+A handed-off mercenary launch can reconcile from a newer complete active list
+even if no direct receipt or transport error arrives. Contradictory location
+evidence or an incomplete list cannot release its endpoint lease. Drone repair
+evidence is matched to the drone identity when available. A full matching
+acknowledgement can settle the repair before the ordinary options refresh.
+
+## Locale registry and keyed messages
+
+The compatibility runtime has one locale registry under `relay/src/locales/`.
+English is the default. C3 reads the selected option or the localized title
+of the COR3 desktop's Language menu. It can use the game's `i18nextLng`
+setting before the header loads. Chinese maps to the Simplified Chinese
+catalog. English, Russian, German, Japanese, French and Spanish each have
+their own catalog, and an unknown game language uses English. Relay
+follows the game language automatically.
+
+Popup and side-panel views read the active game tab in their own window, or
+the only game tab there. DevTools uses its inspected tab. A log viewer opened
+from DevTools uses the same verified source. Views without a source use
+English. Tab events and page-local language changes update the current
+view without polling or contacting the game server.
+
+The English catalog defines the stable keys. All seven shipped catalogs must
+cover those keys. The locale registry still defines the fallback chain.
+The build checks unknown keys, cycles, ambiguous aliases and placeholder parity. Message values
+are interpolated without scanning the result for translatable source text.
+Compact plural templates use the grammar of the pack that supplies the message.
+Numeric formatting uses the selected locale. C3 and Status keep their existing
+Shanghai timezone.
+
+Each extension view uses explicit message keys. Use `data-i18n-key` on an
+owned, text-only label. Use `data-i18n-title-key`, `data-i18n-aria-label-key`,
+`data-i18n-aria-description-key`, `data-i18n-placeholder-key` or
+`data-i18n-alt-key` for attributes. Dynamic labels use
+`Cor3UiLanguage.setMessage(node, key, values)` or
+`Cor3UiLanguage.setMessageAttribute(node, attribute, key, values)`.
+For a string needed outside the DOM, use `Cor3UiLanguage.message(key, values)`.
+Use a child label when a button also contains an icon or another element.
+
+The observer renders only explicitly keyed labels on extension pages and
+Relay-owned shadow roots. The C3, popup, side panel and diagnostics views
+repaint their current data when the preference changes. Game identifiers,
+item names and raw log data pass through unchanged. Keep DevTools export
+headings, protocol fields and UTC data independent of the display catalog.
+
+To add a locale, register its metadata, map the game menu labels in
+`relay/src/game-ui-language.ts`, and import its complete dictionary in
+`relay/src/locales/index.ts`. The view transport validates IDs against the registry.
+Review the layout before enabling the pack. Set `extensionLocale` when a locale also has a supported
+browser package locale. The build emits its native `_locales` assets from
+the same catalog for the extension manager description. The browser owns
+language selection for that description. The TypeScript reference extension
+in `src/` has a separate release path.
+
+## Relay 2.4 beta release identifiers
+
+The Relay package uses SemVer `2.4.0-beta`. The browser manifest uses numeric
+`2.4.0` for extension updates and `2.4-beta` as the displayed version across
+the toolbar, C3, and extension management. Chrome and Edge labels identify the
+package in the toolbar header. Local BitFox keeps its own manifest identity
+and background registration.
+
+The public update check keeps using GitHub's latest stable release. It uses
+the semantic display version when available and considers a stable release
+newer than the beta with the same base version. A later installable stable
+release can set a higher numeric `browserVersion` in the Relay package, such
+as `2.4.0.1`, while displaying `2.4.0`.
+
+## Relay 2.4.0 completion and release
+
+The stable release displays `2.4.0` and uses browser version `2.4.0.1` so it can
+replace the beta with numeric browser version `2.4.0`. Both public packages
+share the same runtime and keep platform labels in their toolbar headers.
+
+C3 renders the batch summary, progress bar and result rows from one scoped
+snapshot when the panel reopens. Stored history stays within its original
+account and document. A reward receipt that matches the current expedition or
+drone mission remains valid while its cached read model is reconciled. The
+mercenary recovery releases a persisted payment hold only after an authoritative
+expedition list in the same scope. The drone recovery still requires fresh
+options and the usual readiness, settings and dispatch checks for the next
+flight. An uncertain or unrelated receipt cannot authorize either recovery.
+
+Goal ranking uses verified candidate values. Ties on duration use risk, and
+risk ties use duration, when the secondary metric is available for every tied
+candidate. Otherwise the existing ordering resolves the tie. Budget, battery,
+readiness and explicit destination selection continue to filter eligible options.

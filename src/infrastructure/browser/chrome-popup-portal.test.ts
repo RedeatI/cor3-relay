@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BridgeClient } from '../bridge/bridge-client.js';
+import { BridgeClient } from '../bridge/bridge-client.js';
+import { makeBridgeResponse } from '../../contracts/bridge.js';
 import { ChromePopupPortal, droneStateSchema, expeditionOverviewSchema } from './chrome-popup-portal.js';
 
 function portalWithRequest(request: ReturnType<typeof vi.fn>): ChromePopupPortal {
@@ -18,6 +19,18 @@ const loadoutResult = {
 };
 
 describe('ChromePopupPortal', () => {
+    it('parses the persisted cached market envelope without triggering a new market read', async () => {
+        const entry = { at: 5, view: {
+            marketId: 'fixture-market', marketName: 'Test market', credits: 20, reputation: null,
+            lots: [], jobs: [], recentJobs: [], nextJobsResetAt: null,
+        } };
+        const client = new BridgeClient({
+            send: async (request) => makeBridgeResponse({ request, id: 'reply', result: { ok: true, value: entry } }),
+        }, 'popup', 'background');
+        const portal = new ChromePopupPortal(client);
+        await expect(portal.cachedMarket({ marketId: entry.view.marketId })).resolves.toEqual({ ok: true, value: entry });
+    });
+
     it('forwards the weakest loadout strategy', async () => {
         const request = vi.fn().mockResolvedValue({ ok: true, value: loadoutResult });
         const portal = portalWithRequest(request);
@@ -43,6 +56,24 @@ describe('ChromePopupPortal', () => {
     });
 });
 
+
+describe('ChromePopupPortal update status', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('shares overlapping checks, including the background fallback', async () => {
+        vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ name: 'test', version: '2.0.0' }) } });
+        const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
+        vi.stubGlobal('fetch', fetchMock);
+        const result = { ok: true, value: { current: '2.0.0', latest: '2.1.0' } };
+        const request = vi.fn().mockResolvedValue(result);
+        const portal = portalWithRequest(request);
+        const first = portal.updateCheck();
+        expect(portal.updateCheck()).toBe(first);
+        await expect(first).resolves.toEqual(result);
+        expect(request).toHaveBeenCalledOnce();
+        expect(request).toHaveBeenCalledWith('system.updateCheck', {}, expect.anything(), 15_000);
+    });
+});
 
 describe('portal response schemas', () => {
     it('accepts a full expedition overview with decisions and active fields', () => {

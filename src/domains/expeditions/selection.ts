@@ -34,10 +34,13 @@ export function selectMercenary(
     candidates: readonly MercenaryCandidate[],
     options: MercenarySelectionOptions,
 ): MercenaryCandidate | null {
+    const { maxPrice } = options;
+    if (maxPrice !== null && (!Number.isFinite(maxPrice) || maxPrice < 0)) return null;
     const available = candidates.filter((candidate) => {
         const status = candidate.mercenary.status.toUpperCase();
         if (status !== 'AVAILABLE' && status !== 'UNKNOWN') return false;
-        if (options.maxPrice !== null && (candidate.costEstimated === true || candidate.totalCost > options.maxPrice)) return false;
+        if (!Number.isFinite(candidate.totalCost) || candidate.totalCost < 0) return false;
+        if (maxPrice !== null && (candidate.costEstimated === true || candidate.totalCost > maxPrice)) return false;
         return true;
     });
     if (available.length === 0) return null;

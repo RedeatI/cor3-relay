@@ -9,7 +9,7 @@ export interface EndpointLease {
 }
 
 export interface EndpointLeaseError {
-    readonly code: 'LEASE_BUSY' | 'LEASE_NOT_OWNER' | 'LEASE_EXPIRED';
+    readonly code: 'LEASE_BUSY' | 'LEASE_NOT_OWNER' | 'LEASE_EXPIRED' | 'LEASE_INVALID_TTL';
     readonly message: string;
     readonly owner?: string;
 }
@@ -36,11 +36,15 @@ export class InMemoryEndpointLeaseService implements EndpointLeasePort {
                 owner: this.active.owner,
             });
         }
+        const expiresAt = now + Math.max(1000, ttlMs);
+        if (!Number.isFinite(expiresAt) || !Number.isFinite(ttlMs)) {
+            return err({ code: 'LEASE_INVALID_TTL', message: 'Endpoint lease requires a finite duration' });
+        }
         const lease: EndpointLease = {
             owner,
             reason,
             acquiredAt: now,
-            expiresAt: now + Math.max(1000, ttlMs),
+            expiresAt,
         };
         this.active = lease;
         return ok(lease);
@@ -55,9 +59,13 @@ export class InMemoryEndpointLeaseService implements EndpointLeasePort {
             this.active = null;
             return err({ code: 'LEASE_EXPIRED', message: 'The endpoint lease has expired' });
         }
+        const expiresAt = now + Math.max(1000, ttlMs);
+        if (!Number.isFinite(expiresAt) || !Number.isFinite(ttlMs)) {
+            return err({ code: 'LEASE_INVALID_TTL', message: 'Endpoint lease requires a finite duration' });
+        }
         const lease: EndpointLease = {
             ...this.active,
-            expiresAt: now + Math.max(1000, ttlMs),
+            expiresAt,
         };
         this.active = lease;
         return ok(lease);

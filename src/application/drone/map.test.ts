@@ -33,3 +33,12 @@ describe('mapDroneState', () => {
         expect(state?.missions[0]?.id).toBe('m1');
     });
 });
+
+it('normalizes both legacy array wrappers in the same response', () => {
+    const state = mapDroneState({
+        drone: [{ id: 'drone', durability: 50 }],
+        activeMission: [{ id: 'active-mission' }],
+    }, {});
+    expect(state?.drone?.id).toBe('drone');
+    expect(state?.activeMissionId).toBe('active-mission');
+});

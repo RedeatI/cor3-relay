@@ -239,6 +239,17 @@ const MAX_QUEUED_FRAMES = 50;
 /** Retry flush while no game socket is open (v1 requeued in this situation too). */
 const QUEUE_RETRY_MS = 4_000;
 const DEFAULT_FRAME_DEADLINE_MS = 15_000;
+const GAME_HOSTS = new Set(['cor3.gg', 'os.cor3.gg', 'svc-corie.cor3.gg']);
+
+function gameTransportUrl(value: string | undefined, protocol: 'https:' | 'wss:'): URL | null {
+    if (!value) return null;
+    try {
+        const url = new URL(value, window.location.href);
+        return url.protocol === protocol && GAME_HOSTS.has(url.host) && !url.username && !url.password ? url : null;
+    } catch {
+        return null;
+    }
+}
 
 function isRateLimitError(value: unknown): boolean {
     if (typeof value === 'string') return /too many requests|rate[\s-]?limit/i.test(value);
@@ -312,7 +323,9 @@ export class GameSocketHub {
     private readonly expeditionEventCache = new Map<string, { readonly at: number; readonly value: Record<string, unknown> }>();
     private readonly expeditionDecisionCache: { readonly at: number; readonly value: unknown }[] = [];
     private pendingStash: PendingStash | null = null;
+    private stashReadPromise: Promise<Result<unknown, GameError>> | null = null;
     private pendingMail: PendingMail | null = null;
+    private mailReadPromise: Promise<Result<unknown, GameError>> | null = null;
     private lastMailState: unknown = null;
     private pendingExpeditions: PendingRequest | null = null;
     private pendingExpeditionsFallback: { readonly data?: unknown; readonly error?: unknown } | null = null;
@@ -369,8 +382,8 @@ export class GameSocketHub {
         const ProxyCtor = new Proxy(original, {
             construct(target, args) {
                 const ws = Reflect.construct(target, args) as WebSocket;
-                const url = String(args[0] ?? '');
-                if (url.includes('cor3') || url.includes('corie')) hub.track(ws, url);
+                const url = gameTransportUrl(ws.url, 'wss:');
+                if (url) hub.track(ws, url.href);
                 return ws;
             },
         });
@@ -379,10 +392,11 @@ export class GameSocketHub {
 
         const originalFetch = window.fetch.bind(window);
         window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-            this.captureHeaders(init?.headers);
+            const request = input instanceof Request ? input : undefined;
+            const url = gameTransportUrl(typeof input === 'string' ? input : input instanceof URL ? input.href : request?.url, 'https:');
+            if (url) this.captureHeaders(init?.headers ?? request?.headers);
             const result = originalFetch(input, init);
-            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-            if (url.includes('socket.io') && url.includes('transport=polling')) {
+            if (url?.pathname.includes('socket.io') && url.searchParams.get('transport') === 'polling') {
                 void result.then((response) => response.clone().text())
                     .then((text) => this.parseDesktopPolling(text))
                     .catch(() => undefined);
@@ -392,14 +406,15 @@ export class GameSocketHub {
 
         const originalOpen = XMLHttpRequest.prototype.open;
         const originalSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+        const gameRequests = new WeakSet<XMLHttpRequest>();
         (XMLHttpRequest.prototype as unknown as { open: (...args: unknown[]) => void }).open = function (this: XMLHttpRequest, ...args: unknown[]) {
-            (this as XMLHttpRequest & { __v2Url?: string }).__v2Url = String(args[1] ?? '');
-            return (originalOpen as unknown as (...args: unknown[]) => void).apply(this, args);
+            (originalOpen as unknown as (...args: unknown[]) => void).apply(this, args);
+            if (gameTransportUrl(String(args[1] ?? ''), 'https:')) gameRequests.add(this);
+            else gameRequests.delete(this);
         };
         XMLHttpRequest.prototype.setRequestHeader = function (this: XMLHttpRequest, name: string, value: string) {
-            const url = (this as XMLHttpRequest & { __v2Url?: string }).__v2Url ?? '';
-            if (name.toLowerCase() === 'authorization' && /cor3|corie/i.test(url)) hub.captureToken(value);
-            return originalSetHeader.call(this, name, value);
+            originalSetHeader.call(this, name, value);
+            if (name.toLowerCase() === 'authorization' && gameRequests.has(this)) hub.captureToken(value);
         };
     }
 
@@ -512,9 +527,15 @@ export class GameSocketHub {
         window.postMessage({ version: 2, type: 'V2_GAME_READINESS_CHANGED', readiness }, '*');
     }
 
-    async getStash(timeoutMs = 15000): Promise<Result<unknown, GameError>> {
+    getStash(timeoutMs = 15000): Promise<Result<unknown, GameError>> {
+        this.stashReadPromise ??= this.readStash(timeoutMs).finally(() => {
+            this.stashReadPromise = null;
+        });
+        return this.stashReadPromise;
+    }
+
+    private async readStash(timeoutMs: number): Promise<Result<unknown, GameError>> {
         if (!this.token) return err({ code: 'AUTH_REQUIRED', message: 'No game bearer token captured yet' });
-        if (this.pendingStash) return err({ code: 'STASH_BUSY', message: 'A stash request is already pending' });
         // See getMail(): a forced leave recovers from stale room tracking
         // after injecting into a page that already joined the stash room.
         this.leaveRoom('stash', true);
@@ -811,9 +832,15 @@ export class GameSocketHub {
         }
     }
 
-    async getMail(timeoutMs = 15000): Promise<Result<unknown, GameError>> {
+    getMail(timeoutMs = 15000): Promise<Result<unknown, GameError>> {
+        this.mailReadPromise ??= this.readMail(timeoutMs).finally(() => {
+            this.mailReadPromise = null;
+        });
+        return this.mailReadPromise;
+    }
+
+    private async readMail(timeoutMs: number): Promise<Result<unknown, GameError>> {
         if (!this.token) return err({ code: 'AUTH_REQUIRED', message: 'No game bearer token captured yet' });
-        if (this.pendingMail) return err({ code: 'MAIL_BUSY', message: 'A mail request is already pending' });
         // Mail lives in its own socket room in the current game client, not in
         // the stash room. The game also supports an explicit `mail get.state`
         // command, which is more reliable than waiting for an unsolicited push.
@@ -1668,8 +1695,7 @@ export class GameSocketHub {
 
 function redactFrameText(value: string): string {
     return value
-        .replace(/("jwtToken"\s*:\s*")[^"]+(")/g, '$1[REDACTED]$2')
-        .replace(/("token"\s*:\s*")[^"]+(")/g, '$1[REDACTED]$2')
+        .replace(/("(?:jwtToken|token)"\s*:\s*")(?:\\.|[^"\\])*(")/gi, '$1[REDACTED]$2')
         .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
         .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[REDACTED_JWT]');
 }

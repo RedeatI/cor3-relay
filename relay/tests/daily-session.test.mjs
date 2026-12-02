@@ -77,6 +77,18 @@ test('Daily requires a confirmed successful game result',async()=>{
 test('A submitted Daily with no result leaves its windows alone and asks for claim verification',async()=>{
  const f=logPuzzleFixture([...earlyValid,...lateInvalid],2,null);assert.equal(await f.run(),'verify-claim');assert.equal(f.state().scans,1);assert.equal(f.state().closed,0);
 });
+test('Daily signal result processing closes windows only after a confirmed success',async()=>{
+ const start=dailySolver.indexOf('        // Step H: Check for success');
+ const end=dailySolver.indexOf('    // System Log Integrity',start);
+ const block=dailySolver.slice(start,dailySolver.lastIndexOf('    }',end));
+ for (const [result,expected,closed] of [[null,'verify-claim',0],[false,false,0],[true,true,1]]) {
+  let closes=0;
+  const ctx=vm.createContext({document:{querySelector:()=>result===null?null:{classList:{contains:()=>result},textContent:''}},
+   diag(){},selectorInfo(){},sleep:async()=>{},closeAppWindows:async()=>{closes++;}});
+  assert.equal(await vm.runInContext('(async()=>{'+block+'})()',ctx),expected);
+  assert.equal(closes,closed);
+ }
+});
 test('The scheduler confirms a missing Daily result from the account claim before marking success',()=>{
  const block=content.slice(content.indexOf('  function handleDailyHackRunFinished'),content.indexOf('  function autoStartDailyHackOnLoad'));
  for (const claimed of [true,false]) {
@@ -129,4 +141,16 @@ test('a failed Daily read observes its retry deadline; the next admitted notific
  const notify=()=>f.c.receive({origin:'https://cor3.gg',data:{type:'COR3_BEARER_TOKEN',token:'Bearer synthetic-current'}});
  notify();await flush();clock=59999;notify();await flush();assert.equal(reads,1);assert.equal(f.data.dailyOpsData,undefined);
  clock=60000;notify();await flush();assert.equal(reads,2);assert.equal(f.data.dailyOpsData.hasClaimedToday,false);
+});
+
+test('Daily log output is scoped and redacted before leaving the engine',()=>{
+ const output=[],logs=[];let allowed=true;
+ const context=vm.createContext({location:{origin:'https://fixture.invalid'},lifecycleTicket:'fixture-ticket',
+  masterAllowed:()=>allowed,window:{postMessage:(...rows)=>output.push(rows)},console:{log:(...args)=>logs.push(args)}});
+ vm.runInContext(src('run-log.js'),context);
+ const from=dailySolver.indexOf('    const hlog ='),to=dailySolver.indexOf('    function diag(',from);
+ vm.runInContext(dailySolver.slice(from,to)+";hlog('Bearer fixture-log-secret','info','fixture',{session_id:'fixture-context-secret'})",context);
+ assert.equal(output[0][1],'https://fixture.invalid');
+ assert.doesNotMatch(JSON.stringify([output,logs]),/fixture-(?:log|context)-secret/);
+ allowed=false;vm.runInContext("hlog('stale')",context);assert.equal(output.length,1);
 });

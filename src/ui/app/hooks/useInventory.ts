@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type {
     InventoryItemView,
     InventoryPreviewResult,
@@ -49,7 +49,8 @@ export function useInventory(portal: PopupPortal, tt: TranslateSource): Inventor
     const [sellConfirm, setSellConfirm] = useState(false);
     const [sellingItemId, setSellingItemId] = useState<string | null>(null);
     const [inventoryStatus, setInventoryStatus] = useState('Inventory not loaded');
-    const [inventoryBusy, setInventoryBusy] = useState(false);
+    const [inventoryLoading, setInventoryLoading] = useState(false);
+    const [inventoryMutating, setInventoryBusy] = useState(false);
     const [inventorySorting, setInventorySorting] = useState(false);
     const [specialistBusy, setSpecialistBusy] = useState(false);
     const [sellTier, setSellTier] = useState<InventorySellTier>('COMMON');
@@ -57,98 +58,140 @@ export function useInventory(portal: PopupPortal, tt: TranslateSource): Inventor
     const [sellPreview, setSellPreview] = useState<InventoryPreviewResult | null>(null);
     const [sortingTableItems, setSortingTableItems] = useState(0);
 
+    const loadRevision = useRef(0);
+    const selection = useRef({ tier: sellTier, tag: sellTag });
+    const previewRevision = useRef(0);
+    const displayedPreview = useRef<InventoryPreviewResult | null>(null);
+    const confirmedPreview = useRef<InventoryPreviewResult | null>(null);
+    const previewFlight = useRef<{ revision: number; pending: Promise<InventoryPreviewResult | null> } | null>(null);
+    const sellingFilter = useRef(false);
+
+    const invalidatePreview = useCallback(() => {
+        ++previewRevision.current;
+        displayedPreview.current = null;
+        confirmedPreview.current = null;
+        setSellPreview(null);
+        setSellConfirm(false);
+    }, []);
+
     const loadInventory = useCallback(async () => {
-        setInventoryBusy(true);
-        const [view, specialistResponse] = await Promise.all([portal.inventoryView(), portal.specialistView()]);
-        if (specialistResponse.ok) {
-            setSpecialists(specialistResponse.value);
-            setSpecialistError(null);
-        } else {
-            // Do not fake an "unavailable" feature when the request itself
-            // failed. Keep the last good data (if any) and surface the error.
-            setSpecialistError(specialistResponse.error.message);
+        const revision = ++loadRevision.current;
+        invalidatePreview();
+        setInventoryLoading(true);
+        try {
+            const [view, specialistResponse] = await Promise.all([portal.inventoryView(), portal.specialistView()]);
+            if (revision !== loadRevision.current) return;
+            if (specialistResponse.ok) {
+                setSpecialists(specialistResponse.value);
+                setSpecialistError(null);
+            } else {
+                setSpecialistError(specialistResponse.error.message);
+            }
+            if (view.ok) {
+                invalidatePreview();
+                setInventory(view.value.summary);
+                setInventoryItems(view.value.items);
+                setSortingTableItems(view.value.sortingTableItems);
+                setInventoryStatus('');
+            } else {
+                setInventoryStatus(view.error.message);
+            }
+        } catch (error) {
+            if (revision === loadRevision.current) setInventoryStatus(String(error));
+        } finally {
+            if (revision === loadRevision.current) setInventoryLoading(false);
         }
-        if (view.ok) {
-            setInventory(view.value.summary);
-            setInventoryItems(view.value.items);
-            setSortingTableItems(view.value.sortingTableItems);
-            setInventoryStatus('');
-        } else {
-            setInventoryStatus(view.error.message);
-        }
-        setInventoryBusy(false);
-    }, [portal]);
+    }, [portal, invalidatePreview]);
 
     useEffect(() => {
         void loadInventory();
+        return () => { ++loadRevision.current; ++previewRevision.current; };
     }, [loadInventory]);
 
-    const refreshSellPreview = useCallback(async (tier: InventorySellTier, tag: InventorySellTag) => {
-        const response = await portal.previewInventoryFilter([tier], tag);
-        if (response.ok) {
-            setSellPreview(response.value);
-            setSellConfirm(false);
-        } else {
-            setInventoryStatus(response.error.message);
-        }
+    const refreshSellPreview = useCallback((revision: number) => {
+        if (revision !== previewRevision.current) return Promise.resolve(null);
+        if (displayedPreview.current) return Promise.resolve(displayedPreview.current);
+        if (previewFlight.current?.revision === revision) return previewFlight.current.pending;
+        const { tier, tag } = selection.current;
+        const pending = (async () => {
+            try {
+                const response = await portal.previewInventoryFilter([tier], tag);
+                if (revision !== previewRevision.current) return null;
+                if (!response.ok) {
+                    setInventoryStatus(response.error.message);
+                    return null;
+                }
+                displayedPreview.current = response.value;
+                setSellPreview(response.value);
+                return response.value;
+            } catch (error) {
+                if (revision === previewRevision.current) setInventoryStatus(String(error));
+                return null;
+            }
+        })();
+        previewFlight.current = { revision, pending };
+        void pending.then(() => {
+            if (previewFlight.current?.pending === pending) previewFlight.current = null;
+        });
+        return pending;
     }, [portal]);
 
     useEffect(() => {
-        if (inventoryItems.length === 0) {
-            setSellPreview(null);
-            return;
-        }
-        const timer = setTimeout(() => { void refreshSellPreview(sellTier, sellTag); }, 150);
+        if (inventoryItems.length === 0) return;
+        const revision = previewRevision.current;
+        const timer = setTimeout(() => { void refreshSellPreview(revision); }, 150);
         return () => clearTimeout(timer);
     }, [inventoryItems, sellTier, sellTag, refreshSellPreview]);
 
     const changeSellTier = useCallback((tier: InventorySellTier) => {
+        if (selection.current.tier === tier) return;
+        selection.current = { ...selection.current, tier };
+        invalidatePreview();
         setSellTier(tier);
-        setSellConfirm(false);
-    }, []);
+    }, [invalidatePreview]);
 
     const changeSellTag = useCallback((tag: InventorySellTag) => {
+        if (selection.current.tag === tag) return;
+        selection.current = { ...selection.current, tag };
+        invalidatePreview();
         setSellTag(tag);
-        setSellConfirm(false);
-    }, []);
+    }, [invalidatePreview]);
 
     const sellInventoryFilter = useCallback(async () => {
+        if (sellingFilter.current) return;
+        sellingFilter.current = true;
         setInventoryBusy(true);
-        let previewValue = sellPreview;
-        if (!previewValue) {
-            const preview = await portal.previewInventoryFilter([sellTier], sellTag);
-            if (!preview.ok) {
-                setInventoryStatus(preview.error.message);
-                setInventoryBusy(false);
+        const revision = previewRevision.current;
+        const { tier, tag } = selection.current;
+        try {
+            const preview = await refreshSellPreview(revision);
+            if (!preview || revision !== previewRevision.current) return;
+            if (preview.stacks === 0) {
+                setInventoryStatus(tt('No sellable items match the selected filters'));
                 return;
             }
-            previewValue = preview.value;
-            setSellPreview(previewValue);
-        }
-        const count = previewValue.stacks;
-        if (count === 0) {
-            setInventoryStatus(tt('No sellable items match the selected filters'));
+            if (confirmedPreview.current !== preview) {
+                confirmedPreview.current = preview;
+                setSellConfirm(true);
+                setInventoryStatus(tt('Confirm selling {count} stack(s). Items above RARE are always skipped.', { count: preview.stacks }));
+                return;
+            }
+            invalidatePreview();
+            setInventoryStatus(tt('Selling filtered items...'));
+            const response = await portal.sellInventoryFilter([tier], tag);
+            if (response.ok) {
+                await loadInventory();
+                setInventoryStatus(`${tt('Sold {stacks} stack(s), {quantity} item(s)', { stacks: response.value.soldStacks, quantity: response.value.soldQuantity })}: ${response.value.sellValue} cr${response.value.protectedStacks > 0 ? tt(' · {count} protected item(s) kept', { count: response.value.protectedStacks }) : ''}${response.value.failed.length > 0 ? tt(' · {count} failed', { count: response.value.failed.length }) : ''}${response.value.mailClaimed ? tt(' · mail claimed {count}', { count: response.value.mailClaimed }) : ''}`);
+            } else {
+                setInventoryStatus(response.error.message);
+            }
+        } catch (error) {
+            setInventoryStatus(String(error));
+        } finally {
+            sellingFilter.current = false;
             setInventoryBusy(false);
-            return;
         }
-        if (!sellConfirm) {
-            setSellConfirm(true);
-            setInventoryStatus(tt('Confirm selling {count} stack(s). Items above RARE are always skipped.', { count }));
-            setInventoryBusy(false);
-            return;
-        }
-        setSellConfirm(false);
-        setInventoryStatus(tt('Selling filtered items...'));
-        const response = await portal.sellInventoryFilter([sellTier], sellTag);
-        if (response.ok) {
-            setInventoryStatus(`${tt('Sold {stacks} stack(s), {quantity} item(s)', { stacks: response.value.soldStacks, quantity: response.value.soldQuantity })}: ${response.value.sellValue} cr${response.value.protectedStacks > 0 ? tt(' · {count} protected item(s) kept', { count: response.value.protectedStacks }) : ''}${response.value.failed.length > 0 ? tt(' · {count} failed', { count: response.value.failed.length }) : ''}${response.value.mailClaimed ? tt(' · mail claimed {count}', { count: response.value.mailClaimed }) : ''}`);
-            setSellPreview(null);
-            await loadInventory();
-        } else {
-            setInventoryStatus(response.error.message);
-        }
-        setInventoryBusy(false);
-    }, [portal, sellTier, sellTag, sellPreview, sellConfirm, loadInventory, tt]);
+    }, [portal, refreshSellPreview, invalidatePreview, loadInventory, tt]);
 
     const sellInventoryItem = useCallback(async (itemId: string) => {
         if (sellingItemId !== null) return;
@@ -202,7 +245,7 @@ export function useInventory(portal: PopupPortal, tt: TranslateSource): Inventor
         setInventoryFilter,
         inventoryStatus,
         setInventoryStatus,
-        inventoryBusy,
+        inventoryBusy: inventoryLoading || inventoryMutating,
         inventorySorting,
         sortingTableItems,
         specialists,

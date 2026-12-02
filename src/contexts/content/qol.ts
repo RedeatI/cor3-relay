@@ -6,27 +6,24 @@ import { CONTENT_SETTINGS_KEY, parseContentSettings } from './settings.js';
  * game page and react to settings changes without a background round-trip.
  */
 const BACKGROUND_SELECTORS = ['#app-background', '#glitch-background', '#video-glitch', '#video-waves'];
+const BACKGROUND_STYLE_ID = 'cor3-helper-background-hidden';
 const NOTIFICATION_STYLE_ID = 'cor3-helper-notifications-left';
 const ANTI_AFK_INTERVAL_MS = 3 * 60 * 1000;
 
-let backgroundObserver: MutationObserver | null = null;
 let fogObserver: MutationObserver | null = null;
 let antiAfkTimer: number | null = null;
 let current: SettingsV1 | null = null;
 
-function removeBackgroundElements(): void {
-    for (const selector of BACKGROUND_SELECTORS) {
-        document.querySelector(selector)?.remove();
-    }
-}
-
 function setBackgroundDisabled(disabled: boolean): void {
-    backgroundObserver?.disconnect();
-    backgroundObserver = null;
-    if (!disabled) return;
-    removeBackgroundElements();
-    backgroundObserver = new MutationObserver(() => removeBackgroundElements());
-    backgroundObserver.observe(document.documentElement, { childList: true, subtree: true });
+    const existing = document.getElementById(BACKGROUND_STYLE_ID);
+    if (!disabled) {
+        existing?.remove();
+    } else if (!existing) {
+        const style = document.createElement('style');
+        style.id = BACKGROUND_STYLE_ID;
+        style.textContent = `${BACKGROUND_SELECTORS.join(', ')} { display: none !important; }`;
+        (document.head || document.documentElement).appendChild(style);
+    }
 }
 
 function hideNetworkFog(): void {
@@ -133,18 +130,21 @@ function apply(settings: SettingsV1): void {
 }
 
 export async function startQol(): Promise<void> {
-    try {
-        const stored = await chrome.storage.local.get(CONTENT_SETTINGS_KEY);
-        const settings = parseContentSettings(stored[CONTENT_SETTINGS_KEY]);
-        if (settings) apply(settings);
-    } catch {
-        // The content script can outlive an extension reload.
-    }
+    let receivedSettingsChange = false;
     chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local' || !changes[CONTENT_SETTINGS_KEY]) return;
         const settings = parseContentSettings(changes[CONTENT_SETTINGS_KEY].newValue);
-        if (settings) apply(settings);
+        if (!settings) return;
+        receivedSettingsChange = true;
+        apply(settings);
     });
+    try {
+        const stored = await chrome.storage.local.get(CONTENT_SETTINGS_KEY);
+        const settings = parseContentSettings(stored[CONTENT_SETTINGS_KEY]);
+        if (settings && !receivedSettingsChange) apply(settings);
+    } catch {
+        // The content script can outlive an extension reload.
+    }
     // Re-apply style/background after SPA renders settle.
     window.setTimeout(() => {
         if (current) apply(current);

@@ -329,7 +329,7 @@ function start(): void {
     started = true;
     injectStyle();
     window.addEventListener('message', (event) => {
-        if (event.source !== window) return;
+        if (event.source !== window || event.origin !== window.location.origin) return;
         const parsed = saiFilesMessageSchema.safeParse(event.data);
         if (parsed.success) setFiles(parsed.data.files);
     });

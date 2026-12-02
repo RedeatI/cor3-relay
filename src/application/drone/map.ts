@@ -2,13 +2,27 @@ import { rawDroneArchivedSchema, rawDroneEventSchema, rawDroneOptionsSchema } fr
 import type { DroneMission, DroneState } from '../../domains/drone/model.js';
 
 function normalizeDroneOptions(value: unknown): unknown {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const seen = new Set<object>();
+    while (value && typeof value === 'object' && !Array.isArray(value)) {
+        if (seen.has(value)) return null;
+        seen.add(value);
         const entry = value as { drone?: unknown; data?: unknown; options?: unknown; durability?: unknown; maxDurability?: unknown; activeMission?: unknown };
-        if (Array.isArray(entry.drone)) return { ...value, drone: entry.drone[0] ?? null };
-        if (Array.isArray(entry.activeMission)) return { ...value, activeMission: entry.activeMission[0] ?? null };
+        if (Array.isArray(entry.drone) || Array.isArray(entry.activeMission)) {
+            return {
+                ...value,
+                ...(Array.isArray(entry.drone) ? { drone: entry.drone[0] ?? null } : {}),
+                ...(Array.isArray(entry.activeMission) ? { activeMission: entry.activeMission[0] ?? null } : {}),
+            };
+        }
         if (entry.drone && typeof entry.drone === 'object') return value;
-        if (entry.data && typeof entry.data === 'object' && !Array.isArray(entry.data)) return normalizeDroneOptions(entry.data);
-        if (entry.options && typeof entry.options === 'object' && !Array.isArray(entry.options)) return normalizeDroneOptions(entry.options);
+        if (entry.data && typeof entry.data === 'object' && !Array.isArray(entry.data)) {
+            value = entry.data;
+            continue;
+        }
+        if (entry.options && typeof entry.options === 'object' && !Array.isArray(entry.options)) {
+            value = entry.options;
+            continue;
+        }
         if (typeof entry.durability === 'number' || typeof entry.maxDurability === 'number') return { ...value, drone: value };
         return value;
     }

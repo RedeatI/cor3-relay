@@ -2,7 +2,7 @@
     "name": "cor3-helper",
     "version": "2.0.5",
     "private": true,
-    "description": "COR3 Helper 2.0 \u2014 Chrome extension for cor3.gg",
+    "description": "COR3 Helper 2.0 — Chrome extension for cor3.gg",
     "cor3Fork": {
         "releaseLabel": "salta",
         "build": 272
@@ -12,7 +12,7 @@
     },
     "scripts": {
         "build": "node build.js",
-        "build:min": "MINIFY=1 node build.js",
+        "build:min": "node build.js --minify",
         "typecheck": "tsc --noEmit",
         "lint": "oxlint src",
         "lint:fix": "oxlint src --fix",
@@ -20,7 +20,7 @@
         "format:check": "prettier --check \"src/**/*.{ts,tsx,css,html}\"",
         "test": "vitest run",
         "test:watch": "vitest",
-        "clean": "node -e \"for (const d of ['dist','dist-tools']) require('fs').rmSync(d,{recursive:true,force:true})\"",
+        "clean": "node -e \"const {removeBuildOutput}=require('./src/tools/release/clean-output.ts'); for (const d of ['dist','dist-tools']) removeBuildOutput(process.cwd(),d)\"",
         "bump:build": "esbuild src/tools/release/bump.ts --bundle --platform=node --format=cjs --outfile=dist-tools/bump.cjs && node dist-tools/bump.cjs",
         "catalog": "esbuild src/tools/catalog/cli.ts --bundle --platform=node --format=esm --outfile=dist-tools/catalog.mjs && node dist-tools/catalog.mjs",
         "relay:build": "node relay/tools/build.ts",
@@ -35,7 +35,7 @@
         "oxlint": "^1.93.0",
         "prettier": "^3.9.10",
         "typescript": "^7.0.2",
-        "vitest": "^3.2.7"
+        "vitest": "4.1.12"
     },
     "allowScripts": {
         "esbuild@0.25.12": true

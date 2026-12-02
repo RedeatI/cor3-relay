@@ -21,6 +21,7 @@ export type JobHistoryEntry = z.infer<typeof schema>['entries'][number];
 
 export class JobHistoryStore {
     private readonly repository: VersionedRepository<z.infer<typeof schema>>;
+    private writeQueue: Promise<unknown> = Promise.resolve();
 
     constructor(area: StorageArea, clock?: { now(): number }, logger?: { warn(scope: string, message: string, data?: unknown): void }) {
         this.repository = new VersionedRepository({
@@ -39,7 +40,12 @@ export class JobHistoryStore {
 
     async append(entries: readonly JobHistoryEntry[]): Promise<void> {
         if (entries.length === 0) return;
-        const current = (await this.repository.get()) ?? { entries: [] };
-        await this.repository.set({ entries: [...current.entries, ...entries].slice(-MAX_ENTRIES) });
+        const run = async (): Promise<void> => {
+            const current = (await this.repository.get()) ?? { entries: [] };
+            await this.repository.set({ entries: [...current.entries, ...entries].slice(-MAX_ENTRIES) });
+        };
+        const next = this.writeQueue.then(run, run);
+        this.writeQueue = next.then(() => undefined, () => undefined);
+        await next;
     }
 }

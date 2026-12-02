@@ -25,4 +25,21 @@ describe('ChromeTabAuthAdapter', () => {
         });
         expect(JSON.stringify(await adapter.status())).not.toContain('secret');
     });
+    it('keeps a retry on its original tab when the preferred one changes', async () => {
+        let tab = 7;
+        const sent: number[] = [];
+        const adapter = new ChromeTabAuthAdapter({
+            findCor3Tab: async () => tab,
+            send: async (id) => {
+                sent.push(id);
+                if (sent.length === 1) {
+                    tab = 8;
+                    return { ok: false, error: { code: 'AUTH_EXPIRED', message: 'Expired fixture' } };
+                }
+                return { ok: true, value: id };
+            },
+        }, 0);
+        await expect(adapter.execute({ operation: 'dailyOps', payload: null })).resolves.toEqual({ ok: true, value: 7 });
+        expect(sent).toEqual([7, 7]);
+    });
 });

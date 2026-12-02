@@ -19,6 +19,9 @@ async function main(): Promise<void> {
     const path = resolve(process.cwd(), 'package.json');
     const pkg = JSON.parse(await readFile(path, 'utf8')) as PackageJson;
     const current = pkg.cor3Fork?.build ?? 0;
+    if (!Number.isSafeInteger(current) || current < 0 || current >= Number.MAX_SAFE_INTEGER) {
+        throw new Error('Invalid existing build counter');
+    }
     const next = current + 1;
     const updated = {
         ...pkg,

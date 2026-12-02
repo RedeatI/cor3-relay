@@ -30,6 +30,22 @@ function makeCoordinator(runOnce: ReturnType<typeof vi.fn>) {
 }
 
 describe('AutoDroneCoordinator startup status', () => {
+    it('allows a later run when acquiring the stored lease failed', async () => {
+        const runOnce = vi.fn(async () => ({
+            ok: false as const,
+            error: { code: 'GAME_NO_SOCKET', message: 'No game WebSocket is available' },
+        }));
+        const { coordinator, state } = makeCoordinator(runOnce);
+        state.acquireLease.mockRejectedValueOnce(new Error('storage unavailable'));
+
+        await expect(coordinator.run()).rejects.toThrow('storage unavailable');
+        expect(coordinator.isRunning()).toBe(false);
+        expect(state.releaseLease).not.toHaveBeenCalled();
+        await coordinator.run();
+        expect(runOnce).toHaveBeenCalledOnce();
+        expect(state.releaseLease).toHaveBeenCalledOnce();
+    });
+
     it('classifies socket and startup failures as transient', () => {
         expect(isTransientDroneFailure('GAME_NO_SOCKET', 'No game WebSocket is available')).toBe(true);
         expect(isTransientDroneFailure('NO_COR3_TAB', 'No cor3.gg tab found')).toBe(true);

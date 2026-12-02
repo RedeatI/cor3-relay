@@ -1,224 +1,8 @@
 "use strict";
 (() => {
-  // relay/src/wings-materials.ts
-  var wingsMaterials = [
-    {
-      "step": 1,
-      "title": "FARLINE Universal Crimper",
-      "items": [
-        {
-          "name": "FARLINE Universal Crimper",
-          "quantity": 1
-        }
-      ]
-    },
-    {
-      "step": 2,
-      "title": "Workshop Selection",
-      "items": []
-    },
-    {
-      "step": 3,
-      "title": "Seed Funding",
-      "items": []
-    },
-    {
-      "step": 4,
-      "title": "Forged Drone License",
-      "items": []
-    },
-    {
-      "step": 5,
-      "title": "Worker Clothing",
-      "items": [
-        {
-          "name": "Old Abibas beanie",
-          "quantity": 3
-        },
-        {
-          "name": 'CCS "Kaloshi" Utility boots',
-          "quantity": 3
-        },
-        {
-          "name": "Soylent green bar",
-          "quantity": 3
-        },
-        {
-          "name": "Kosmonavt Energy Bar",
-          "quantity": 3
-        },
-        {
-          "name": "High-load auxiliary cable",
-          "quantity": 2
-        }
-      ]
-    },
-    {
-      "step": 6,
-      "title": "Superconductor",
-      "items": [
-        {
-          "name": "Nergalium-79-B slab",
-          "quantity": 1
-        },
-        {
-          "name": 'Core tech NIC "Nano" package',
-          "quantity": 1
-        },
-        {
-          "name": "Water vial",
-          "quantity": 3
-        },
-        {
-          "name": "Artificial milk",
-          "quantity": 3
-        }
-      ]
-    },
-    {
-      "step": 7,
-      "title": "Shielding Element",
-      "items": [
-        {
-          "name": "Californium-252 slab",
-          "quantity": 1
-        },
-        {
-          "name": "Holocene Holographic cable",
-          "quantity": 1
-        },
-        {
-          "name": "Scissors (CCS Field Surgeon Kit Mk2)",
-          "quantity": 3
-        },
-        {
-          "name": "Scalpel (CCS Field Surgeon Kit Mk2)",
-          "quantity": 3
-        },
-        {
-          "name": 'NPO "Platforma" universal straps with backpack connector slot',
-          "quantity": 2
-        }
-      ]
-    },
-    {
-      "step": 8,
-      "title": "Electronics",
-      "items": [
-        {
-          "name": "Circuit components",
-          "quantity": 2
-        },
-        {
-          "name": "CCS Painkiller inhaler",
-          "quantity": 3
-        },
-        {
-          "name": "CCS small oxygen inhaler tank",
-          "quantity": 3
-        },
-        {
-          "name": "METALIFE medical components",
-          "quantity": 2
-        }
-      ]
-    },
-    {
-      "step": 9,
-      "title": "Optical Sensors",
-      "items": [
-        {
-          "name": "Holocene Holographic processor",
-          "quantity": 1
-        },
-        {
-          "name": "CCS Hydrogel Burn kit",
-          "quantity": 3
-        },
-        {
-          "name": "Circuit components",
-          "quantity": 2
-        },
-        {
-          "name": "Holocene Holographic processor",
-          "quantity": 1
-        }
-      ]
-    },
-    {
-      "step": 10,
-      "title": "Hostile Infringement Protection Firmware",
-      "items": []
-    },
-    {
-      "step": 11,
-      "title": "Assembly and Calibration",
-      "items": [
-        {
-          "name": 'SPI "Smartwrench" Powered adjustable wrench',
-          "quantity": 1
-        },
-        {
-          "name": "High-load auxiliary cable",
-          "quantity": 1
-        }
-      ]
-    },
-    {
-      "step": 12,
-      "title": "Assembly Slot",
-      "items": []
-    },
-    {
-      "step": 13,
-      "title": "Cargo Test",
-      "items": []
-    },
-    {
-      "step": 14,
-      "title": "System Integration",
-      "items": []
-    },
-    {
-      "step": 15,
-      "title": "Transfer",
-      "items": []
-    }
-  ];
-
   // relay/src/page-lifetime.ts
   var record = (x) => x && typeof x === "object" && !Array.isArray(x) ? x : {};
-  var rows = (x, maximum) => Array.isArray(x) ? x.slice(0, maximum).map(record) : [];
-  var label = (x) => typeof x === "string" ? x.slice(0, 130) : "";
   var count = (x) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : null;
-  var step = (x) => {
-    const n = count(typeof x === "string" && /^\d+$/.test(x) ? Number(x) : x);
-    return n && n <= 100 ? n : null;
-  };
-  function wings(action, input) {
-    const data = record(input);
-    if (action === "list.history" && Array.isArray(data.items)) {
-      const items = rows(data.items, 32).filter((i) => step(i.step)).map((i) => ({
-        step: step(i.step),
-        title: label(i.title),
-        status: label(i.status),
-        completedSubtasks: count(i.completedSubtasks),
-        totalSubtasks: count(i.totalSubtasks)
-      }));
-      return items.length ? { items } : null;
-    }
-    if (action !== "get.page" || !step(data.currentStep)) return null;
-    return { currentStep: step(data.currentStep), status: label(data.status), currentStepSubtasks: rows(data.currentStepSubtasks, 32).map((s) => ({
-      title: label(s.title),
-      status: label(s.status),
-      buyCost: count(s.buyCost),
-      barterItems: rows(s.barterItems, 20).map((i) => ({
-        title: label(i.title),
-        availableQuantity: count(i.availableQuantity),
-        requiredQuantity: count(i.requiredQuantity)
-      })).filter((i) => i.title)
-    })) };
-  }
   function visible(node) {
     const style = getComputedStyle(node);
     return node.getClientRects().length > 0 && style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse";
@@ -226,6 +10,7 @@
   var windowTitle = '[data-component-name="ApplicationTitleText"]';
   var windowShell = '[data-component-name="ApplicationWindow"]';
   var terminalName = /^(?:terminal hack|终端入侵|终端破解)$/i;
+  var partitionName = /^(?:data partition|数据分区)$/i;
   var timedTitle = /^(?:terminal hack|ice wall break|signal decode|data partition|sudoku|终端入侵|终端破解|ICE WALL 破解|信号解码|数据分区|数独)$/i;
   var activitySelectors = [
     "IceWallBreakApplication",
@@ -267,16 +52,25 @@
     '[role="button"]',
     ...["Timer", "Countdown", "WallBoard", "History", "EventLog"].flatMap((part) => ["data-component-name", "data-sentry-component", "data-sentry-element"].map((attribute) => "[" + attribute + '*="' + part + '"]'))
   ].join(",");
-  function waitingMarker(app, component, titlePattern, messagePattern) {
-    if (!visible(app)) return null;
+  function recoveryVisible(node) {
+    if (!node.getClientRects().length) return false;
+    let depth = 0;
+    for (let parent = node; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (++depth > 128 || parent.hasAttribute?.("hidden") || parent.hasAttribute?.("inert") || parent.getAttribute?.("aria-hidden") === "true" || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return false;
+    }
+    return true;
+  }
+  function waitingMarker(app, component, titlePattern, messagePattern, protectedSelector = protectedContent) {
+    if (!recoveryVisible(app)) return null;
     const shell = app.closest(windowShell);
     const title = shell?.querySelector(windowTitle);
     const matchesTitle = !!title && titlePattern.test(title.textContent?.trim() || "");
-    if (!app.matches(component) && !(app === shell && matchesTitle)) return null;
+    if (!(component && app.matches(component)) && !(app === shell && matchesTitle)) return null;
     if (title && !matchesTitle) return null;
     const root = shell || app;
     const header = title?.closest('[data-sentry-element="ApplicationHeaderStyled"]') || title?.closest('[data-component-name="ApplicationTitle"]') || title;
-    const hasPlayControls = Array.from(root.querySelectorAll(protectedContent)).some((el) => !header?.contains(el) && visible(el));
+    const hasPlayControls = Array.from(root.querySelectorAll(protectedSelector)).some((el) => !header?.contains(el) && visible(el));
     if (hasPlayControls) return null;
     let body = root.innerText.trim();
     if (header) {
@@ -293,9 +87,13 @@
   function emptyIce(app) {
     return !!waitingMarker(app, iceComponent, iceName, iceConnection);
   }
+  function partitionWait(app) {
+    return waitingMarker(app, null, partitionName, connectionLine, protectedContent + ',svg,[role="gridcell"],[data-component-name*="Board"],[data-sentry-element*="Grid"],[data-sentry-component*="Board"]');
+  }
   function readRecovery(owner) {
     if (owner === "initial-fetch") return "startup-read";
     if (owner === "manual-market:roster-home" || owner === "manual-market:roster-usol") return "roster-read";
+    if (owner === "auto-update-markets" || owner === "manual-market:COR3_REFRESH_ALL_MARKETS_SEQ") return "market-read";
     return null;
   }
   function monitor() {
@@ -308,13 +106,14 @@
     function observe(o) {
       const read = o.ticket && o.expired && o.fault === "lease-expired" ? readRecovery(o.active) : null;
       const equip = o.active === "page-equip" && o.fault === "equipment-unconfirmed" && o.equipmentChecks >= 2;
-      const connection = o.emptyIce ? "ice-empty" : o.terminal ? "terminal-connect" : null;
+      const connection = o.emptyIce ? "ice-empty" : o.terminal ? "terminal-connect" : o.partition ? "partition-connect" : null;
       const reason = connection ?? (equip ? "equipment-unconfirmed" : read);
-      const node = o.emptyIce || o.terminal || null;
+      const node = o.emptyIce || o.terminal || o.partition || null;
       const progress = connection ? o.batchProgress : o.ticket;
       const key = JSON.stringify([o.account, o.documentId, reason, progress]);
       const blockedWork = o.batchBusy || o.queued || !!o.active && !equip && !read;
-      const blocked = !o.account || !o.documentId || !o.online || !o.permitted || o.busy || !connection && blockedWork;
+      const independentWork = o.partition ? !!(o.active || o.queued || o.batchBusy) : !connection && blockedWork;
+      const blocked = !o.account || !o.documentId || !o.online || !o.permitted || o.busy || independentWork;
       if (blocked || wasBlocked || key !== signature || node !== previousNode || o.now < last || o.now - last > 95e3) {
         evidenceSince = o.now;
       }
@@ -330,7 +129,7 @@
     return Object.assign(observe, { reset });
   }
   function isConnectionWait(reason) {
-    return reason === "terminal-connect" || reason === "ice-empty";
+    return reason === "terminal-connect" || reason === "ice-empty" || reason === "partition-connect";
   }
   function canReload(history, at, reason, lastRecovery) {
     if (!Array.isArray(history) || history.some((x) => !Number.isFinite(x) || x > at)) return false;
@@ -341,5 +140,29 @@
     }
     return history.filter((x) => x > at - 216e5).length < 2 && !history.some((x) => x > at - 18e5);
   }
-  Object.assign(globalThis, { Cor3PageLifetime: Object.freeze({ wings, wingsMaterials, timedWindows, emptyIce, terminalWait, readRecovery, monitor, isConnectionWait, canReload }) });
+  var recoveryMessages = /* @__PURE__ */ new Map([
+    ["terminal-connect", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u7EC8\u7AEF\u8FDE\u63A5\u957F\u65F6\u95F4\u65E0\u8FDB\u5C55"],
+    ["ice-empty", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1AICE Wall \u5B89\u5168\u901A\u9053\u957F\u65F6\u95F4\u65E0\u8FDB\u5C55"],
+    ["partition-connect", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1AData Partition \u957F\u65F6\u95F4\u672A\u8FDE\u4E0A\u670D\u52A1\u5668"],
+    ["startup-read", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u542F\u52A8\u8BFB\u53D6\u8D85\u65F6"],
+    ["roster-read", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u8FDC\u5F81\u540D\u5355\u8BFB\u53D6\u8D85\u65F6"],
+    ["market-read", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u5E02\u573A\u8BFB\u53D6\u8D85\u65F6"],
+    ["equipment-unconfirmed", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u914D\u88C5\u7ED3\u679C\u957F\u65F6\u95F4\u672A\u786E\u8BA4"],
+    ["idle", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u6E38\u620F\u9875\u957F\u671F\u540E\u53F0\u7A7A\u95F2"]
+  ]);
+  function takeRecovery(scope) {
+    if (!scope?.accountId || !scope.documentId) return null;
+    try {
+      const key = "cor3.relay.reload." + scope.accountId + ".last";
+      const saved = record(JSON.parse(sessionStorage.getItem(key) || "null"));
+      if (typeof saved.documentId !== "string" || saved.documentId === scope.documentId || saved.reported === true || count(saved.at) === null || Number(saved.at) > Date.now()) return null;
+      const message = typeof saved.reason === "string" && recoveryMessages.get(saved.reason);
+      if (!message) return null;
+      sessionStorage.setItem(key, JSON.stringify({ ...saved, reported: true }));
+      return message;
+    } catch {
+      return null;
+    }
+  }
+  Object.assign(globalThis, { Cor3PageLifetime: Object.freeze({ timedWindows, emptyIce, terminalWait, partitionWait, readRecovery, monitor, isConnectionWait, canReload, takeRecovery }) });
 })();

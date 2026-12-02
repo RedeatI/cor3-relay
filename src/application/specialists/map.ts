@@ -3,14 +3,9 @@ import type { SpecialistState, StashExpansion, StashExpansionOffer } from '../..
 
 function toIsoString(value: string | number | null | undefined): string | null {
     if (value === null || value === undefined) return null;
-    if (typeof value === 'number') {
-        if (!Number.isFinite(value)) return null;
-        // Accept both seconds and milliseconds since epoch.
-        const milliseconds = value < 1_000_000_000_000 ? value * 1000 : value;
-        return new Date(milliseconds).toISOString();
-    }
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toISOString();
+    // Accept both seconds and milliseconds since epoch.
+    const date = new Date(typeof value === 'number' && value < 1_000_000_000_000 ? value * 1000 : value);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
 export function mapSpecialistState(raw: unknown): SpecialistState | null {

@@ -1,33 +1,55 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runInNewContext } from 'node:vm';
 import { buildSync } from 'esbuild';
-import { runtimeRoot } from './build.ts';
+import { uiCatalog } from '../src/locales/index.ts';
+import { localeRegistry } from '../src/locales/registry.ts';
+import { checkedDirectory, root, runtimeRoot } from './release-paths.ts';
+
+function writeGenerated(path: string, content: string | Uint8Array): void {
+    const bytes = Buffer.from(content);
+    try {
+        if (readFileSync(path).equals(bytes)) return;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    writeFileSync(path, bytes);
+}
+
+function generateScript(name: string, minify: boolean): void {
+    const path = join(runtimeRoot, 'extension', name + '.js');
+    const result = buildSync({
+        entryPoints: [join(runtimeRoot, 'src', name + '.ts')],
+        outfile: path,
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        target: ['chrome128'],
+        charset: name === 'ui-language' ? 'utf8' : 'ascii',
+        write: false,
+        ...(minify ? {
+            minify: true,
+            banner: { js: `// Generated from relay/src/${name}.ts. Do not edit this artifact directly.` },
+            legalComments: 'inline',
+            logLevel: 'silent',
+        } : {}),
+    });
+    const output = result.outputFiles[0];
+    if (!output) throw new Error(`Missing generated script: ${name}`);
+    writeGenerated(path, output.contents);
+}
 
 export function compileLanguage(): void {
-    buildSync({entryPoints:[join(runtimeRoot,'src','page-lifetime.ts')],outfile:join(runtimeRoot,'extension','page-lifetime.js'),bundle:true,platform:'browser',format:'iife',target:['chrome128']});
-    const popup = readFileSync(join(runtimeRoot, 'extension', 'popup.js'), 'utf8');
-    function literal(name: string, close: string): unknown {
-        const marker = `  var ${name} = `;
-        const start = popup.indexOf(marker);
-        const end = popup.indexOf(`\n  ${close};`, start);
-        if (start < 0 || end < start) throw new Error(`Missing legacy language catalog: ${name}`);
-        return runInNewContext('(' + popup.slice(start + marker.length, end + 4) + ')', {}, { timeout: 1000 });
+    checkedDirectory(root, ['relay', 'src']);
+    checkedDirectory(root, ['relay', 'extension']);
+    generateScript('page-lifetime', false);
+    for (const locale of localeRegistry.locales) {
+        if (!locale.extensionLocale) continue;
+        const directory = checkedDirectory(root, ['relay', 'extension', '_locales', locale.extensionLocale], true);
+        mkdirSync(directory, { recursive: true });
+        const messages = { extension_description: { message: uiCatalog.format(locale.id, 'extension.description') } };
+        writeGenerated(join(directory, 'messages.json'), JSON.stringify(messages, null, 2) + '\n');
     }
-    const pairs: [string, string][] = [];
-    for (const name of ['STATIC_ZH', 'ERROR_ZH']) pairs.push(...Object.entries(literal(name, '}') as Record<string, string>));
-    for (const name of ['PHRASE_ZH', 'ERROR_PHRASES_ZH']) pairs.push(...literal(name, ']') as [string, string][]);
-    const quoted = '("(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\')';
-    const call = new RegExp('\\bt\\(\\s*' + quoted + '\\s*,\\s*' + quoted, 'g');
-    for (const match of popup.matchAll(call)) {
-        const en = runInNewContext(match[1]!, {}, { timeout: 1000 }) as string;
-        const zh = runInNewContext(match[2]!, {}, { timeout: 1000 }) as string;
-        if (en && zh) pairs.push([en, zh]);
-    }
-    writeFileSync(join(runtimeRoot, 'src', 'legacy-ui-messages.ts'), '// Generated from the retained popup dictionaries.\nexport const LEGACY_MESSAGES: readonly (readonly [string, string])[] = ' + JSON.stringify(pairs, null, 2) + ';\n');
-    buildSync({ entryPoints: [join(runtimeRoot, 'src', 'ui-language.ts')], outfile: join(runtimeRoot, 'extension', 'ui-language.js'), bundle: true, minify: true, platform: 'browser', format: 'iife', target: ['chrome128'], banner: { js: '// Generated from relay/src/ui-language.ts. Do not edit this artifact directly.' }, legalComments: 'inline', logLevel: 'silent' });
-    buildSync({ entryPoints: [join(runtimeRoot, 'src', 'loadout-details.ts')], outfile: join(runtimeRoot, 'extension', 'loadout-details.js'), bundle: true, minify: true, platform: 'browser', format: 'iife', target: ['chrome128'], banner: { js: '// Generated from relay/src/loadout-details.ts. Do not edit this artifact directly.' }, legalComments: 'inline', logLevel: 'silent' });
-    buildSync({ entryPoints: [join(runtimeRoot, 'src', 'loadout-plan-cache.ts')], outfile: join(runtimeRoot, 'extension', 'loadout-plan-cache.js'), bundle: true, minify: true, platform: 'browser', format: 'iife', target: ['chrome128'], banner: { js: '// Generated from relay/src/loadout-plan-cache.ts. Do not edit this artifact directly.' }, legalComments: 'inline', logLevel: 'silent' });
+    for (const name of ['ui-language', 'game-ui-language-worker', 'loadout-details', 'loadout-plan-cache', 'expedition-goals', 'loadout-presets', 'stash-space', 'expedition-mailbox']) generateScript(name, true);
 }
 
 if (process.argv[1]?.endsWith('compile-language.ts')) compileLanguage();

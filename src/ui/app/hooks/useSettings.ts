@@ -51,7 +51,12 @@ export interface SettingsState {
 
 export function useSettings(portal: PopupPortal, deps: SettingsDeps): SettingsState {
     const { activePage, setActivePage, reloadAutomation, reportDetail } = deps;
-    const [settings, setSettings] = useState<SettingsV1 | null>(null);
+    const [settings, setSettingsState] = useState<SettingsV1 | null>(null);
+    const settingsReadRevision = useRef(0);
+    const setSettings = useCallback((value: SettingsV1 | null) => {
+        settingsReadRevision.current += 1;
+        setSettingsState(value);
+    }, []);
     const [auth, setAuth] = useState<AuthStatus | null>(null);
     const languageInitStarted = useRef(false);
     const [panelOpen, setPanelOpen] = useState<Record<string, boolean>>({});
@@ -83,9 +88,17 @@ export function useSettings(portal: PopupPortal, deps: SettingsDeps): SettingsSt
     }, [portal]);
 
     const loadSettings = useCallback(async () => {
-        const response = await portal.getSettings();
-        if (response.ok) setSettings(response.value);
-        else reportDetail(response.error.message);
+        const revision = ++settingsReadRevision.current;
+        try {
+            const response = await portal.getSettings();
+            if (revision !== settingsReadRevision.current) return;
+            if (response.ok) setSettingsState(response.value);
+            else reportDetail(response.error.message);
+        } catch (error) {
+            if (revision === settingsReadRevision.current) {
+                reportDetail(error instanceof Error ? error.message : String(error));
+            }
+        }
     }, [portal, reportDetail]);
 
     const loadAuth = useCallback(async () => {
@@ -97,6 +110,7 @@ export function useSettings(portal: PopupPortal, deps: SettingsDeps): SettingsSt
     useEffect(() => {
         void loadSettings();
         void loadAuth();
+        return () => { settingsReadRevision.current += 1; };
     }, [loadSettings, loadAuth]);
 
     const checkUpdates = useCallback(async () => {

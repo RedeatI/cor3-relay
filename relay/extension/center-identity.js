@@ -5,10 +5,10 @@
  const nonce=()=>Array.from(root.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
  const clock=()=>root.performance?.now?.()??Date.now();
  const stableCheckMs=60000,unreadyCheckMs=15000,firstRetryMs=2000,maxRetryMs=30000;
- let documentId=null,last=null,hard=false,observedIdentity=null,scanTimer=null,nextBindingRepair=0;
+ let documentId=null,last=null,hard=false,historyParked=false,observedIdentity=null,scanTimer=null,nextBindingRepair=0;
  const bad=(code,count=0)=>({code,count});
  function inspect(){try{
-  if(hard)return bad('CENTER_IDENTITY_REVOKED');
+  if(hard||historyParked)return bad('CENTER_IDENTITY_REVOKED');
   const u=new URL(root.location.href);if(u.protocol!=='https:'||!['cor3.gg','os.cor3.gg'].includes(u.hostname)||u.port||u.username||u.password)return bad('CENTER_IDENTITY_UNAVAILABLE');
   const list=root.document.querySelectorAll(selector);observedIdentity=list.length===1?list[0]:null;const count=Math.min(list.length,2);
   if(!list.length)return bad('CENTER_IDENTITY_SELECTOR_MISSING');if(list.length!==1)return bad('CENTER_IDENTITY_SELECTOR_MULTIPLE',count);
@@ -24,12 +24,12 @@
   try{Promise.resolve(api.runtime.sendMessage({type:'cor3-center-revoked',documentId:old})).catch(()=>{})}catch{}
  }
  function refresh(){const current=inspect();if(current.code){invalidate(current.code);return current;}if(last&&(last.account!==current.account||last.url!==current.url))invalidate();if(!documentId){documentId=nonce();schedule();}last=current;return {...current,documentId};}
- let announced=null, announcementFlight=false, nextAttempt=0, retryMs=firstRetryMs, noticeSequence=0, reconnectRequested=false;
+ let announced=null, announcementFlight=false, nextAttempt=0, retryMs=firstRetryMs, noticeSequence=0, reconnectRequested=false,cancelAnnouncement=null;
  let connection={code:'CENTER_ACCOUNT_NOT_READY'};
  function resetRetry(){nextAttempt=0;retryMs=firstRetryMs;}
  function schedule(){
   clearTimeout(scanTimer);scanTimer=null;
-  if(hard||announcementFlight)return;
+  if(hard||historyParked||announcementFlight)return;
   const delay=!documentId?unreadyCheckMs:documentId===announced?stableCheckMs:Math.max(0,nextAttempt-clock());
   scanTimer=setTimeout(()=>{scanTimer=null;check();},delay);scanTimer?.unref?.();
  }
@@ -40,20 +40,23 @@
   let deadline;
   announcementFlight=true;
   const request=Promise.resolve().then(()=>api.runtime.sendMessage({type:'cor3-center-page-ready',documentId:id}));
-  const timeout=new Promise(resolve=>{deadline=setTimeout(()=>resolve({ok:false,code:'CENTER_PROBE_TIMEOUT'}),10000);});
+  const timeout=new Promise(resolve=>{
+   cancelAnnouncement=()=>resolve({ok:false,code:'CENTER_IDENTITY_REVOKED'});
+   deadline=setTimeout(()=>resolve({ok:false,code:'CENTER_PROBE_TIMEOUT'}),10000);
+  });
   Promise.race([request,timeout]).then(result=>{
-   if(sequence!==noticeSequence||hard)return;
+   if(sequence!==noticeSequence||hard||historyParked)return;
    connection={code:result?.ok?'CENTER_CONNECTED':result?.code||'CENTER_RECEIVER_UNAVAILABLE'};
    if(result?.ok){announced=id;resetRetry();}else retry();
   },()=>{
-   if(sequence===noticeSequence&&!hard){connection={code:'CENTER_RECEIVER_UNAVAILABLE'};retry();}
-  }).finally(()=>{clearTimeout(deadline);announcementFlight=false;if(reconnectRequested&&!hard){reconnectRequested=false;announced=null;resetRetry();check();}else schedule();});
+   if(sequence===noticeSequence&&!hard&&!historyParked){connection={code:'CENTER_RECEIVER_UNAVAILABLE'};retry();}
+  }).finally(()=>{clearTimeout(deadline);announcementFlight=false;cancelAnnouncement=null;if(reconnectRequested&&!hard&&!historyParked){reconnectRequested=false;announced=null;resetRetry();check();}else schedule();});
  }
- function check(){if(!hard){announce(refresh());schedule();}}
+ function check(){if(!hard&&!historyParked){announce(refresh());schedule();}}
  function reconnect(){announced=null;resetRetry();if(announcementFlight)reconnectRequested=true;else check();}
  // The worker may have lost a binding that this document previously announced.
  function recheckBinding(expectedDocument){
-  if(hard||announcementFlight||connection.code!=='CENTER_CONNECTED'||!expectedDocument||
+  if(hard||historyParked||announcementFlight||connection.code!=='CENTER_CONNECTED'||!expectedDocument||
      expectedDocument!==announced||clock()<nextBindingRepair)return;
   if(refresh().documentId!==expectedDocument)return;
   nextBindingRepair=clock()+maxRetryMs;
@@ -61,9 +64,20 @@
   reconnect();
  }
  function visible(){if(!root.document.hidden)check();}
- function revoke(){if(hard)return;hard=true;invalidate();observer.disconnect();schedule();root.document.removeEventListener?.('visibilitychange',visible);}
+ function revoke(){if(hard)return;hard=true;invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();root.document.removeEventListener?.('visibilitychange',visible);}
+ function hide(event){
+  if(event?.isTrusted===false||hard)return;
+  if(event?.persisted!==true){revoke();return;}
+  historyParked=true;reconnectRequested=false;
+  invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();
+ }
+ function show(event){
+  if(event?.isTrusted===false||hard)return;
+  if(historyParked&&event?.persisted===true){historyParked=false;startObserver();reconnect();}
+  else check();
+ }
  const listener=(m,sender)=>{
-  if(sender?.id===api.runtime.id&&!sender.tab&&m?.type==='cor3-center-page-active'&&!hard){reconnect();return;}
+  if(sender?.id===api.runtime.id&&!sender.tab&&m?.type==='cor3-center-page-active'&&!hard&&!historyParked){reconnect();return;}
   if(sender?.id!==api.runtime.id||sender.tab||!m||Object.keys(m).sort().join('|')!=='nonce|type'||m.type!=='cor3-center-probe'||typeof m.nonce!=='string'||!/^[a-f0-9]{32}$/.test(m.nonce))return;
   const current=refresh();
   const reply=current.code?{type:'cor3-center-diagnostic',nonce:m.nonce,code:current.code,count:current.count}:{type:'cor3-center-observation',nonce:m.nonce,account:current.account,documentId:current.documentId,url:current.url};
@@ -79,12 +93,13 @@
    return true;
   });
  }
- const observer=new root.MutationObserver(records=>{if(identityAffected(records))check();});observer.observe(root.document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-hidden','inert','style','class','data-component-name']});
+ const observer=new root.MutationObserver(records=>{if(identityAffected(records))check();});const startObserver=()=>observer.observe(root.document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-hidden','inert','style','class','data-component-name']});startObserver();
  api.storage?.onChanged?.addListener((changes,area)=>{
-  if(!hard&&area==='local'&&changes.cor3CenterRuntimeEpoch)reconnect();
+  if(!hard&&!historyParked&&area==='local'&&changes.cor3CenterRuntimeEpoch)reconnect();
  });
- api.runtime.onMessage.addListener(listener);for(const e of ['pagehide','popstate','hashchange'])root.addEventListener(e,revoke,{once:true});
- root.addEventListener('focus',check);root.addEventListener('pageshow',check);root.document.addEventListener?.('visibilitychange',visible);
+ api.runtime.onMessage.addListener(listener);root.addEventListener('pagehide',hide);
+ for(const e of ['popstate','hashchange'])root.addEventListener(e,revoke,{once:true});
+ root.addEventListener('focus',check);root.addEventListener('pageshow',show);root.document.addEventListener?.('visibilitychange',visible);
  root.Cor3CenterIdentity=Object.freeze({recheckBinding,status:()=>({...connection}),snapshot(){const current=refresh();return current.code?null:Object.freeze({accountId:current.account,documentId:current.documentId,url:current.url});}});
  check();
 })(globalThis);

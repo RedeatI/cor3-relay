@@ -36,6 +36,15 @@ export type BridgeResult<T> =
     | { readonly ok: true; readonly value: T }
     | { readonly ok: false; readonly error: BridgeError };
 
+export const bridgeResultSchema = z.discriminatedUnion('ok', [
+    // JSON-based browser transports can omit a successful undefined value.
+    z.object({ ok: z.literal(true), value: z.unknown().optional() }),
+    z.object({
+        ok: z.literal(false),
+        error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
+    }),
+]);
+
 export type BridgeRequest<T = unknown> = BridgeEnvelope<T>;
 export type BridgeResponse<T = unknown> = BridgeEnvelope<BridgeResult<T>> & {
     readonly replyTo: string;

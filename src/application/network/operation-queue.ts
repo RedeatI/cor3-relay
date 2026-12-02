@@ -82,7 +82,7 @@ export class NetworkOperationQueue {
                 cancelled: false,
             };
             this.waiting.push(operation);
-            this.waiting.sort((left, right) => right.priority - left.priority || left.enqueuedAt - right.enqueuedAt || left.id.localeCompare(right.id));
+            this.waiting.sort((left, right) => right.priority - left.priority);
             this.notify();
             this.pump();
         });
@@ -106,7 +106,6 @@ export class NetworkOperationQueue {
     }
 
     status(): NetworkOperationQueueStatus {
-        this.updatedAt = this.now();
         const running = this.running
             ? {
                 id: this.running.id,
@@ -167,6 +166,10 @@ export class NetworkOperationQueue {
 
     private notify(): void {
         this.updatedAt = this.now();
-        this.onChange?.(this.status());
+        try {
+            this.onChange?.(this.status());
+        } catch {
+            // UI diagnostics must not prevent an operation from starting or finishing.
+        }
     }
 }

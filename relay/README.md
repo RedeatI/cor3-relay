@@ -1,4 +1,4 @@
-# COR3 Relay 2.3.8
+# COR3 Relay
 
 Chrome and Edge compatibility runtime. See the [architecture decision](../docs/architecture/relay-runtime-import.md)
 for its relationship to the upstream TypeScript rewrite.
@@ -12,8 +12,8 @@ npm run relay:build
 ```
 
 Load `build/relay/Chrome/extension` or `build/relay/Edge/extension` as an unpacked
-extension. These are separate manifests over the same runtime. The build does
-not copy a personal extension key or browser configuration. No native host or
+extension. One source manifest defines both packages. The build adds the browser
+label. Packaged files use the public extension identity and settings. No native host or
 additional browser component is required. The optional native bridge is disabled.
 
 Keep an installation's folder and extension identity stable when updating.
@@ -26,16 +26,19 @@ on; saved explicit off values remain authoritative. Puzzles use their current
 page scope independently of account identification. Account actions require the
 matching account and document.
 
-The toolbar popup's final row selects **CN / EN**. First use follows the browser;
-a manual choice is remembered for that browser profile and synchronizes C3 and
-owned extension pages. C3 has no duplicate language setting.
+Relay follows the selected in-game language across C3, the toolbar, the sidebar
+and diagnostics. The supported languages are English, Chinese, Russian, German,
+Japanese, French and Spanish. The view uses English before detecting a supported
+game language.
 
 Opening C3 reuses successful reads: loadout and Daily for up to five minutes,
 expeditions and drone data for one minute, and markets for up to five minutes or
 their next reset, whichever is sooner. Initial page connection still reads
 automatically. Expiry while C3 is closed does not start another full read; the
 next open fills expired or missing data. Live queue/permission state and manual
-refreshes are independent of this data cache.
+refreshes are independent of this data cache. C3 reads current settings and
+timestamps without pulling unchanged large fields. A drone update, for example,
+can refresh the drone field while keeping the existing inventory projection.
 
 Loadout controls show actual hardware parameters, current/selected comparisons,
 software ability ranges and resource demands. Missing values are not invented.

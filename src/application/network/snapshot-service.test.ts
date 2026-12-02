@@ -63,6 +63,40 @@ describe('NetworkSnapshotService', () => {
         expect(calls).toBe(2);
     });
 
+    it('discards an in-flight refresh after invalidation', async () => {
+        const clock = new FakeClock(10);
+        const updates: NetworkSnapshot[] = [];
+        let finish: (result: { ok: true; value: NetworkSnapshot }) => void = () => {};
+        const service = new NetworkSnapshotService({
+            getSnapshot: () => new Promise((resolve) => { finish = resolve; }),
+        }, clock, { onUpdate: (value) => { updates.push(value); } });
+        const previous = service.get(true);
+        service.invalidate();
+        finish({ ok: true, value: snapshot(10) });
+        expect(await previous).toMatchObject({ ok: false, error: { code: 'GAME_MAP_INVALIDATED' } });
+        expect(service.getCached()).toBeNull();
+        expect(updates).toHaveLength(0);
+    });
+
+    it('keeps a newer live map when a slower request or hydration completes', async () => {
+        const clock = new FakeClock(10);
+        const updates: NetworkSnapshot[] = [];
+        const pending: Array<(result: { ok: true; value: NetworkSnapshot }) => void> = [];
+        const service = new NetworkSnapshotService({
+            getSnapshot: () => new Promise((resolve) => { pending.push(resolve); }),
+        }, clock, { onUpdate: (value) => { updates.push(value); } });
+        const previous = service.get(true);
+        clock.advance(10);
+        const latest = service.get(true);
+        pending[1]!({ ok: true, value: snapshot(20) });
+        await latest;
+        pending[0]!({ ok: true, value: snapshot(10) });
+        expect(await previous).toMatchObject({ ok: true, value: { capturedAt: 20 } });
+        service.hydrate(snapshot(30));
+        expect(service.getCached()?.capturedAt).toBe(20);
+        expect(updates.map((value) => value.capturedAt)).toEqual([20]);
+    });
+
     it('stops using a fallback after the maximum age', async () => {
         const clock = new FakeClock(0);
         let fail = false;

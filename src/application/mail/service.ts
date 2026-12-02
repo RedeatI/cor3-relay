@@ -39,6 +39,7 @@ interface ClaimOutcome {
     readonly message: string | null;
     readonly stashFull: boolean;
     readonly fallbackUsed: boolean;
+    readonly retryable?: boolean;
 }
 
 
@@ -62,6 +63,12 @@ function claimStatusFromResult(value: unknown): { readonly ok: boolean; readonly
             ? entry.message
             : typeof entry.status === 'string' ? `Claim status: ${entry.status}` : 'Claim was rejected',
     };
+}
+
+function isUnconfirmedClaim(error: { readonly code: string; readonly message: string }): boolean {
+    // Both the game request and the tab transport can expire after dispatch.
+    return error.code === 'GAME_TIMEOUT' || error.code === 'MAIL_TIMEOUT'
+        || (error.code === 'MAIL_FAILED' && /timed out|timeout/i.test(error.message));
 }
 
 export class MailService {
@@ -136,7 +143,7 @@ export class MailService {
             let outcome: ClaimOutcome | null = null;
             for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
                 outcome = await this.claimOne(message);
-                if (outcome.ok || outcome.stashFull) break;
+                if (outcome.ok || outcome.stashFull || outcome.retryable === false) break;
                 if (attempt < MAX_CLAIM_ATTEMPTS - 1) await this.sleep(1500 * (attempt + 1));
             }
             if (outcome?.ok) {
@@ -163,7 +170,13 @@ export class MailService {
         if (isStashCapacityError(result.error.message) && this.stash) {
             return this.tryFallback(message, result.error.message);
         }
-        return { ok: false, message: result.error.message, stashFull: false, fallbackUsed: false };
+        return {
+            ok: false,
+            message: result.error.message,
+            stashFull: false,
+            fallbackUsed: false,
+            retryable: !isUnconfirmedClaim(result.error),
+        };
     }
 
     private async tryFallback(message: MailMessage, claimError: string | null): Promise<ClaimOutcome> {
@@ -178,10 +191,16 @@ export class MailService {
         if (!placements || placements.length === 0) {
             return { ok: false, message: claimError ?? 'Stash is full', stashFull: true, fallbackUsed: false };
         }
-        for (const placement of placements) {
+        for (const [index, placement] of placements.entries()) {
             const item = await this.mail.claimItem(placement.attachmentId, placement.x, placement.y, placement.rotated);
             if (!item.ok) {
-                return { ok: false, message: item.error.message, stashFull: false, fallbackUsed: false };
+                return {
+                    ok: false,
+                    message: item.error.message,
+                    stashFull: false,
+                    fallbackUsed: false,
+                    retryable: index === 0 && !isUnconfirmedClaim(item.error),
+                };
             }
         }
         return { ok: true, message: null, stashFull: false, fallbackUsed: true };

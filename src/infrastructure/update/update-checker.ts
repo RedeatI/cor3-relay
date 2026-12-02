@@ -22,8 +22,9 @@ const REMOTE_URLS = [
 const RELEASE_API_URLS = [
     'https://api.github.com/repos/SaltApocalypse/cor3-helper/releases/latest',
 ] as const;
-/** 0 means no request timeout. */
-const DEFAULT_TIMEOUT_MS = 0;
+const DEFAULT_TIMEOUT_MS = 3_000;
+const CHECK_BUDGET_MS = 12_000;
+const RELEASES_PAGE = 'https://github.com/SaltApocalypse/cor3-helper/releases';
 
 const remotePackageSchema = z.object({
     version: z.string().min(1),
@@ -107,11 +108,21 @@ export interface UpdateCheckerOptions {
     readonly now?: () => number;
     readonly fetchImpl?: typeof fetch;
     readonly releaseUrl?: string;
-    /** 0 disables the abort timer. */
+    /** Per-source timeout. 0 disables both the per-source and overall timeout. */
     readonly timeoutMs?: number;
 }
 
-type Attempt = { readonly ok: true; readonly value: UpdateCheckResult } | { readonly ok: false; readonly error: string };
+type UpdateResult = Result<UpdateCheckResult, { readonly code: string; readonly message: string }>;
+
+function httpsLink(input: string | undefined): string | null {
+    if (!input) return null;
+    try {
+        const url = new URL(input);
+        return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+    } catch {
+        return null;
+    }
+}
 
 export class UpdateChecker {
     private readonly urls: readonly string[];
@@ -120,6 +131,7 @@ export class UpdateChecker {
     private readonly fetchImpl: typeof fetch;
     private readonly releaseUrl: string;
     private readonly timeoutMs: number;
+    private readonly inFlight = new Map<string, Promise<UpdateResult>>();
 
     constructor(options: UpdateCheckerOptions = {}) {
         this.urls = options.urls ?? REMOTE_URLS;
@@ -127,26 +139,57 @@ export class UpdateChecker {
         // to API URLs explicitly; production uses the defaults.
         this.apiUrls = options.apiUrls ?? (options.urls ? [] : RELEASE_API_URLS);
         this.now = options.now ?? (() => Date.now());
-        this.fetchImpl = options.fetchImpl ?? fetch;
-        this.releaseUrl = options.releaseUrl ?? 'https://github.com/SaltApocalypse/cor3-helper/releases';
+        this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+        this.releaseUrl = httpsLink(options.releaseUrl) ?? RELEASES_PAGE;
         this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     }
 
-    async check(current: string): Promise<Result<UpdateCheckResult, { readonly code: string; readonly message: string }>> {
+    check(current: string): Promise<UpdateResult> {
+        const existing = this.inFlight.get(current);
+        if (existing) return existing;
+        const pending = this.checkSources(current).finally(() => this.inFlight.delete(current));
+        this.inFlight.set(current, pending);
+        return pending;
+    }
+
+    private async checkSources(current: string): Promise<UpdateResult> {
         const errors: string[] = [];
-        // The releases API is authoritative and usually responds fastest.
-        for (const url of this.apiUrls) {
-            const attempt = await this.checkRelease(url, current);
-            if (attempt.ok) return ok(attempt.value);
-            errors.push(attempt.error);
-        }
-        // Fall back to the package metadata, v2 first and main second. The
-        // first successful endpoint wins so one blocked host cannot hold the
-        // whole check hostage.
-        for (const url of this.urls) {
-            const attempt = await this.checkPackage(url, current);
-            if (attempt.ok) return ok(attempt.value);
-            errors.push(attempt.error);
+        const deadline = performance.now() + CHECK_BUDGET_MS;
+        const sources = [
+            ...this.apiUrls.map(url => ({ url, release: true })),
+            ...this.urls.map(url => ({ url, release: false })),
+        ];
+        for (const { url, release } of sources) {
+            const timeout = this.timeoutMs > 0
+                ? Math.min(this.timeoutMs, Math.ceil(deadline - performance.now()))
+                : 0;
+            if (this.timeoutMs > 0 && timeout <= 0) break;
+            try {
+                const metadata = await this.fetchMetadata(url, timeout, release);
+                let latest: string;
+                let releaseUrl = this.releaseUrl;
+                if (release) {
+                    const parsed = remoteReleaseSchema.safeParse(metadata);
+                    if (!parsed.success) throw new Error('invalid release metadata');
+                    latest = parsed.data.tag_name.trim().replace(/^v/i, '');
+                    if (!latest) throw new Error('empty release tag');
+                    releaseUrl = httpsLink(parsed.data.html_url) ?? releaseUrl;
+                } else {
+                    const parsed = remotePackageSchema.safeParse(metadata);
+                    if (!parsed.success) throw new Error('invalid package metadata');
+                    latest = versionNameFromPackage(parsed.data);
+                }
+                return ok({
+                    current,
+                    latest,
+                    updateAvailable: compareVersions(latest, current) > 0,
+                    releaseUrl,
+                    checkedAt: this.now(),
+                    source: url,
+                });
+            } catch (error) {
+                errors.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
+            }
         }
         return err({
             code: 'UPDATE_CHECK_FAILED',
@@ -154,67 +197,31 @@ export class UpdateChecker {
         });
     }
 
-    private async checkPackage(url: string, current: string): Promise<Attempt> {
-        const controller = this.timeoutMs > 0 ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), this.timeoutMs) : null;
-        try {
-            const response = await this.fetchImpl(url, {
+    private async fetchMetadata(url: string, timeout: number, release: boolean): Promise<unknown> {
+        const controller = timeout > 0 ? new AbortController() : null;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const response = async (): Promise<unknown> => {
+            const result = await this.fetchImpl(url, {
                 cache: 'no-store',
+                ...(release ? { headers: { Accept: 'application/vnd.github+json' } } : {}),
                 ...(controller ? { signal: controller.signal } : {}),
             });
-            if (!response.ok) return { ok: false, error: `${url}: HTTP ${response.status}` };
-            const parsed = remotePackageSchema.safeParse(await response.json());
-            if (!parsed.success) return { ok: false, error: `${url}: invalid package metadata` };
-            const latest = versionNameFromPackage(parsed.data);
-            return {
-                ok: true,
-                value: {
-                    current,
-                    latest,
-                    updateAvailable: compareVersions(latest, current) > 0,
-                    releaseUrl: this.releaseUrl,
-                    checkedAt: this.now(),
-                    source: url,
-                },
-            };
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            return { ok: false, error: `${url}: ${message}` };
-        } finally {
-            if (timer !== null) clearTimeout(timer);
-        }
-    }
-
-    private async checkRelease(url: string, current: string): Promise<Attempt> {
-        const controller = this.timeoutMs > 0 ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), this.timeoutMs) : null;
+            if (!result.ok) throw new Error(`HTTP ${result.status}`);
+            return result.json();
+        };
+        if (!controller) return response();
         try {
-            const response = await this.fetchImpl(url, {
-                cache: 'no-store',
-                headers: { Accept: 'application/vnd.github+json' },
-                ...(controller ? { signal: controller.signal } : {}),
-            });
-            if (!response.ok) return { ok: false, error: `${url}: HTTP ${response.status}` };
-            const parsed = remoteReleaseSchema.safeParse(await response.json());
-            if (!parsed.success) return { ok: false, error: `${url}: invalid release metadata` };
-            const latest = parsed.data.tag_name.trim().replace(/^v/i, '');
-            if (!latest) return { ok: false, error: `${url}: empty release tag` };
-            return {
-                ok: true,
-                value: {
-                    current,
-                    latest,
-                    updateAvailable: compareVersions(latest, current) > 0,
-                    releaseUrl: parsed.data.html_url ?? this.releaseUrl,
-                    checkedAt: this.now(),
-                    source: url,
-                },
-            };
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            return { ok: false, error: `${url}: ${message}` };
+            return await Promise.race([
+                response(),
+                new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => {
+                        reject(new Error('update request timed out'));
+                        controller.abort();
+                    }, timeout);
+                }),
+            ]);
         } finally {
-            if (timer !== null) clearTimeout(timer);
+            if (timer !== undefined) clearTimeout(timer);
         }
     }
 }

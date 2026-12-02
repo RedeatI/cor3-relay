@@ -58,20 +58,24 @@ export class BridgeServer {
             return null;
         }
         const request = parsedRequest.data as BridgeRequest;
-        if (request.target !== this.target) return null;
+        if (request.target !== this.target || request.replyTo !== undefined) return null;
 
         const respond = (result: BridgeResult<unknown>): BridgeEnvelope => {
-            this.audit?.({
-                at: Date.now(),
-                id: request.id,
-                source: request.source,
-                target: request.target,
-                type: request.type,
-                ok: result.ok,
-                code: result.ok ? null : result.error?.code ?? 'BRIDGE_HANDLER_ERROR',
-                durationMs: Date.now() - started,
-                payload: request.payload,
-            });
+            try {
+                this.audit?.({
+                    at: Date.now(),
+                    id: request.id,
+                    source: request.source,
+                    target: request.target,
+                    type: request.type,
+                    ok: result.ok,
+                    code: result.ok ? null : result.error?.code ?? 'BRIDGE_HANDLER_ERROR',
+                    durationMs: Date.now() - started,
+                    payload: request.payload,
+                });
+            } catch {
+                // Diagnostics cannot change the result of an operation already handled.
+            }
             return makeBridgeResponse({ request, id: request.id, result });
         };
 

@@ -106,15 +106,15 @@ export class AutoDroneCoordinator {
 
     async run(): Promise<void> {
         if (this.running) return;
-        this.running = true;
         const owner = `auto-drone:${crypto.randomUUID()}`;
-        const lease = await this.deps.state.acquireLease('auto-drone', owner, 10 * 60_000);
-        if (!lease) {
-            this.running = false;
-            this.deps.logger.info('auto-drone', 'Auto Drone skipped: lease held by another worker');
-            return;
-        }
+        this.running = true;
+        let lease = false;
         try {
+            lease = await this.deps.state.acquireLease('auto-drone', owner, 10 * 60_000);
+            if (!lease) {
+                this.deps.logger.info('auto-drone', 'Auto Drone skipped: lease held by another worker');
+                return;
+            }
             const current = await this.deps.settings.get();
             if (!current.autoDroneEnabled || current.helperMode) return;
             const storedState = await this.deps.state.get('auto-drone');
@@ -209,7 +209,7 @@ export class AutoDroneCoordinator {
             }
         } finally {
             this.running = false;
-            await this.deps.state.releaseLease('auto-drone', owner);
+            if (lease) await this.deps.state.releaseLease('auto-drone', owner);
         }
     }
 }

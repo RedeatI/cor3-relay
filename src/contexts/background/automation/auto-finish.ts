@@ -115,7 +115,7 @@ export class AutoFinishCoordinator {
             return { ok: true as const, value: finished };
         });
         if (!result.ok) return { ok: false, error: { code: result.error?.code ?? 'AUTO_FINISH_FAILED', message: result.error?.message ?? 'Auto Finish failed' } };
-        return result.value as unknown as { readonly ok: true; readonly value: AutoFinishRunResult };
+        return result;
     }
 
     async run(
@@ -194,11 +194,11 @@ export class AutoFinishCoordinator {
         this.nextRetryAt = null;
         this.retryReason = null;
         const runId = `auto-finish-${this.now()}`;
-        this.live = { runId, startedAt: this.now(), markets: [] };
-        this.broadcastLive();
-        this.deps.runLogs.add(runId, 'info', 'auto-jobs', `Run started (owner: ${owner}, force: ${force})`, { runId, owner, force });
-        await this.deps.scheduler.clear(AUTO_FINISH_RETRY_ALARM);
         try {
+            this.live = { runId, startedAt: this.now(), markets: [] };
+            this.broadcastLive();
+            this.deps.runLogs.add(runId, 'info', 'auto-jobs', `Run started (owner: ${owner}, force: ${force})`, { runId, owner, force });
+            await this.deps.scheduler.clear(AUTO_FINISH_RETRY_ALARM);
             const synced = prefetched ?? await this.deps.markets.syncAll(owner, 'auto-finish');
             this.publishSnapshot({ at: this.now(), jobs: synced.jobs, markets: synced.markets });
             this.deps.runLogs.add(runId, 'info', 'auto-jobs', `Synced ${synced.jobs.length} job(s) from ${synced.markets.filter((market) => market.ok).length} market(s)`, {
@@ -359,7 +359,7 @@ export class AutoFinishCoordinator {
                 if (index < completedMarketIds.size - 1) await this.humanDelay(350, 700);
             }
 
-            let markets = buildFinalMarkets({
+            const markets = buildFinalMarkets({
                 synced,
                 allowedTypes,
                 doneIds,
@@ -376,7 +376,6 @@ export class AutoFinishCoordinator {
             const retryFailuresForSchedule: AutoFinishFailure[] = retryEntries
                 .filter((entry) => !this.deps.locks.isRetryExhausted(entry.job.id))
                 .map(failureOf);
-            if (this.live) markets = recalcLiveMarkets(this.live.markets);
             logAutoFinishJobs({
                 runId,
                 failures,

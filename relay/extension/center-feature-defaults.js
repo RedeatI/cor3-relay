@@ -1,4 +1,4 @@
-/* User-requested Daily/Markets defaults, applied once per verified account. */
+/* Fill missing Daily/Markets preferences once per verified account. */
 (function(root) {
   'use strict';
   const marker='featureDefaultsDailyMarketsV1';
@@ -8,10 +8,11 @@
     async function apply(account,check) {
       if(!/^FREEL_[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}$/.test(account)||typeof check!=='function')throw Error('CENTER_DEFAULTS_CONTEXT_REQUIRED');
       const prefix='center:'+account+':',savedKey=prefix+marker;
-      await check();const saved=await storage.get(savedKey);await check();
+      const fields=keys.map(key=>prefix+key);
+      await check();const saved=await storage.get([savedKey,...fields]);await check();
       if(saved[savedKey]===1)return {changed:false};
       if(saved[savedKey]!==undefined)throw Error('CENTER_DEFAULTS_VERSION_INVALID');
-      const values=Object.fromEntries(keys.map(key=>[prefix+key,true]));
+      const values=Object.fromEntries(fields.filter(key=>saved[key]===undefined).map(key=>[key,true]));
       values[savedKey]=1;
       await check();await storage.set(values);
       const actual=await storage.get(Object.keys(values));await check();

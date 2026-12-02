@@ -112,7 +112,7 @@ export function OverviewPage({
                         </span>
                         <span class="v2-muted">
                             {nextMarketRefreshAt !== null
-                                ? formatRemaining(new Date(nextMarketRefreshAt).toISOString(), now)
+                                ? formatRemaining(nextMarketRefreshAt, now)
                                 : '--'}
                         </span>
                     </div>

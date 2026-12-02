@@ -1,6 +1,12 @@
 /* Bounded expedition events and a read-only status view for the current game document. */
 (() => {
   "use strict";
+ function c3Copy(id,fallback,values){
+  const localized=globalThis.Cor3UiLanguage?.message?.(id,values);
+  if(typeof localized==='string'&&localized!==id)return localized;
+  return values?fallback.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,key)=>Object.hasOwn(values,key)?String(values[key]):token):fallback;
+ }
+
   if (window.top !== window) return;
   const api = globalThis.browser || globalThis.chrome;
   const entries = [];
@@ -19,7 +25,12 @@
     "mercenary-dispatch": "已发出雇佣兵派遣请求",
     "mercenary-launched": "游戏确认雇佣兵远征已出发",
     "mercenary-launch-error": "游戏返回雇佣兵派遣错误",
+    "mercenary-launch-unconfirmed": "雇佣兵派遣结果待核对，等待游戏确认",
+    "mercenary-launch-reconciled": "远征列表已确认匹配的在途远征",
     "mercenary-claim": "处理雇佣兵远征奖励",
+    "mercenary-payment-unconfirmed": "奖励箱付款未确认，等待游戏状态核对",
+    "mercenary-mail-unconfirmed": "邮件奖励尚未确认，保留待领取状态",
+    "mercenary-read-unconfirmed": "远征状态未确认，等待下一次读取",
     "mercenary-decision": "已发出雇佣兵远征决策",
     "drone-charge": "等待无人机充满电",
     "drone-destination": "当前没有符合规则的无人机任务",
@@ -31,12 +42,14 @@
   };
   let serial = 0;
   let logDocumentId = null;
-  let changed = () => {};
+  let logAccountId = null;
   function currentEntries() {
-    const id = globalThis.Cor3CenterIdentity?.snapshot()?.documentId || null;
-    if (id !== logDocumentId) {
+    const identity = globalThis.Cor3CenterIdentity?.snapshot();
+    const id = identity?.documentId ?? null, account = identity?.accountId ?? null;
+    if (id !== logDocumentId || account !== logAccountId) {
       entries.length = 0;
       logDocumentId = id;
+      logAccountId = account;
       if (id) entries.push({ at: Date.now(), code: "ready", text: messages.ready });
     }
     return entries;
@@ -66,7 +79,6 @@
     if (last?.code === code && (last.reason || null) === (reason || null) && now - last.at < 5000) return;
     entries.push({ at: now, code, text: messages[code] + (Object.hasOwn(iceReasons, reason) ? "：" + iceReasons[reason] : ""), ...(Object.hasOwn(iceReasons, reason) ? {reason} : {}) });
     if (entries.length > 40) entries.shift();
-    changed();
   }
   globalThis.Cor3ExpeditionDiagnostics = Object.freeze({ log });
   window.addEventListener("message", event => {
@@ -85,93 +97,583 @@
   const shell=globalThis.Cor3HelperUi;if(!shell)return;
   const host = document.createElement("div");
   host.id = "cor3-helper-diagnostics";
-  host.style.cssText = 'display:block;color:#d7eef2;font:11px/1.5 ui-monospace,Consolas,monospace';
+  const style = document.createElement("style");
+  style.textContent = `
+    :host {
+      display:block;
+      min-inline-size:0;
+      container-type:inline-size;
+      color:#dcebef;
+      font:12px/1.5 var(--c3-ui-font,system-ui,sans-serif);
+      overflow-wrap:anywhere;
+      --status-accent:#8bd3df;
+      --status-muted:#adc2cb;
+      --status-rule:#254452;
+      --status-mono:var(--c3-code-font,ui-monospace,Consolas,monospace);
+    }
+    [hidden], p:empty { display:none; }
+    #cor3-helper-diagnostics-report {
+      min-height:160px;
+      display:grid;
+      align-content:start;
+      gap:6px;
+    }
+    .diagnostic-overview {
+      min-width:0;
+      margin-bottom:3px;
+      padding:11px 12px;
+      border:1px solid #355660;
+      border-inline-start:3px solid #7fc8d5;
+      border-radius:11px;
+      background:linear-gradient(125deg,#173340 0%,#102630 48%,#0f202a 100%);
+    }
+    .diagnostic-overview h2 {
+      position:relative;
+      margin:0 0 7px;
+      color:#eff9fb;
+      font-size:15px;
+      font-weight:680;
+      letter-spacing:-.015em;
+    }
+    .diagnostic-overview h2::after {
+      content:"";
+      display:block;
+      width:26px;
+      height:2px;
+      margin-block-start:5px;
+      border-radius:2px;
+      background:var(--status-accent);
+      opacity:.65;
+    }
+    .diagnostic-overview p, .diagnostic-group p {
+      margin:0;
+      color:#c7dbe1;
+      white-space:pre-line;
+    }
+    .connection-report {
+      font-family:var(--status-mono);
+      font-size:11px;
+      line-height:1.65;
+    }
+    .diagnostic-overview .queue-report:not(:empty) {
+      margin-block-start:8px;
+      padding:6px 8px;
+      border-inline-start:2px solid #4a7b88;
+      border-radius:0 5px 5px 0;
+      background:#0b1e27;
+      color:#e0eff2;
+      font-variant-numeric:tabular-nums;
+    }
+    .diagnostic-group {
+      min-width:0;
+      border:1px solid transparent;
+      border-block-end-color:#233d49;
+      border-radius:8px;
+    }
+    .diagnostic-group[open] {
+      border-color:#2a4754;
+      background:#10232d;
+    }
+    .diagnostic-group summary {
+      display:grid;
+      grid-template-columns:24px minmax(0,1fr) 10px;
+      align-items:center;
+      gap:9px;
+      min-height:36px;
+      padding:5px 8px;
+      border-radius:7px;
+      color:#e0edf1;
+      font-weight:650;
+      list-style:none;
+      cursor:pointer;
+    }
+    .diagnostic-group summary::-webkit-details-marker { display:none; }
+    .diagnostic-group summary::before {
+      content:"";
+      width:24px;
+      height:22px;
+      box-sizing:border-box;
+      border:1px solid #2c515f;
+      border-radius:5px;
+      background-color:#142f3b;
+      background-repeat:no-repeat;
+    }
+    .diagnostic-flags summary::before {
+      background-image:
+        linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df);
+      background-position:5px 11px,10px 8px,15px 5px;
+      background-size:2px 4px,2px 7px,2px 10px;
+    }
+    .diagnostic-cache summary::before {
+      background-image:
+        linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df);
+      background-position:center 6px,center 10px,center 14px;
+      background-size:10px 1.5px;
+    }
+    .diagnostic-events summary::before {
+      background-image:
+        radial-gradient(circle,#8bd3df 1.25px,transparent 1.5px),radial-gradient(circle,#8bd3df 1.25px,transparent 1.5px),
+        linear-gradient(#528995,#528995),linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df);
+      background-position:5px 5px,5px 12px,6px 7px,11px 6px,11px 13px;
+      background-size:3px 3px,3px 3px,1px 7px,6px 1px,6px 1px;
+    }
+    .diagnostic-group summary::after {
+      content:"";
+      justify-self:center;
+      width:6px;
+      height:6px;
+      border:solid #93b7c5;
+      border-width:0 1.5px 1.5px 0;
+      transform:rotate(-45deg);
+    }
+    .diagnostic-group[open] summary {
+      color:#b5eaf2;
+      background:#152c37;
+    }
+    .diagnostic-group[open] summary::after {
+      border-color:var(--status-accent);
+      transform:rotate(45deg);
+    }
+    .diagnostic-group summary:focus-visible {
+      outline:2px solid #a4e4ed;
+      outline-offset:-2px;
+    }
+    @media (hover:hover) {
+      .diagnostic-group summary:hover { background:#193540; }
+    }
+    @media (prefers-reduced-motion:no-preference) {
+      .diagnostic-group summary { transition:background-color 140ms ease; }
+      .diagnostic-group summary::after { transition:transform 140ms ease; }
+      .diagnostic-group[open] > :not(summary) { animation:c3-status-reveal 150ms ease-out both; }
+      @keyframes c3-status-reveal {
+        from { opacity:.65; transform:translateY(-3px); }
+        to { opacity:1; transform:none; }
+      }
+    }
+    .diagnostic-group p { padding:8px 9px; }
+    .diagnostic-flags p + p:not(:empty) { border-block-start:1px solid var(--status-rule); }
+    .diagnostic-cache p:not(:empty), #diagnostic-event-history:not([hidden]) {
+      margin:6px 8px 8px;
+      padding:6px 8px;
+      border-inline-start:2px solid #c39559;
+      border-radius:0 5px 5px 0;
+      background:#2a241b;
+      color:#f1d5ac;
+    }
+    dl {
+      margin:0;
+      padding:2px 9px 6px;
+      font-variant-numeric:tabular-nums;
+    }
+    dl:empty { display:none; }
+    dl div {
+      display:grid;
+      grid-template-columns:minmax(0,.75fr) minmax(0,1.9fr);
+      align-items:baseline;
+      gap:8px;
+      padding:5px 2px;
+    }
+    dl div + div { border-block-start:1px solid #203b48; }
+    dt { color:#e1edf0; font-weight:600; }
+    dd { margin:0; color:var(--status-muted); text-align:end; }
+    .events { margin:0; padding:8px 9px 2px; list-style:none; }
+    .events:empty { display:none; }
+    .events li {
+      position:relative;
+      display:grid;
+      grid-template-columns:auto minmax(0,1fr);
+      align-items:baseline;
+      gap:7px;
+      padding:0 0 10px 14px;
+    }
+    .events li::before {
+      content:"";
+      position:absolute;
+      inset-block-start:5px;
+      inset-inline-start:0;
+      width:5px;
+      height:5px;
+      border-radius:50%;
+      background:#7ebdca;
+    }
+    .events li:not(:last-child)::after {
+      content:"";
+      position:absolute;
+      inset-block:11px -3px;
+      inset-inline-start:2px;
+      border-inline-start:1px solid #375866;
+    }
+    .events time {
+      color:var(--status-muted);
+      font:10px/1.6 var(--status-mono);
+      font-variant-numeric:tabular-nums;
+    }
+    .event-filters {
+      display:flex;flex-wrap:wrap;gap:4px;padding:7px 8px 2px;
+    }
+    .event-filters button {
+      appearance:none;color:inherit;font:inherit;line-height:1.35;
+      border:1px solid #3a5968;border-radius:6px;background:#112630;
+      padding:3px 7px;cursor:pointer;
+    }
+    .event-filters button[aria-pressed=true] { background:#28505e;border-color:#83c7d3; }
+    .event-filters button:focus-visible { outline:2px solid #9ee2ea;outline-offset:1px; }
+    #diagnostic-update:not(:empty) {
+      justify-self:start;
+      margin:0;
+      padding:4px 8px;
+      border:1px solid #2c4b58;
+      border-radius:6px;
+      background:#142b37;
+      color:#c0d9e0;
+      font-size:11px;
+    }
+    @container (max-width:272px) {
+      .diagnostic-overview { padding:9px 10px; }
+      .events li { grid-template-columns:minmax(0,1fr); gap:1px; }
+    }
+    :host(:lang(zh)) { color:#e8f2f5; font-size:14px; line-height:1.55; --status-muted:#bfd1d8; }
+    :host(:lang(zh)) .diagnostic-overview h2 { font-size:17px; letter-spacing:normal; }
+    :host(:lang(zh)) .connection-report { font-family:var(--c3-ui-font,system-ui,sans-serif); font-size:13px; }
+    :host(:lang(zh)) .events time { font-size:12px; }
+    :host(:lang(zh)) #diagnostic-update:not(:empty) { font-size:12px; }
+  `;
+  const shadow = host.attachShadow({ mode: "open" });
   const details = document.createElement("details");
   const title = document.createElement("summary");
-  title.textContent = "Helper 状态";
-  title.style.display = "none";
-  const output = document.createElement("pre");
+  title.hidden = true;
+  const output = document.createElement("div");
   output.id = "cor3-helper-diagnostics-report";
-  output.style.cssText = "margin:0;padding:9px;border:1px solid #30515e;border-radius:5px;background:#091822;max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin";
-  output.textContent = "读取当前页…";
+
+  function textNode(tag, value, messageId = null) {
+    const node = document.createElement(tag);
+    if (messageId) node.setAttribute("data-i18n-key", messageId);
+    if (messageId && globalThis.Cor3UiLanguage?.setMessage) globalThis.Cor3UiLanguage.setMessage(node, messageId);
+    else publish(node, value);
+    return node;
+  }
+  function addStatusSection(label, messageId, kind, collapsible = false) {
+    const section = document.createElement(collapsible ? "details" : "section");
+    section.className = collapsible ? "diagnostic-group diagnostic-" + kind : "diagnostic-overview";
+    if (collapsible) {
+      const heading = document.createElement("summary");
+      heading.append(textNode("span", label, messageId));
+      section.append(heading);
+    } else {
+      section.append(textNode("h2", label, messageId));
+    }
+    output.append(section);
+    return section;
+  }
+  const update = textNode("p", c3Copy("c3.status.reading-the-current-page","读取当前页…"));
+  update.id = "diagnostic-update";
+  update.setAttribute("role", "status");
+  output.append(update);
+  const connection = addStatusSection(c3Copy("c3.status.connection","连接与队列"), "c3.status.connection", "connection");
+  const connectionSummary = textNode("p", c3Copy("c3.label.operation-status-not-read","操作状态未读取"));
+  connectionSummary.className = "connection-report";
+  const operationSummary = textNode("p", "");
+  operationSummary.className = "queue-report";
+  connection.append(connectionSummary, operationSummary);
+  const flags = addStatusSection(c3Copy("c3.status.automation","自动功能"), "c3.status.automation", "flags", true);
+  const solverFlags = textNode("p", "");
+  const accountFlags = textNode("p", "");
+  flags.append(solverFlags, accountFlags);
+  const cacheCard = addStatusSection(c3Copy("c3.status.cache","数据缓存"), "c3.status.cache", "cache", true);
+  const cacheSummary = textNode("p", "");
+  const cacheRows = document.createElement("dl");
+  cacheCard.append(cacheSummary, cacheRows);
+  const eventCard = addStatusSection(c3Copy("c3.status.events","近期事件"), "c3.status.events", "events", true);
+  const eventFilters = document.createElement("div");
+  eventFilters.className = "event-filters";
+  eventFilters.setAttribute("role", "group");
+  eventFilters.setAttribute("aria-label", c3Copy("c3.status.events","近期事件"));
+  eventFilters.setAttribute("data-i18n-aria-label-key", "c3.status.events");
+  const filters = new Map();
+  let eventFilter = "all", eventRows = [];
+  for (const [value, [messageId, title]] of Object.entries({
+    all:["c3.status.all-events","全部事件"],
+    market:["c3.copy.markets","市场"],
+    expedition:["c3.copy.expeditions","远征"],
+    daily:["c3.copy.daily","日常"],
+    connection:["c3.status.connection","连接与队列"],
+    puzzle:["c3.status.puzzles","小游戏"]
+  })) {
+    const button = textNode("button", title, messageId);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(value === eventFilter));
+    button.addEventListener("click", event => {
+      if (!event.isTrusted || !details.open) return;
+      const doc = globalThis.Cor3SolverPageDocument?.snapshot();
+      const identity = globalThis.Cor3CenterIdentity?.snapshot();
+      if (displayedDocument && !sameScope(displayedDocument, statusScope(doc, identity))) empty(c3Copy("c3.status.game-page-or-account-changed","游戏页面或账号已变化"));
+      if (value === eventFilter) return;
+      filters.get(eventFilter).setAttribute("aria-pressed", "false");
+      eventFilter = value;
+      button.setAttribute("aria-pressed", "true");
+      renderEvents(eventRows);
+    });
+    eventFilters.append(button);
+    filters.set(value, button);
+  }
+  const eventsList = document.createElement("ul");
+  eventsList.className = "events";
+  const noEvents = textNode("p", c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志"));
+  const eventHistory = textNode("p", "");
+  eventHistory.id = "diagnostic-event-history";
+  eventHistory.hidden = true;
+  eventCard.append(eventFilters, eventsList, noEvents, eventHistory);
   details.append(title, output);
-  host.append(details);
+  shadow.append(style, details);
   if (!document.body) return;
   shell.mount('status',host);
+  globalThis.Cor3UiLanguage?.observe?.(shadow);
   log("ready");
 
-  const cacheKeys = [
+  const cacheKeys = () => [
     ["HOME", "marketDataUpdatedAt", "marketData"], ["D4RK", "darkMarketDataUpdatedAt", "darkMarketData"],
     ["SOYUZ", "soyuzMarketDataUpdatedAt", "soyuzMarketData"], ["USOL", "usolMarketDataUpdatedAt", "usolMarketData"],
-    ["远征", "expeditionsDataUpdatedAt", "expeditionsData"], ["无人机", "droneDataUpdatedAt", "droneData"],
-    ["日常", "dailyOpsUpdatedAt"]
+    [c3Copy("c3.copy.expeditions","远征"), "expeditionsDataUpdatedAt", "expeditionsData"], [c3Copy("c3.copy.drone","无人机"), "droneDataUpdatedAt", "droneData"],
+    [c3Copy("c3.copy.daily","日常"), "dailyOpsUpdatedAt"]
   ];
-  const time = value => new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-  const flag = value => value === true ? "开" : value === false ? "关" : "未读取";
+  const formatters = new Map();
+  function formatTag() {
+    const locale = globalThis.Cor3UiLanguage?.locale?.();
+    return locale?.formatTag || "en-GB";
+  }
+  function formats() {
+    const tag = formatTag();
+    if (!formatters.has(tag)) formatters.set(tag, {
+      time: new Intl.DateTimeFormat(tag, { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }),
+      count: new Intl.NumberFormat(tag)
+    });
+    return formatters.get(tag);
+  }
+  const time = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? formats().time.format(value) : null;
+  const countText = value => formats().count.format(value);
+  const flag = value => value === true ? c3Copy("c3.copy.on","开") : value === false ? c3Copy("c3.copy.off","关") : c3Copy("c3.label.not-read","未读取");
+  const label = value => typeof value === "string" ? value.slice(0, 240) : "";
+  function publish(node, text) {
+    if (globalThis.Cor3UiLanguage?.setText) globalThis.Cor3UiLanguage.setText(node, text);
+    else if (node.textContent !== text) node.textContent = text;
+  }
+  let cacheKey, eventsKey, displayedDocument, confirmedCache = null, confirmedPrefs = null, operationState = null, lastPageRead, lastAccountRead;
+  const statusScope = (doc, identity) => [doc?.documentId, identity?.documentId, identity?.accountId];
+  const sameScope = (first, second) => first?.every((value, index) => value === second[index]);
+  function renderCache(rows) {
+    const key = JSON.stringify(rows);
+    if (cacheKey === key) return;
+    cacheKey = key;
+    cacheRows.replaceChildren(...rows.map(([name, value]) => {
+      const row = document.createElement("div");
+      row.append(textNode("dt", name), textNode("dd", value));
+      return row;
+    }));
+  }
+  function renderEvents(rows) {
+    eventRows = rows;
+    const visible = (eventFilter === "all" ? rows : rows.filter(row => row.category === eventFilter)).slice(0, 16);
+    const emptyMessage = rows.length ? c3Copy("c3.status.no-events-match-this-filter","当前筛选暂无事件") : c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志");
+    const key = JSON.stringify([eventFilter, emptyMessage, formatTag(), visible]);
+    if (eventsKey === key) return;
+    eventsKey = key;
+    noEvents.hidden = visible.length > 0;
+    publish(noEvents, emptyMessage);
+    eventHistory.hidden = !visible.some(row => row.stale);
+    publish(eventHistory, eventHistory.hidden ? "" : c3Copy("c3.status.log-read-unconfirmed-showing-the-last-verified-events","日志读取暂未确认，显示上次记录"));
+    eventsList.replaceChildren(...visible.map(({ at, description }) => {
+      const row = document.createElement("li");
+      const timestamp = textNode("time", time(at));
+      timestamp.dateTime = new Date(at).toISOString();
+      row.append(timestamp, textNode("span", description));
+      return row;
+    }));
+  }
+  function empty(message) {
+    publish(update, message);
+    publish(connectionSummary, c3Copy("c3.label.operation-status-not-read","操作状态未读取"));
+    publish(operationSummary, "");
+    publish(solverFlags, c3Copy("c3.label.not-read","未读取"));
+    publish(accountFlags, "");
+    publish(cacheSummary, c3Copy("c3.status.account-cache-unconfirmed","账号缓存未确认"));
+    cacheSummary.hidden = false;
+    renderCache([]);
+    renderEvents([]);
+    displayedDocument = null;
+    confirmedCache = null;
+    confirmedPrefs = null;
+    operationState = null;
+    lastPageRead = lastAccountRead = undefined;
+  }
   function readStatus(message) {
     return new Promise(resolve => {
-      const timer = setTimeout(() => resolve(null), 8000);
-      Promise.resolve(api.runtime.sendMessage(message)).then(value => {
-        clearTimeout(timer); resolve(value);
-      }, () => { clearTimeout(timer); resolve(null); });
+      const finish = value => { clearTimeout(timer); resolve(value ?? null); };
+      const timer = setTimeout(() => finish(null), 8000);
+      Promise.resolve().then(() => api.runtime.sendMessage(message)).then(finish, () => finish(null));
     });
   }
-  async function refresh() {
-    if (!details.open) return;
-    const current = ++serial;
-    const doc = globalThis.Cor3SolverPageDocument?.snapshot();
-    if (!doc) { output.textContent = "游戏页面已变化"; return; }
-    const identity = globalThis.Cor3CenterIdentity?.snapshot();
-    const readPage = readStatus({ type: "cor3SolverStatus", documentId: doc.documentId });
-    const readCache = identity ? readStatus({ type: "cor3CenterCacheSummary", documentId: identity.documentId }) : null;
-    const [result, cache] = await Promise.all([readPage, readCache]);
-    if (current !== serial || !details.open) return;
-    if (globalThis.Cor3SolverPageDocument?.snapshot()?.documentId !== doc.documentId ||
-        (identity && globalThis.Cor3CenterIdentity?.snapshot()?.documentId !== identity.documentId)) {
-      output.textContent = "游戏页面或账号已变化";
-      return;
-    }
-    const prefs = result?.values;
-    const cacheLines = cache?.ok ? [
-      "自动远征 雇佣兵 " + flag(cache.expeditionSettings.mercenaryEnabled) +
-        " · 无人机 " + (cache.expeditionSettings.dronePaused ? "暂停" : flag(cache.expeditionSettings.droneEnabled)),
-      "缓存摘要（以更新时间为准）",
-      ...cacheKeys.map(([label, key, countKey]) => {
-        const count = cache.counts[countKey];
-        return label + " " + (Number.isFinite(cache.values[key]) ? time(cache.values[key]) : "无缓存") +
-          (Number.isFinite(count) ? " · " + count + " 项" : "");
-      })
-    ] : ["账号缓存未确认" + (cache?.code ? "（" + cache.code + "）" : "")];
-    const lines = [
-      "COR3 Helper " + version,
-      "解密 " + flag(prefs?.autoDecryptEnabled) + " · ICE Wall " + flag(prefs?.autoIceWallEnabled) + " · 简易解密 " + flag(prefs?.autoSimpleDecryptEnabled),
-      "总暂停 " + flag(prefs?.helperMode) + " · 页面许可 " + flag(globalThis.Cor3ThreeAutomation?.allowed()),
-      "页面连接 " + (globalThis.Cor3ThreeAutomation?.status?.().code || "SOLVER_STARTING") +
-        " · 账号连接 " + (globalThis.Cor3CenterIdentity?.status?.().code || "CENTER_ACCOUNT_NOT_READY"),
-      ...cacheLines,
-      ...(cache?.ok ? [
-        "Daily 自动 " + flag(cache.dailyState?.enabled) + " · 会话交接 " + (cache.dailyState?.sessionReady ? "完成" : "等待") +
-          " · 今日 " + (cache.dailyState?.claimed === true ? "已领取" : cache.dailyState?.claimed === false ? "未领取" : "未读取"),
-        ...(cache.operationState ? ["执行 " + (cache.operationState.active||"空闲") + " · 排队 " + cache.operationState.queued.length + " · 端点 " + (cache.operationState.endpointOwner||"空闲") + (cache.operationState.blocked?" · 等待 "+cache.operationState.blocked:"")] : ["操作状态未读取"]),
-        ...(cache.operationEvents || []).map(entry=>time(entry.at)+" "+entry.code+" "+entry.message),
-        ...(cache.dailyEvents || []).map(entry => time(entry.at) + " Daily " + entry.step)
-      ] : []),
-      ...currentEntries().slice(-12).map(entry => time(entry.at) + " " + entry.text)
-    ];
-    const text = lines.join("\n");
-    if (output.textContent !== text) output.textContent = text;
+  function operationLine(state) {
+    if (!Array.isArray(state?.queued) || !state.queued.every(key => typeof key === "string")) return c3Copy("c3.label.operation-status-not-read","操作状态未读取");
+    const value = name => state[name] === null ? c3Copy("c3.copy.idle","空闲") : label(state[name]) || c3Copy("c3.label.not-read","未读取");
+    const blocked = state.blocked === "mercenary-launch-unconfirmed" ? c3Copy("c3.status.event.mercenary-launch-unconfirmed", messages["mercenary-launch-unconfirmed"]) : label(state.blocked);
+    return c3Copy("c3.status.running-queued-endpoint","执行 {value1} · 排队 {value2} · 端点 {value3}{value4}",{value1:value("active"),value2:countText(state.queued.length),value3:value("endpointOwner"),value4:blocked ? c3Copy('c3.status.waitReason',' · 等待 {reason}',{reason:blocked}) : ""});
   }
-  let timer;
-  const schedule = () => {
+  function recentEvents(events, limit, format, category, stale = false) {
+    if (!Array.isArray(events)) return [];
+    return events.slice(-limit).flatMap(entry => {
+      const date = time(entry?.at);
+      const description = date && format(entry);
+      return description ? [{ at: entry.at, description, category: category(entry), stale }] : [];
+    });
+  }
+  function localizedLocalEvent(entry) {
+    if (!Object.hasOwn(messages, entry.code)) return entry.text;
+    const event = c3Copy("c3.status.event." + entry.code, messages[entry.code]);
+    if (!Object.hasOwn(iceReasons, entry.reason)) return event;
+    const reason = c3Copy("c3.status.reason." + entry.reason, iceReasons[entry.reason]);
+    return c3Copy("c3.status.event-with-reason", "{event}：{reason}", { event, reason });
+  }
+  function eventCategory(code, local = false) {
+    if (local) return code === "ready" ? "connection" : code.startsWith("ice-") ? "puzzle" : "expedition";
+    if (/^(market|jobs)\./.test(code)) return "market";
+    if (/^(expedition[.-]|mercenary[.-]|drone[.-])/.test(code)) return "expedition";
+    if (code.startsWith("daily.")) return "daily";
+    if (code.startsWith("terminal.") || code === "page.ice-wait") return "puzzle";
+    return "connection";
+  }
+  function renderPageStatus(result) {
+    lastPageRead = result;
+    if (result?.ok === true) confirmedPrefs = result.values ?? null;
+    else if (result !== null) confirmedPrefs = null;
+    const prefs = confirmedPrefs;
+    publish(connectionSummary,
+      c3Copy("c3.status.page-connection-account-connection","页面连接 {value1}\n账号连接 {value2}",{value1:globalThis.Cor3ThreeAutomation?.status?.()?.code || "SOLVER_STARTING",value2:globalThis.Cor3CenterIdentity?.status?.()?.code || "CENTER_ACCOUNT_NOT_READY"}));
+    publish(solverFlags,
+      c3Copy("c3.status.decrypt-ice-wall-simple-decrypt-master-pause-page-permission","解密 {value1} · ICE Wall {value2} · 简易解密 {value3}\n总暂停 {value4} · 页面许可 {value5}{value6}",{value1:flag(prefs?.autoDecryptEnabled),value2:flag(prefs?.autoIceWallEnabled),value3:flag(prefs?.autoSimpleDecryptEnabled),value4:flag(prefs?.helperMode),value5:flag(globalThis.Cor3ThreeAutomation?.allowed?.()),value6:result === null && prefs ? c3Copy('c3.status.automationPreferencesStale','\n读取暂未确认，显示上次设置') : ""}));
+  }
+  function renderCachedRows(cached) {
+    renderCache(cached ? cacheKeys().map(([name, key, countKey]) => {
+      const count = countKey ? cached.counts?.[countKey] : undefined;
+      const stamp = time(cached.values?.[key]);
+      return [name, (stamp ?? c3Copy("c3.status.no-cached-data","无缓存")) +
+        (stamp && Number.isSafeInteger(count) && count >= 0 ? c3Copy("c3.status.items"," · {value1} 项",{value1:countText(count)}) : "")];
+    }) : []);
+  }
+  function renderAccountStatus(cache) {
+    lastAccountRead = cache;
+    const cacheCode = typeof cache?.code === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(cache.code) ? "（" + cache.code + "）" : "";
+    const cacheVerified = cache?.ok === true;
+    if (cacheVerified) confirmedCache = cache;
+    else if (cache !== null && cache?.code !== "CENTER_CACHE_UNAVAILABLE") confirmedCache = null;
+    const cached = confirmedCache;
+    operationState = cacheVerified ? cache.operationState : null;
+    publish(operationSummary, operationLine(operationState));
+    publish(accountFlags, cacheVerified ?
+      c3Copy("c3.status.automatic-expeditions-mercenaries-drone-daily-automation-session-handoff-today","自动远征 雇佣兵 {value1} · 无人机 {value2}\nDaily 自动 {value3} · 会话交接 {value4} · 今日 {value5}",{value1:flag(cache.expeditionSettings?.mercenaryEnabled),value2:cache.expeditionSettings?.dronePaused === true ? c3Copy("c3.status.paused","暂停") : flag(cache.expeditionSettings?.droneEnabled),value3:flag(cache.dailyState?.enabled),value4:cache.dailyState?.sessionReady === true ? c3Copy("c3.status.complete","完成") : cache.dailyState?.sessionReady === false ? c3Copy("c3.copy.waiting","等待") : c3Copy("c3.label.not-read","未读取"),value5:cache.dailyState?.claimed === true ? c3Copy("c3.status.claimed","已领取") : cache.dailyState?.claimed === false ? c3Copy("c3.status.unclaimed","未领取") : c3Copy("c3.label.not-read","未读取")}) :
+      c3Copy("c3.status.account-cache-unconfirmed-2","账号缓存未确认{value1}",{value1:cacheCode}));
+    publish(cacheSummary, cacheVerified ? "" : cached ? c3Copy("c3.status.read-unconfirmed-showing-the-last-verified-cache","读取暂未确认，显示上次缓存") : c3Copy("c3.status.account-cache-unconfirmed-2","账号缓存未确认{value1}",{value1:cacheCode}));
+    cacheSummary.hidden = cacheVerified;
+    renderCachedRows(cached);
+    const operations = Array.isArray(cached?.operationEvents) ? cached.operationEvents.slice(-24) : [];
+    const dailyDescription = entry => {
+      if (!label(entry.step) || operations.some(row => row?.code === "daily." + entry.step && Math.abs(row.at - entry.at) <= 1000)) return "";
+      return "Daily " + label(entry.step);
+    };
+    renderEvents([
+      ...recentEvents(operations, 24, entry => label(entry.code) && label(entry.code) + " " + label(entry.message), entry => eventCategory(entry.code), !cacheVerified),
+      ...recentEvents(cached?.dailyEvents, 5, dailyDescription, () => "daily", !cacheVerified),
+      ...recentEvents(currentEntries(), 40, localizedLocalEvent, entry => eventCategory(entry.code, true))
+    ].sort((a, b) => b.at - a.at));
+  }
+  async function refresh(current) {
+    const doc = globalThis.Cor3SolverPageDocument?.snapshot();
+    if (!doc) { empty(c3Copy("c3.status.game-page-changed","游戏页面已变化")); return; }
+    const identity = globalThis.Cor3CenterIdentity?.snapshot();
+    const scope = statusScope(doc, identity);
+    if (displayedDocument && !sameScope(displayedDocument, scope)) empty(c3Copy("c3.status.reading-the-current-page","读取当前页…"));
+    function canRender() {
+      if (current !== serial || !details.open || document.visibilityState === "hidden") return false;
+      const latest = globalThis.Cor3CenterIdentity?.snapshot();
+      if (!sameScope(scope, statusScope(globalThis.Cor3SolverPageDocument?.snapshot(), latest))) {
+        empty(c3Copy("c3.status.game-page-or-account-changed","游戏页面或账号已变化"));
+        return false;
+      }
+      displayedDocument = scope;
+      return true;
+    }
+    const readPage = readStatus({ type: "cor3SolverStatus", documentId: doc.documentId });
+    const readCache = identity ? readStatus({ type: "cor3CenterCacheSummary", documentId: identity.documentId }) : Promise.resolve(null);
+    const reads = await Promise.allSettled([
+      readPage.then(result => { if (canRender()) renderPageStatus(result); }),
+      readCache.then(cache => { if (canRender()) renderAccountStatus(cache); })
+    ]);
+    if (!canRender()) return;
+    if (reads.some(read => read.status === "rejected")) { empty(c3Copy("c3.status.account-cache-unconfirmed","账号缓存未确认")); return; }
+    publish(update, "");
+  }
+  let timer, inFlight = false, disposed = false;
+  async function poll() {
+    if (disposed || !details.open || inFlight || document.visibilityState === "hidden") return;
     clearTimeout(timer);
-    if (details.open) timer = setTimeout(async () => { try { await refresh(); } finally { schedule(); } }, 2500);
-  };
-  shell.onOpen(tab=>{details.open=tab==='status';if(details.open){void refresh();schedule();}});shell.onClose(()=>{details.open=false;clearTimeout(timer);});
-  details.addEventListener("toggle", () => { void refresh(); schedule(); });
-  changed = () => { if (details.open) void refresh(); };
-  window.addEventListener("pagehide", () => {
+    inFlight = true;
+    const generation = serial;
+    try {
+      await refresh(generation);
+    } catch {
+      if (generation === serial && details.open) empty(c3Copy("c3.status.account-cache-unconfirmed","账号缓存未确认"));
+    } finally {
+      inFlight = false;
+      if (!disposed && details.open && document.visibilityState !== "hidden") {
+        // An older view can finish after a close and reopen. Start only its replacement.
+        if (generation !== serial) void poll();
+        else timer = setTimeout(() => void poll(), 2500);
+      }
+    }
+  }
+  function open(tab) {
+    if (tab !== "status" || details.open || disposed) return;
+    details.open = true;
+    const doc = globalThis.Cor3SolverPageDocument?.snapshot();
+    const identity = globalThis.Cor3CenterIdentity?.snapshot();
+    if (!sameScope(displayedDocument, statusScope(doc, identity))) empty(c3Copy("c3.status.reading-the-current-page","读取当前页…"));
+    else rerenderLocalFormats();
+    void poll();
+  }
+  function rerenderLocalFormats() {
+    if (disposed || !details.open || document.visibilityState === "hidden" || !displayedDocument) return;
+    const doc = globalThis.Cor3SolverPageDocument?.snapshot();
+    const identity = globalThis.Cor3CenterIdentity?.snapshot();
+    if (!sameScope(displayedDocument, statusScope(doc, identity))) return;
+    publish(operationSummary, operationLine(operationState));
+    if(lastPageRead!==undefined)renderPageStatus(lastPageRead);
+    if(lastAccountRead!==undefined)renderAccountStatus(lastAccountRead);
+  }
+  function close() {
     ++serial;
+    details.open = false;
     clearTimeout(timer);
+  }
+  shell.onOpen(open);
+  shell.onClose(close);
+  function refreshVisibleStatus(event) {
+    if (event?.isTrusted === false || disposed || !details.open) return;
+    clearTimeout(timer);
+    ++serial;
+    if (document.visibilityState === "hidden") return;
+    empty(c3Copy("c3.status.reading-the-current-page","读取当前页…"));
+    void poll();
+  }
+  document.addEventListener("visibilitychange", refreshVisibleStatus);
+  const unsubscribeLanguage = globalThis.Cor3UiLanguage?.onChanged?.(rerenderLocalFormats);
+  function hide(event) {
+    if (event?.isTrusted === false) return;
+    close();
+    if (event?.persisted === true) return;
+    disposed = true;
+    unsubscribeLanguage?.();
+    document.removeEventListener("visibilitychange", refreshVisibleStatus);
+    window.removeEventListener("pagehide", hide);
     host.remove();
-  }, { once: true });
+  }
+  window.addEventListener("pagehide", hide);
 })();

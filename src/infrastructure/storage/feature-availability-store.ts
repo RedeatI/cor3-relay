@@ -33,6 +33,8 @@ const DEFAULTS: FeatureAvailability = {
  */
 export class FeatureAvailabilityStore {
     private memory: FeatureAvailability | null = null;
+    private loading: Promise<FeatureAvailability> | null = null;
+    private writeQueue: Promise<unknown> = Promise.resolve();
     private readonly repository: VersionedRepository<FeatureAvailability>;
 
     constructor(area: StorageArea) {
@@ -50,21 +52,25 @@ export class FeatureAvailabilityStore {
 
     async get(): Promise<FeatureAvailability> {
         if (this.memory) return this.memory;
-        this.memory = (await this.repository.get()) ?? DEFAULTS;
-        return this.memory;
+        this.loading ??= this.repository.get().then(stored => {
+            this.memory = stored ?? DEFAULTS;
+            return this.memory;
+        }).finally(() => { this.loading = null; });
+        return this.loading;
     }
 
-    async set(patch: Partial<Omit<FeatureAvailability, 'updatedAt'>>): Promise<FeatureAvailability> {
-        const current = await this.get();
-        const changed = Object.entries(patch).some(([key, value]) => current[key as keyof FeatureAvailability] !== value);
-        if (!changed) return current;
-        const next: FeatureAvailability = {
-            ...current,
-            ...patch,
-            updatedAt: Date.now(),
+    set(patch: Partial<Omit<FeatureAvailability, 'updatedAt'>>): Promise<FeatureAvailability> {
+        const run = async (): Promise<FeatureAvailability> => {
+            const current = await this.get();
+            const changed = Object.entries(patch).some(([key, value]) => current[key as keyof FeatureAvailability] !== value);
+            if (!changed) return current;
+            const next = { ...current, ...patch, updatedAt: Date.now() };
+            await this.repository.set(next);
+            this.memory = next;
+            return next;
         };
-        this.memory = next;
-        await this.repository.set(next);
+        const next = this.writeQueue.then(run, run);
+        this.writeQueue = next.then(() => undefined, () => undefined);
         return next;
     }
 }

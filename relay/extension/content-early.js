@@ -97,51 +97,92 @@
       cb(null);
     }
   }
-  const marketJobsRequests = new WeakMap();
+  function publishWsDiagnostic(direction, value) {
+    try {
+      const message = globalThis.Cor3RunLog?.diagnosticMessage?.(value);
+      if (typeof message !== "string") return;
+      window.postMessage({ type: "COR3_WS_LOG", direction, message }, location.origin);
+    } catch (_) {
+      // Diagnostics must never block processing a game message.
+    }
+  }
+  const marketReadRequests = new WeakMap();
+  const lastMarketReadRequest = new Map();
+  let marketReadRequestSerial = 0;
   const relaySocketSends = new WeakSet();
-  const marketJobsReplyWindowMs = 45000;
-  function knownJobsMarket(id) {
+  const marketReadReplyWindowMs = 45000;
+  function knownReadMarket(id) {
     return id === HOME_MARKET_ID || id === DARK_MARKET_ID || id === SOYUZ_MARKET_ID || id === USOL_MARKET_ID;
   }
-  function noteMarketJobsRequest(socket, packet) {
-    if (typeof packet !== "string" || !packet.startsWith("42") || !packet.includes('"get.jobs"')) return;
+  function retireMarketRead(pending, marketId) {
+    const remaining = pending.retired.get(marketId) || 0;
+    pending.retired.set(marketId, Math.min(remaining + 1, Number.MAX_SAFE_INTEGER));
+  }
+  function liveMarketReads(pending, now) {
+    pending.queue = pending.queue.filter(row => {
+      if (row.expiresAt > now) return true;
+      retireMarketRead(pending, row.marketId);
+      return false;
+    });
+  }
+  function noteMarketReadRequest(socket, packet, marketObserver) {
+    if (typeof packet !== "string" || !packet.startsWith("42") || !(packet.includes('"get.jobs"') || packet.includes('"get.lots"'))) return;
     let event;
     try { event = JSON.parse(packet.slice(2)); } catch { return; }
     const request = event?.[1];
-    if (event?.[0] !== "event" || request?.event?.name !== "market" || request.event.action !== "get.jobs") return;
+    if (event?.[0] !== "event" || request?.event?.name !== "market") return;
+    const {action} = request.event;
+    if (action !== "get.jobs" && action !== "get.lots") return;
     const marketId = request.data?.marketId;
-    if (!knownJobsMarket(marketId)) return;
-    const now = Date.now();
-    let pending = marketJobsRequests.get(socket);
-    if (!pending) marketJobsRequests.set(socket, pending = {queue:[], ambiguousUntil:0});
-    pending.queue = pending.queue.filter(row => row.expiresAt > now);
-    if (pending.queue.length >= 16) {
-      pending.ambiguousUntil = now + marketJobsReplyWindowMs;
-      pending.queue = [];
-    }
-    pending.queue.push({marketId, expiresAt:now + marketJobsReplyWindowMs});
+    if (!knownReadMarket(marketId)) return;
+    const now = globalThis.performance?.now() ?? Date.now();
+    let recent = marketReadRequests.get(socket);
+    if (!recent) marketReadRequests.set(socket, recent = new Map());
+    let pending = recent.get(action);
+    if (!pending) recent.set(action, pending = {queue:[], retired:new Map()});
+    liveMarketReads(pending, now);
+    if (pending.queue.length >= 16) retireMarketRead(pending, pending.queue.shift().marketId);
+    pending.queue.push({marketId, expiresAt:now + marketReadReplyWindowMs, serial:++marketReadRequestSerial, marketObserver});
   }
-  function matchMarketJobsReply(socket, data) {
-    const pending = socket && marketJobsRequests.get(socket);
+  function consumeRetiredMarketRead(pending, marketId) {
+    const remaining = pending.retired.get(marketId);
+    if (!remaining) return false;
+    if (remaining > 1) pending.retired.set(marketId, remaining - 1);
+    else pending.retired.delete(marketId);
+    return true;
+  }
+  function matchMarketReadReply(socket, action, data) {
+    const pending = socket && marketReadRequests.get(socket)?.get(action);
+    if (!pending) return null;
+    liveMarketReads(pending, globalThis.performance?.now() ?? Date.now());
     const explicit = data.marketId ?? data.market?.id;
-    const now = Date.now();
-    if (pending) pending.queue = pending.queue.filter(row => row.expiresAt > now);
-    if (explicit !== undefined && explicit !== null) {
-      if (!knownJobsMarket(explicit)) return null;
-      const index = pending?.queue.findIndex(row => row.marketId === explicit) ?? -1;
-      if (index >= 0) pending.queue.splice(index,1);
-      return explicit;
+    if (explicit != null && !knownReadMarket(explicit)) return null;
+    const possibleMarkets = explicit == null
+      ? new Set([...pending.queue.map(row => row.marketId), ...pending.retired.keys()])
+      : new Set([explicit]);
+    // A reply without a market cannot distinguish concurrent markets.
+    if (possibleMarkets.size !== 1) return null;
+    const marketId = possibleMarkets.values().next().value;
+    const candidates = pending.queue.filter(row => row.marketId === marketId);
+    const consumedRetired = consumeRetiredMarketRead(pending, marketId);
+    if (!consumedRetired && candidates.length === 1) {
+      const index = pending.queue.indexOf(candidates[0]);
+      return pending.queue.splice(index, 1)[0];
     }
-    if (!pending?.queue.length || pending.ambiguousUntil > now) return null;
-    const marketId = pending.queue[0].marketId;
-    if (pending.queue.some(row => row.marketId !== marketId)) {
-      // Two distinct requests on one socket cannot be matched by reply order.
-      pending.ambiguousUntil = pending.queue.at(-1).expiresAt;
-      pending.queue = [];
-      return null;
+    if (candidates.length) {
+      // Even a tagged reply cannot distinguish two overlapping reads of the
+      // same market or prove it belongs to a current read after a timeout.
+      pending.queue = pending.queue.filter(row => row.marketId !== marketId);
+      for (const _ of candidates.slice(consumedRetired ? 0 : 1)) retireMarketRead(pending, marketId);
     }
-    pending.queue.shift();
-    return marketId;
+    return null;
+  }
+  function acceptMarketRead(request, action) {
+    if (!request || (request.marketObserver && !request.marketObserver.valid())) return false;
+    const key = action + ":" + request.marketId;
+    if ((lastMarketReadRequest.get(key) || 0) >= request.serial) return false;
+    lastMarketReadRequest.set(key, request.serial);
+    return true;
   }
   function installWebSocketProxy(handleWsMessage2) {
     const WebSocketProxy = new Proxy(OrigWebSocket, {
@@ -162,7 +203,7 @@
             let sent = false, marketPacket = data;
             function captureDecodedMarket(packet) {
               if (!trackMarket || !packet) return;
-              if (sent) noteMarketJobsRequest(ws, packet);
+              if (sent) noteMarketReadRequest(ws, packet);
               else marketPacket = packet;
             }
             try {
@@ -177,12 +218,12 @@
                   } catch (e) {
                   }
                 }
-                window.postMessage({ type: "COR3_WS_LOG", direction: "sent", message: data }, "*");
+                publishWsDiagnostic("sent", data);
               } else if (data instanceof ArrayBuffer || typeof Uint8Array !== "undefined" && ArrayBuffer.isView(data)) {
                 decodeBinaryMsg(data, function(str) {
                   if (str) {
                     captureDecodedMarket(str);
-                    window.postMessage({ type: "COR3_WS_LOG", direction: "sent", message: str }, "*");
+                    publishWsDiagnostic("sent", str);
                     if (str.indexOf("40{") === 0) {
                       try {
                         var cp = JSON.parse(str.substring(2));
@@ -199,7 +240,7 @@
                 decodeBinaryMsg(data, function(str) {
                   if (str) {
                     captureDecodedMarket(str);
-                    window.postMessage({ type: "COR3_WS_LOG", direction: "sent", message: str }, "*");
+                    publishWsDiagnostic("sent", str);
                     if (str.indexOf("40{") === 0) {
                       try {
                         var cp = JSON.parse(str.substring(2));
@@ -217,7 +258,7 @@
             }
             const result = origSend(data);
             sent = true;
-            if (trackMarket) noteMarketJobsRequest(ws, marketPacket);
+            if (trackMarket) noteMarketReadRequest(ws, marketPacket);
             return result;
           };
           ws.addEventListener("message", function(event) {
@@ -256,6 +297,7 @@
             const idx = trackedSockets.indexOf(ws);
             if (idx !== -1) trackedSockets.splice(idx, 1);
             socketLastActivity.delete(ws);
+            marketReadRequests.delete(ws);
             if (getActiveSocket() === ws) setActiveSocket(null);
             if (ws.__cor3IsMinigame && ws.__cor3Url && ws.__cor3Url.indexOf("ice-wall-break") !== -1) {
               window.postMessage({ type: "COR3_ICE_WALL_GAME_ENDED" }, "*");
@@ -297,7 +339,7 @@
     return elapsed < 0 ? WS_THROTTLE_MS : elapsed;
   }
   function transportState(code) { window.postMessage({type:'COR3_TRANSPORT_STATE',code},location.origin); }
-  function wsSendRaw(msg,stamp,onNotSent,onUnconfirmed) {
+  function wsSendRaw(msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend) {
     stamp=stamp||packetStamp();
     if(!packetValid(stamp,msg)){transportState('PACKET_EXPIRED');onNotSent?.();return false;}
     if(!window.__cor3MasterGate.permitsPacket(msg)){onNotSent?.();return false;}
@@ -310,11 +352,12 @@
       if(activeSocket)setActiveSocket(activeSocket);
     }
     if(activeSocket){
+      if(beforeSend&&!beforeSend(activeSocket)){onNotSent?.();return false;}
       relaySocketSends.add(activeSocket);
       try{
         activeSocket.send(toSend);
         // Keep the original request identity even when the wire format is MessagePack.
-        noteMarketJobsRequest(activeSocket,msg);
+        noteMarketReadRequest(activeSocket,msg,marketObserver);
         wsSendLastTime=Date.now();
         return true;
       }catch{
@@ -333,15 +376,15 @@
     wsSendFlushTimer=null;if(!wsSendQueue.length)return;
     var elapsed=elapsedSinceSend();
     if(elapsed<WS_THROTTLE_MS){scheduleFlush(WS_THROTTLE_MS-elapsed);return;}
-    const entry=wsSendQueue.shift();wsSendRaw(entry.msg,entry.stamp,entry.onNotSent,entry.onUnconfirmed);
+    const entry=wsSendQueue.shift();wsSendRaw(entry.msg,entry.stamp,entry.onNotSent,entry.onUnconfirmed,entry.marketObserver,entry.beforeSend);
     if(wsSendQueue.length)scheduleFlush(WS_THROTTLE_MS);
   }
-  function wsSend(msg,onNotSent,onUnconfirmed) {
+  function wsSend(msg,onNotSent,onUnconfirmed,marketObserver,beforeSend) {
     if(!window.__cor3MasterGate||!window.__cor3MasterGate.permitsPacket(msg))return false;
     const stamp=packetStamp(),elapsed=elapsedSinceSend();
-    if(elapsed>=WS_THROTTLE_MS&&!wsSendQueue.length)return wsSendRaw(msg,stamp,onNotSent,onUnconfirmed);
+    if(elapsed>=WS_THROTTLE_MS&&!wsSendQueue.length)return wsSendRaw(msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend);
     if(wsSendQueue.length>=WS_QUEUE_MAX){transportState('QUEUE_FULL');return false;}
-    wsSendQueue.push({msg,stamp,onNotSent,onUnconfirmed});if(!wsSendFlushTimer)scheduleFlush(Math.max(0,WS_THROTTLE_MS-elapsed));return true;
+    wsSendQueue.push({msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend});if(!wsSendFlushTimer)scheduleFlush(Math.max(0,WS_THROTTLE_MS-elapsed));return true;
   }
   function queueRetryOp(opName) {
     if (!cor3AutomationAllowed()) return;
@@ -598,12 +641,23 @@
   window.__cor3RequestDroneOptions = function() {
     return stableReads.droneOptions();
   };
-  window.__cor3LaunchDrone = function(locationConfigId, missionConfigId) {
+  function sendDroneMutation(action, message, requestId) {
+    if (!Number.isSafeInteger(requestId) || requestId < 1) return wsSend(message);
+    let outcomeReported = false;
+    const notSent = () => {
+      if (outcomeReported) return;
+      outcomeReported = true;
+      window.postMessage({ type: "COR3_WS_DRONE_NOT_SENT", action, requestId }, location.origin);
+    };
+    const accepted = wsSend(message, notSent, () => { outcomeReported = true; });
+    if (!accepted) notSent();
+    return accepted;
+  }
+  window.__cor3LaunchDrone = function(locationConfigId, missionConfigId, requestId) {
     console.log("[COR3 Helper] Launching drone mission:", locationConfigId, missionConfigId);
     var data = { locationConfigId, missionConfigId };
     var msg = '42["event",{"event":{"name":"drone-missions","action":"launch"},"data":' + JSON.stringify(data) + "}]";
-    wsSend(msg);
-    return true;
+    return sendDroneMutation("launch", msg, requestId);
   };
   window.__cor3ResolveDroneEvent = function(missionId, eventId, optionId) {
     console.log("[COR3 Helper] Resolving drone event:", eventId, "->", optionId);
@@ -612,12 +666,11 @@
     wsSend(msg);
     return true;
   };
-  window.__cor3RepairDrone = function(targetDurability) {
+  window.__cor3RepairDrone = function(targetDurability, requestId) {
     targetDurability = targetDurability || 100;
     console.log("[COR3 Helper] Repairing drone to durability:", targetDurability);
     var msg = '42["event",{"event":{"name":"drone-missions","action":"repair"},"data":{"targetDurability":' + targetDurability + "}}]";
-    wsSend(msg);
-    return true;
+    return sendDroneMutation("repair", msg, requestId);
   };
   window.__cor3RequestDroneArchived = function(cursor, limit) {
     console.log("[COR3 Helper] Requesting drone archived missions");
@@ -631,9 +684,9 @@
     if (!event.data) return;
     var t = event.data.type;
     if (t === "COR3_REQUEST_DRONE_OPTIONS") window.__cor3RequestDroneOptions();
-    else if (t === "COR3_LAUNCH_DRONE") window.__cor3LaunchDrone(event.data.locationConfigId, event.data.missionConfigId);
+    else if (t === "COR3_LAUNCH_DRONE") window.__cor3LaunchDrone(event.data.locationConfigId, event.data.missionConfigId, event.data.requestId);
     else if (t === "COR3_RESOLVE_DRONE_EVENT") window.__cor3ResolveDroneEvent(event.data.missionId, event.data.eventId, event.data.optionId);
-    else if (t === "COR3_REPAIR_DRONE") window.__cor3RepairDrone(event.data.targetDurability);
+    else if (t === "COR3_REPAIR_DRONE") window.__cor3RepairDrone(event.data.targetDurability, event.data.requestId);
     else if (t === "COR3_REQUEST_DRONE_ARCHIVED") window.__cor3RequestDroneArchived(event.data.cursor, event.data.limit);
   });
 
@@ -668,9 +721,38 @@
     return false;
   }
   let marketJobsReadSerial = 0;
+  let rewardStashSerial = 0, rewardStashProof = null, rewardSaleEpoch = 0, rewardStashSorting = false;
+  const rewardStashActions = new Set(['update.state','get.state','sell.item','move.item']);
+  function observeRewardStash(payload,socket) {
+    if (!rewardStashActions.has(payload.event?.action)) return null;
+    rewardStashProof = null;
+    if (!socket || socket.__cor3IsMinigame || payload.error || !Array.isArray(payload.data?.items)) return null;
+    const stamp = packetStamp();
+    rewardStashProof = {revision:++rewardStashSerial,stamp,socket,busy:!!payload.data.sortingTable?.items?.length};
+    return rewardStashProof.revision;
+  }
+  function handleMercConfigureReceipt(payload,socket) {
+    const pending=window.__cor3PendingMercConfigures;
+    if(!pending?.length)return;
+    const requestId=payload.requestId;
+    const owned=typeof requestId==='string'&&requestId.startsWith('relay-merc-quote-');
+    const fields=['mercenaryId','marketId','locationConfigId','zoneConfigId','goalId','hasInsurance'];
+    const matches=entry=>[payload,payload.data,payload.data?.selection].every(data=>
+      fields.every(key=>data?.[key]===undefined||entry.selection[key]===data[key]));
+    const eligible=entry=>entry.sent===true&&(!socket||entry.socket===socket);
+    const index=owned?pending.findIndex(entry=>eligible(entry)&&entry.quoteRequestId===requestId):
+      pending.length===1&&eligible(pending[0])&&matches(pending[0])?0:-1;
+    if(index<0)return;
+    const [entry]=pending.splice(index,1);
+    const error=payload.error||(matches(entry)?null:{code:'MERC_QUOTE_CONTEXT_MISMATCH'});
+    window.postMessage({
+      type:'COR3_WS_MERC_CONFIGURE',launchTicket:entry.launchTicket??null,
+      quoteRequestId:entry.quoteRequestId??null,mercenaryId:entry.mercenaryId,error,data:payload.data
+    },location.origin);
+  }
   function handleWsMessage(rawData, socket) {
     if (typeof rawData !== "string") return;
-    window.postMessage({ type: "COR3_WS_LOG", direction: "received", message: rawData }, "*");
+    publishWsDiagnostic("received", rawData);
     if (!rawData.startsWith("42")) return;
     const jsonStr = rawData.substring(2);
     let parsed;
@@ -688,17 +770,13 @@
       const effect = projectEffect && projectEffect.project(eventName, payload);
       if (effect) window.postMessage(effect, location.origin);
     } catch (_) { /* Proof absence never interrupts the original helper or implies success. */ }
-    if (eventName==='drone-build' && socket && trackedSockets.includes(socket) && !expiredSockets.has(socket) && cor3AutomationAllowed()){
-      const action=payload?.event?.action;
-      const snapshot=globalThis.Cor3PageLifetime?.wings(action,payload?.data);
-      if(snapshot)window.postMessage({type:'COR3_WINGS_SNAPSHOT',action,snapshot},location.origin);
-    }
     if (handleDroneMessage(eventName, payload)) return;
     if (eventName === "error" && payload && payload.message === "token-expired") {
       if (!socket || socket.__cor3IsMinigame || !trackedSockets.includes(socket) || expiredSockets.has(socket)) return;
       expiredSockets.add(socket);
       if (!cor3AutomationAllowed()) return;
       setCapturedBearerToken(null);
+      mercBalance=null;
       setTokenExpiredFlag(true);
       var newAbortId = bumpMarketRefreshAbortId();
       console.log("[COR3 Helper] Bumped market refresh abort ID to", newAbortId);
@@ -716,9 +794,12 @@
         data: payload.data
       }, "*");
     }
-    if (eventName === "stash" && payload && payload.data) {
-      window.postMessage({
+    if (eventName === "stash" && payload) {
+      const stashRevision = observeRewardStash(payload,socket);
+      if (payload.data) window.postMessage({
         type: "COR3_WS_STASH",
+        action: payload.event?.action,
+        stashRevision,
         stash: payload.data
       }, "*");
     }
@@ -751,6 +832,9 @@
       return;
     }
     if (eventName === "gameplay" && payload && payload.event && payload.event.action === "update.state") {
+      if (payload.data && typeof payload.data === 'object') {
+        rewardStashSorting = payload.data.gameplayBlockReason === 'stash-sorting';
+      }
       window.postMessage({
         type: "COR3_WS_GAMEPLAY",
         data: payload.data || null
@@ -835,6 +919,7 @@
       return;
     }
     if (eventName === "expeditions" && payload && payload.event && payload.event.action === "open.container") {
+      const expeditionId = payload.data?.expeditionId || payload.data?.id || payload.expeditionId || null;
       if (payload.error) {
         var openErrMsg = payload.error.message || JSON.stringify(payload.error);
         console.log("[COR3 Helper] open.container failed:", openErrMsg);
@@ -842,18 +927,21 @@
           type: "COR3_WS_CONTAINER_OPENED",
           data: null,
           error: payload.error,
+          expeditionId,
           requestId: payload.requestId || null
         }, "*");
         return;
       }
       window.postMessage({
         type: "COR3_WS_CONTAINER_OPENED",
-        data: payload.data
+        data: payload.data,
+        expeditionId
       }, "*");
       if (payload.data && payload.data.id) {
         window.postMessage({
           type: "COR3_WS_EXPEDITIONS",
-          expeditions: [payload.data]
+          expeditions: [payload.data],
+          partial: true
         }, "*");
       }
       return;
@@ -866,11 +954,13 @@
       return;
     }
     if (eventName === "expeditions" && payload && payload.event && payload.event.action === "launch") {
+      const receipt={requestId:payload.requestId||null,mercenaryId:payload.data?.mercenaryId||payload.data?.mercenary?.id||null};
       if (payload.error && payload.error.message === "Maximum 1 active expedition allowed") {
         console.log("[COR3 Helper] Expedition launch failed: Maximum 1 active expedition allowed");
         window.postMessage({
           type: "COR3_WS_EXPEDITION_LAUNCH_ERROR",
-          error: payload.error.message
+          error: payload.error.message,
+          ...receipt
         }, "*");
         return;
       }
@@ -878,7 +968,8 @@
         console.log("[COR3 Helper] Expedition launch failed: quest location requires elite mercenary \u2014 will retry with default location");
         window.postMessage({
           type: "COR3_WS_EXPEDITION_ELITE_REQUIRED",
-          error: payload.error.message
+          error: payload.error.message,
+          ...receipt
         }, "*");
         return;
       }
@@ -886,7 +977,8 @@
         console.log("[COR3 Helper] Expedition launch failed: Mercenary is not available");
         window.postMessage({
           type: "COR3_WS_MERC_NOT_AVAILABLE",
-          error: payload.error.message
+          error: payload.error.message,
+          ...receipt
         }, "*");
         return;
       }
@@ -894,7 +986,8 @@
         console.log("[COR3 Helper] Expedition launch failed: insufficient credits");
         window.postMessage({
           type: "COR3_WS_INSUFFICIENT_CREDITS",
-          error: payload.error.message
+          error: payload.error.message,
+          ...receipt
         }, "*");
         return;
       }
@@ -906,13 +999,21 @@
           type: "COR3_WS_EXPEDITION_LAUNCH_ERROR",
           error: genericErrMsg,
           transient,
-          requestId: payload.requestId || null
+          ...receipt
         }, "*");
+        return;
+      }
+      if(typeof payload.data?.id!=='string'||!payload.data.id||
+          typeof payload.data.status!=='string'||!payload.data.status){
+        window.postMessage({
+          type:'COR3_WS_EXPEDITION_LAUNCH_ERROR',error:'EXPEDITION_LAUNCH_UNCONFIRMED',...receipt
+        },location.origin);
         return;
       }
       window.postMessage({
         type: "COR3_WS_EXPEDITION_LAUNCHED",
-        data: payload.data
+        data: payload.data,
+        ...receipt
       }, "*");
       window.postMessage({
         type: "COR3_WS_DECISIONS",
@@ -921,20 +1022,13 @@
       }, "*");
       window.postMessage({
         type: "COR3_WS_EXPEDITIONS",
-        expeditions: [payload.data]
+        expeditions: [payload.data],
+        partial: true
       }, "*");
       return;
     }
     if (eventName === "expeditions" && payload && payload.event && payload.event.action === "configure") {
-      var pendingMerc = window.__cor3PendingMercConfigures && window.__cor3PendingMercConfigures.length > 0 ? window.__cor3PendingMercConfigures.shift() : null;
-      var mercId = typeof pendingMerc==='object'&&pendingMerc?pendingMerc.mercenaryId:pendingMerc;
-      window.postMessage({
-        type: "COR3_WS_MERC_CONFIGURE",
-        launchTicket: pendingMerc?.launchTicket||null,
-        mercenaryId: mercId,
-        error: payload.error || null,
-        data: payload.data
-      }, "*");
+      handleMercConfigureReceipt(payload,socket);
       return;
     }
     if (eventName === "market" && payload && payload.data) {
@@ -948,14 +1042,16 @@
       }, marketMsgType = function(type) {
         return type === "dark" ? "COR3_WS_DARK_MARKET" : type === "soyuz" ? "COR3_WS_SOYUZ_MARKET" : type === "usol" ? "COR3_WS_USOL_MARKET" : "COR3_WS_MARKET";
       }, postMarketUpdate = function(type, cache) {
-        window.postMessage({ type: marketMsgType(type), market: cache }, "*");
+        window.postMessage({ type: marketMsgType(type), market: cache }, location.origin);
       };
       var mktAction = payload.event ? payload.event.action : null;
       var mkt = payload.data.market;
-      if (mktAction === "get.options" && Number.isFinite(payload.data.userCredits)) {
-        window.postMessage({ type: "COR3_USER_CREDITS", credits: payload.data.userCredits }, location.origin);
-      }
-      if (mktAction === "get.options" && mkt && mkt.marketName) {
+      const knownOptions = knownReadMarket(mkt?.id) && typeof mkt.marketName === "string" && !!mkt.marketName;
+      if (mktAction === "get.options" && !payload.error && knownOptions) {
+        if (Number.isFinite(payload.data.userCredits)) {
+          noteMercBalance(payload.data.userCredits);
+          window.postMessage({ type: "COR3_USER_CREDITS", credits: payload.data.userCredits }, location.origin);
+        }
         var marketType = resolveMarketType(mkt.id);
         var cacheKey = marketCacheKey(marketType);
         window.__cor3CurrentMarketFetch = mkt.id;
@@ -973,31 +1069,38 @@
         postMarketUpdate(marketType, window[cacheKey]);
         if (marketType === "home") window.__cor3LastMarketId = mkt.id;
       }
-      if (mktAction === "get.lots" && payload.data.lots) {
-        var lotsMarketId = window.__cor3CurrentMarketFetch;
-        var lotsType = resolveMarketType(lotsMarketId);
-        var lotsCacheKey = marketCacheKey(lotsType);
-        if (window[lotsCacheKey]) {
-          window[lotsCacheKey].lots = payload.data.lots;
-          postMarketUpdate(lotsType, window[lotsCacheKey]);
-        }
+      if (mktAction === "get.lots" && !payload.error) {
+        const lots = Array.isArray(payload.data) ? payload.data : payload.data.lots;
+        if (!Array.isArray(lots)) return;
+        const request = matchMarketReadReply(socket, mktAction, payload.data);
+        if (!acceptMarketRead(request, mktAction)) return;
+        const lotsType = resolveMarketType(request.marketId);
+        const lotsCacheKey = marketCacheKey(lotsType);
+        // A jobs/lots reply may beat its options reply on a fresh page.
+        const cache = window[lotsCacheKey] ??= {};
+        cache.lots = lots;
+        postMarketUpdate(lotsType, cache);
       }
-      if (mktAction === "get.jobs") {
-        var jobsMarketId = matchMarketJobsReply(socket, payload.data);
-        if (!jobsMarketId) return;
-        var jobsType = resolveMarketType(jobsMarketId);
+      if (mktAction === "get.jobs" && !payload.error) {
+        const jobs = Array.isArray(payload.data) ? payload.data : payload.data.jobs;
+        const recentJobs = payload.data.recentJobs;
+        if (!Array.isArray(jobs) || (recentJobs != null && !Array.isArray(recentJobs))) return;
+        const request = matchMarketReadReply(socket, mktAction, payload.data);
+        if (!acceptMarketRead(request, mktAction)) return;
+        const jobsType = resolveMarketType(request.marketId);
         var jobsCacheKey = marketCacheKey(jobsType);
-        if (window[jobsCacheKey]) {
-          window[jobsCacheKey].jobs = payload.data.jobs || [];
-          window[jobsCacheKey].recentJobs = payload.data.recentJobs || [];
-          window[jobsCacheKey].nextJobsResetAt = payload.data.nextJobsResetAt || window[jobsCacheKey].nextJobsResetAt;
-          const jobsReadId = marketJobsReadSerial = Math.max(Date.now(), marketJobsReadSerial + 1);
-          window[jobsCacheKey].relayJobsReadId = jobsReadId;
-          postMarketUpdate(jobsType, window[jobsCacheKey]);
-          window.postMessage({ type: "COR3_MARKET_FETCH_COMPLETE", marketId: jobsMarketId, marketType: jobsType, jobsReadId }, location.origin);
-        }
+        const cache = window[jobsCacheKey] ??= {};
+        cache.jobs = jobs;
+        cache.recentJobs = recentJobs || [];
+        const nextReset = payload.data.nextJobsResetAt;
+        if (typeof nextReset === "string" && nextReset) cache.nextJobsResetAt = nextReset;
+        const jobsReadId = marketJobsReadSerial = Math.max(Date.now(), marketJobsReadSerial + 1);
+        cache.relayJobsReadId = jobsReadId;
+        postMarketUpdate(jobsType, cache);
+        window.postMessage({ type: "COR3_MARKET_FETCH_COMPLETE", marketId: request.marketId, marketType: jobsType, jobsReadId }, location.origin);
+        request.marketObserver?.confirm(jobsReadId);
       }
-      if (!mktAction && mkt && mkt.marketName) {
+      if (!mktAction && !payload.error && knownOptions) {
         var legacyType = resolveMarketType(mkt.id);
         postMarketUpdate(legacyType, payload.data);
         if (legacyType === "home") window.__cor3LastMarketId = mkt.id;
@@ -1073,7 +1176,7 @@
         window.postMessage({ type: "COR3_WS_MAP_DATA", servers: payload.data.servers, connections: payload.data.connections || [] }, "*");
       }
       if (payload.event.action === "maintenance" && payload.data) {
-        window.postMessage({ type: "COR3_WS_MAINTENANCE_STARTED", data: payload.data }, "*");
+        window.postMessage({ type: "COR3_WS_MAINTENANCE_STARTED" }, location.origin);
       }
     }
     if (eventName === "sai" && payload && payload.event) {
@@ -1193,7 +1296,10 @@
       window.postMessage({ type: "COR3_AUTOJOB_PROFILE_PROGRESS", data: payload.data }, "*");
     }
     if (eventName === "profile" && payload && payload.event && payload.event.action === "receive.credits") {
-      if (Number.isFinite(payload.data?.amount)) window.postMessage({ type: "COR3_USER_CREDITS_DELTA", amount: payload.data.amount }, location.origin);
+      if (Number.isFinite(payload.data?.amount)) {
+        noteMercBalance(payload.data.amount,true);
+        window.postMessage({ type: "COR3_USER_CREDITS_DELTA", amount: payload.data.amount }, location.origin);
+      }
       window.postMessage({ type: "COR3_AUTOJOB_PROFILE_CREDITS", data: payload.data }, "*");
     }
     if (eventName === "market" && payload && payload.event) {
@@ -1214,11 +1320,7 @@
         window.postMessage({ type: "COR3_VALUABLE_SELL_RESULT", data: payload.data, error: payload.error || null }, "*");
       }
     }
-    if (eventName === "expeditions" && payload && payload.event && payload.event.action === "update") {
-      console.log("[COR3 Helper] Expedition update event detected - data will flow through existing handlers");
-      return;
-    }
-    if (eventName === "expeditions" && payload && payload.data) {
+    if (eventName === "expeditions" && payload?.data && !payload.error) {
       if (payload.event && payload.event.action === "get.archived") {
         window.postMessage({
           type: "COR3_WS_ARCHIVED_EXPEDITIONS",
@@ -1230,10 +1332,16 @@
       if (expAction === "get.mercenaries" || expAction === "get.config" || expAction === "configure") {
         return;
       }
-      const expeditions = Array.isArray(payload.data) ? payload.data : [payload.data];
+      const rows = Array.isArray(payload.data) ? payload.data : payload.data.expeditions ??
+        payload.data.activeExpeditions ?? payload.data.active ?? [payload.data.expedition ?? payload.data];
+      if (!Array.isArray(rows)) return;
+      const expeditions = rows.filter(expedition => typeof expedition?.id === 'string' && typeof expedition.status === 'string');
+      if (expeditions.length !== rows.length || (expAction === 'update' && expeditions.length === 0)) return;
       window.postMessage({
         type: "COR3_WS_EXPEDITIONS",
-        expeditions
+        expeditions,
+        authoritative: expAction === 'get.active',
+        partial: expAction === 'update'
       }, "*");
       const decisionsFound = [];
       for (const expedition of expeditions) {
@@ -1273,6 +1381,36 @@
     enterRooms(["stash"]);
     return true;
   };
+  function sellRewardSpace({itemId,quantity,requestId,expectedStashRevision}) {
+    if (typeof requestId !== 'string' || !/^relay-sale-[0-9a-f-]{36}$/i.test(requestId)) return;
+    let reported = false;
+    const notSent = () => {
+      if (reported) return;
+      reported = true;
+      window.postMessage({type:'COR3_REWARD_SALE_TRANSPORT',requestId,outcome:'not-sent'},location.origin);
+    };
+    const proof = rewardStashProof;
+    if (typeof itemId !== 'string' || !/^[a-z0-9_-]{1,100}$/i.test(itemId) ||
+      !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 5 ||
+      !proof || proof.revision !== expectedStashRevision) {
+      notSent();
+      return;
+    }
+    const saleEpoch = rewardSaleEpoch;
+    const message = '42'+JSON.stringify(['event',{event:{name:'stash',action:'sell.item'},data:{itemId,quantity},requestId}]);
+    const beforeSend = () => {
+      const windows = globalThis.Cor3PageLifetime?.timedWindows?.();
+      if (proof !== rewardStashProof || saleEpoch !== rewardSaleEpoch || proof.socket !== getActiveSocket() ||
+        rewardStashSorting || proof.busy || !Array.isArray(windows) || windows.length || !packetValid(proof.stamp,message)) return false;
+      setTimeout(() => {
+        if (cor3AutomationAllowed() && proof.stamp.generation === window.__cor3MasterGate.snapshot().generation &&
+          proof.stamp.abort === getMarketRefreshAbortId() && !rewardStashSorting && !globalThis.Cor3PageLifetime?.timedWindows?.()?.length) window.__cor3RequestStash();
+      },1500);
+      return true;
+    };
+    const accepted = wsSend(message,notSent,() => {reported = true;},undefined,beforeSend);
+    if (!accepted) notSent();
+  }
   window.__cor3SellItem = function(itemId, quantity, skipStashRefresh) {
     quantity = quantity || 1;
     console.log("[COR3 Helper] Selling item:", itemId, "qty:", quantity);
@@ -1297,16 +1435,27 @@
     wsSend('42["event",{"event":{"name":"stash","action":"move.item"},"data":' + JSON.stringify(data) + "}]");
     return true;
   };
-  window.__cor3MailClaimAll = function(messageId) {
-    console.log("[COR3 Helper] Mail claim.all:", messageId);
-    wsSend('42["event",{"event":{"name":"mail","action":"claim.all"},"data":{"messageId":"' + messageId + '"}}]');
-    return true;
+  function sendRewardMail(action,data,requestId,automaticSource) {
+    const msg='42'+JSON.stringify(['event',{event:{name:'mail',action},data,...(requestId?{requestId}:{})}]);
+    if(typeof requestId!=='string'||!requestId.startsWith('relay-mail-'))return wsSend(msg);
+    let reported=false;
+    const notSent=()=>{
+      if(reported)return;
+      reported=true;
+      window.postMessage({type:'COR3_WS_MAIL',action,requestId,transport:'not-sent'},location.origin);
+    };
+    const generation=Object.hasOwn(rewardClaimEpoch,automaticSource)?rewardClaimEpoch[automaticSource]:null;
+    const beforeSend=generation===null?undefined:()=>generation===rewardClaimEpoch[automaticSource];
+    const accepted=wsSend(msg,notSent,()=>{reported=true;},undefined,beforeSend);
+    if(!accepted)notSent();
+    return accepted;
+  }
+  const rewardClaimEpoch={EXPEDITION:0,DRONE_MISSION:0};
+  window.__cor3MailClaimAll = function(messageId,requestId,automaticSource) {
+    return sendRewardMail('claim.all',{messageId},requestId,automaticSource);
   };
-  window.__cor3MailClaimItem = function(attachmentId, x, y, rotated) {
-    var placement = { x: x || 0, y: y || 0, rotated: !!rotated };
-    console.log("[COR3 Helper] Mail claim.item:", attachmentId, placement);
-    wsSend('42["event",{"event":{"name":"mail","action":"claim.item"},"data":{"attachmentId":"' + attachmentId + '","placement":' + JSON.stringify(placement) + "}}]");
-    return true;
+  window.__cor3MailClaimItem = function(attachmentId,x,y,rotated,requestId,automaticSource) {
+    return sendRewardMail('claim.item',{attachmentId,placement:{x,y,rotated:!!rotated}},requestId,automaticSource);
   };
   window.__cor3RequestSpecialists = function() {
     console.log("[COR3 Helper] Requesting specialists data");
@@ -2299,7 +2448,11 @@
     allowed:cor3AutomationAllowed,epoch:()=>window.__cor3MasterGate.snapshot().generation+":"+getMarketRefreshAbortId(),send:wsSend,
     listen:fn=>{const handler=event=>{if(event.source===window&&event.origin===location.origin&&event.data)fn(event.data);};window.addEventListener("message",handler);return ()=>window.removeEventListener("message",handler);},
     configure:(...args)=>window.__cor3RequestMercConfigure(...args),
-    pickConfig:(locations,type)=>{const config=window.__cor3PickLocationConfig(locations);window[type==='usol'?'__cor3UsolExpConfigIds':'__cor3ExpConfigIds']=config;return config;},
+    pickConfig:(locations,type,locationConfigId)=>{
+      const config=window.__cor3PickLocationConfig(locations,locationConfigId);
+      if(!locationConfigId)window[type==='usol'?'__cor3UsolExpConfigIds':'__cor3ExpConfigIds']=config;
+      return config;
+    },
     trackMarket:trackMarketRequest,unreachable:type=>window.__cor3IsMarketUnreachable(type),
     setPending:(type,value)=>{if(type!=='home')window['__cor3'+type[0].toUpperCase()+type.slice(1)+'MarketPending']=value;},
     notify:state=>{
@@ -2341,19 +2494,17 @@
   // src/content-early/expeditions.js
   var DEFAULT_LOCATION_NAMES = ["Skylift Remains", "Koute Mining and Reprocessing Outpost"];
   window.__cor3PickDefaultLocation = function(locations) {
-    if (!locations || locations.length === 0) return null;
-    if (locations.length === 1) return locations[0];
-    var def = null;
-    for (var i = 0; i < locations.length; i++) {
-      if (DEFAULT_LOCATION_NAMES.indexOf(locations[i].name) !== -1) {
-        def = locations[i];
-        break;
-      }
+    if (!Array.isArray(locations)) return null;
+    let fallback = null;
+    for (const loc of locations) {
+      if (!loc || typeof loc.id !== "string" || !loc.id) continue;
+      if (DEFAULT_LOCATION_NAMES.includes(loc.name)) return loc;
+      if (!fallback) fallback = loc;
     }
-    return def || locations[0];
+    return fallback;
   };
-  window.__cor3PickLocationConfig = function(locations) {
-    var loc = window.__cor3PickDefaultLocation(locations);
+  window.__cor3PickLocationConfig = function(locations,locationConfigId) {
+    const loc=locationConfigId?locations?.find?.(row=>row?.id===locationConfigId):window.__cor3PickDefaultLocation(locations);
     if (!loc) return { locationConfigId: null, zoneConfigId: null, goalId: null };
     var zone0 = loc.zones && loc.zones[0] ? loc.zones[0] : null;
     var goal0 = zone0 && zone0.goals && zone0.goals[0] ? zone0.goals[0] : null;
@@ -2363,8 +2514,9 @@
   window.__cor3SystemVersion = null;
   window.__cor3PatchVersion = null;
   window.__cor3DownloadFolderId = null;
-  window.__cor3RequestExpeditions = function() {
+  window.__cor3RequestExpeditions = function(requireSnapshot = false) {
     console.log("[COR3 Helper] Requesting expedition data");
+    if (requireSnapshot) return wsSend('42["event",{"event":{"name":"expeditions","action":"get.active"}}]');
     var gotData = false;
     var onExpData = function(evt) {
       if (evt.data && evt.data.type === "COR3_WS_EXPEDITIONS") {
@@ -2406,8 +2558,8 @@
     wsSend(msg);
     return true;
   };
-  window.__cor3RequestMercenaries = function(marketId,callback,rosterOnly=false) {
-    return stableReads.mercenaries({rosterOnly,marketType:'home',marketId:marketId||HOME_MARKET_ID,mercType:'COR3_WS_MERCENARIES',configType:'COR3_WS_EXPEDITION_CONFIG'},callback);
+  window.__cor3RequestMercenaries = function(marketId,callback,rosterOnly=false,mercQuote=null) {
+    return stableReads.mercenaries({rosterOnly,mercQuote,marketType:'home',marketId:marketId||HOME_MARKET_ID,mercType:'COR3_WS_MERCENARIES',configType:'COR3_WS_EXPEDITION_CONFIG'},callback);
   };
   window.__cor3RequestExpeditionConfig = function(marketId) {
     var mid = marketId || HOME_MARKET_ID;
@@ -2417,67 +2569,161 @@
     return true;
   };
   window.__cor3PendingMercConfigures = [];
-  window.__cor3RequestMercConfigure = function(mercenaryId, marketId, locationConfigId, zoneConfigId, goalId, hasInsurance, onNotSent) {
-    var mid = marketId || HOME_MARKET_ID;
-    console.log("[COR3 Helper] Requesting configure for mercenary:", mercenaryId);
-    const pending = {mercenaryId};
-    window.__cor3PendingMercConfigures.push(pending);
-    const discard = () => {
-      const index = window.__cor3PendingMercConfigures.indexOf(pending);
-      if (index < 0) return;
-      window.__cor3PendingMercConfigures.splice(index, 1);
+  window.__cor3RequestMercConfigure = function(mercenaryId,marketId,locationConfigId,zoneConfigId,goalId,hasInsurance,onNotSent,quoteRequestId) {
+    const pendingList=window.__cor3PendingMercConfigures;
+    if(pendingList.length)return false;
+    const data={
+      mercenaryId,marketId:marketId||HOME_MARKET_ID,locationConfigId,zoneConfigId,goalId,
+      hasInsurance:hasInsurance!==undefined?!!hasInsurance:!!window.__cor3MercHasInsurance
+    };
+    const pending={mercenaryId,quoteRequestId,selection:data,sent:false};
+    pendingList.push(pending);
+    const discard=()=>{
+      const index=pendingList.indexOf(pending);
+      if(index<0)return;
+      pendingList.splice(index,1);
       onNotSent?.();
     };
-    var data = {
-      mercenaryId,
-      marketId: mid,
-      locationConfigId,
-      zoneConfigId,
-      goalId,
-      hasInsurance: hasInsurance !== void 0 ? !!hasInsurance : !!window.__cor3MercHasInsurance
+    const packet={event:{name:'expeditions',action:'configure'},data};
+    if(quoteRequestId)packet.requestId=quoteRequestId;
+    const msg='42'+JSON.stringify(['event',packet]);
+    let uncertain=false;
+    const beforeSend=socket=>{
+      if(!pendingList.includes(pending))return false;
+      pending.sent=true;
+      pending.socket=socket;
+      return true;
     };
-    var msg = '42["event",{"event":{"name":"expeditions","action":"configure"},"data":' + JSON.stringify(data) + "}]";
-    let uncertain = false;
-    const sent = wsSend(msg, discard, () => { uncertain = true; });
-    if (!sent && !uncertain) { discard(); return false; }
+    const sent=wsSend(msg,discard,()=>{uncertain=true;},undefined,beforeSend);
+    if(!sent&&!uncertain){discard();return false;}
     return true;
   };
-  window.__cor3RequestUsolMercenaries = (callback,rosterOnly=false)=>stableReads.mercenaries({rosterOnly,...stableMarketSpecs.usol,mercType:'COR3_WS_USOL_MERCENARIES',configType:'COR3_WS_USOL_EXPEDITION_CONFIG'},callback);
+  window.__cor3RequestUsolMercenaries = (callback,rosterOnly=false,mercQuote=null)=>stableReads.mercenaries({rosterOnly,mercQuote,...stableMarketSpecs.usol,mercType:'COR3_WS_USOL_MERCENARIES',configType:'COR3_WS_USOL_EXPEDITION_CONFIG'},callback);
   var expeditionLaunchPending=false,expeditionLaunchSerial=0;
-  window.__cor3LaunchExpedition = function(input) {
-    if(expeditionLaunchPending||!cor3AutomationAllowed())return;
-    const {maxTotalCost,...configData}=input||{},launchEpoch=window.__cor3MasterGate.snapshot().generation;
+  let mercBalance=null, pendingMercLaunch=null;
+  function cancelAutomaticMercLaunch(dispatchId) {
+    if (typeof dispatchId === 'string' && pendingMercLaunch?.dispatchId === dispatchId)
+      pendingMercLaunch.cancel();
+  }
+  function noteMercBalance(value,delta=false) {
+    const generation=window.__cor3MasterGate?.snapshot()?.generation;
+    if(generation==null||!Number.isSafeInteger(value))return;
+    if(delta){
+      if(mercBalance?.generation!==generation)return;
+      value=Math.max(0,mercBalance.value+value);
+    }
+    if(Number.isSafeInteger(value)&&value>=0)mercBalance={generation,value};
+  }
+  window.__cor3LaunchExpedition = function(input,dispatchId) {
+    if(!cor3AutomationAllowed())return;
+    const scopedId=typeof dispatchId==='string'&&/^[a-z0-9:-]{1,80}$/i.test(dispatchId)?dispatchId:null;
+    const status=(error,confirmedNotSent=false)=>window.postMessage({
+      type:'COR3_WS_EXPEDITION_LAUNCH_ERROR',error,mercDispatchId:scopedId,confirmedNotSent
+    },location.origin);
+    if(expeditionLaunchPending){
+      if(scopedId)status('EXPEDITION_CONFIGURE_PENDING',true);
+      return;
+    }
+    const {maxTotalCost,minCreditsAfterLaunch,reserveBudgetMode='smart',...configData}=input||{},launchEpoch=window.__cor3MasterGate.snapshot().generation;
     if(!configData.mercenaryId)return;
     expeditionLaunchPending=true;
-    const valid=()=>cor3AutomationAllowed()&&window.__cor3MasterGate.snapshot().generation===launchEpoch;
-    const refused=error=>{expeditionLaunchPending=false;window.postMessage({type:'COR3_WS_EXPEDITION_LAUNCH_ERROR',error},location.origin);};
+    const op={dispatchId:scopedId,cleanup:null,cancel:()=>refused('EXPEDITION_SETTINGS_CHANGED')};
+    pendingMercLaunch=op;
+    const sameGeneration=()=>cor3AutomationAllowed()&&window.__cor3MasterGate.snapshot().generation===launchEpoch;
+    const valid=()=>pendingMercLaunch===op&&sameGeneration();
+    const release=()=>{
+      if(pendingMercLaunch!==op)return false;
+      pendingMercLaunch=null;
+      expeditionLaunchPending=false;
+      op.cleanup?.();
+      return true;
+    };
+    const refused=error=>{if(release()&&sameGeneration())status(error,true);};
     console.log("[COR3 Helper] Launching expedition with config:", configData);
     var marketId = configData.marketId;
     var needsEndpoint = marketId && marketId !== "019d3ea4-85bd-7389-904d-8f7c85841134";
     var serverId = null;
     if (marketId === USOL_MARKET_ID) serverId = USOL_SERVER_ID;
     function doConfigureAndLaunch() {
-      if(!valid()){expeditionLaunchPending=false;return;}
+      if(!valid()){release();return;}
       if(window.__cor3PendingMercConfigures.length){refused('EXPEDITION_CONFIGURE_PENDING');return;}
-      const ticket='launch-'+(++expeditionLaunchSerial);let timer=null,finished=false;
-      const cleanup=()=>{if(finished)return;finished=true;clearTimeout(timer);window.removeEventListener('message',configured);};
+      const ticket='launch-'+(++expeditionLaunchSerial);
+      const pending={mercenaryId:configData.mercenaryId,launchTicket:ticket,selection:configData,sent:false};
+      let timer=null,finished=false,configureSent=false;
+      const cleanup=()=>{
+        if(finished)return;
+        finished=true;
+        clearTimeout(timer);
+        window.removeEventListener('message',configured);
+        if(!configureSent){
+          const index=window.__cor3PendingMercConfigures.indexOf(pending);
+          if(index>=0)window.__cor3PendingMercConfigures.splice(index,1);
+        }
+      };
+      op.cleanup=cleanup;
       const configured=evt=>{
         if(evt.source!==window||evt.origin!==location.origin||evt.data?.type!=='COR3_WS_MERC_CONFIGURE'||evt.data.launchTicket!==ticket||evt.data.mercenaryId!==configData.mercenaryId)return;
-        cleanup();if(!valid()){expeditionLaunchPending=false;return;}
+        cleanup();if(!valid()){release();return;}
         if(evt.data.error){refused('EXPEDITION_CONFIGURE_FAILED');return;}
-        const cost=window.Cor3ExpeditionCost.totalCostInfo(evt.data.data);
-        if(maxTotalCost!==undefined&&!window.Cor3ExpeditionCost.withinLimit(evt.data.data,maxTotalCost)){refused(cost.explicit?'EXPEDITION_TOTAL_OVER_LIMIT':'EXPEDITION_TOTAL_UNCONFIRMED');return;}
-        setTimeout(()=>{if(!valid()){expeditionLaunchPending=false;return;}
-          const launchMsg='42["event",{"event":{"name":"expeditions","action":"launch"},"data":'+JSON.stringify(configData)+'}]';
-          if(!wsSend(launchMsg)){refused('EXPEDITION_LAUNCH_UNCONFIRMED');return;}
-          expeditionLaunchPending=false;console.log('[COR3 Helper] Expedition configured total verified:',cost.total);
+        const quote=evt.data.data;
+        const cost=window.Cor3ExpeditionCost.totalCostInfo(quote);
+        if(maxTotalCost!==undefined&&(!cost.explicit||!Number.isFinite(maxTotalCost)||maxTotalCost<0||cost.total>maxTotalCost)){
+          refused(cost.explicit?'EXPEDITION_TOTAL_OVER_LIMIT':'EXPEDITION_TOTAL_UNCONFIRMED');return;
+        }
+        function reserveFailure(){
+          if(minCreditsAfterLaunch===undefined)return null;
+          if(!['fixed','smart'].includes(reserveBudgetMode)||!Number.isSafeInteger(minCreditsAfterLaunch)||
+              minCreditsAfterLaunch<0||mercBalance?.generation!==launchEpoch)
+            return 'EXPEDITION_BALANCE_UNCONFIRMED';
+          if(!cost.explicit)return 'EXPEDITION_TOTAL_UNCONFIRMED';
+          if(['mercenaryId','marketId','locationConfigId','zoneConfigId','goalId','hasInsurance'].some(key=>
+            quote?.[key]!==undefined&&quote[key]!==configData[key] || quote?.selection?.[key]!==undefined&&quote.selection[key]!==configData[key]))
+            return 'EXPEDITION_TOTAL_UNCONFIRMED';
+          const spendable=mercBalance.value-minCreditsAfterLaunch;
+          const currentCap=reserveBudgetMode==='fixed'?spendable:window.Cor3ExpeditionCost.smartSpendableLimit(spendable);
+          return currentCap===null||currentCap<cost.total?'EXPEDITION_TOTAL_OVER_LIMIT':null;
+        }
+        const initialFailure=reserveFailure();
+        if(initialFailure){refused(initialFailure);return;}
+        setTimeout(()=>{if(!valid()){release();return;}
+          const envelope={event:{name:'expeditions',action:'launch'},data:configData};
+          if(scopedId)envelope.requestId='relay-merc-'+scopedId;
+          const launchMsg='42'+JSON.stringify(['event',envelope]);
+          let sendFailure=null,reported=false,attempted=false;
+          const reportSendFailure=()=>{
+            if(reported)return;
+            reported=true;
+            if(attempted){
+              if(sameGeneration())status('EXPEDITION_LAUNCH_UNCONFIRMED',false);
+            }else if(valid())refused(sendFailure||'EXPEDITION_LAUNCH_UNCONFIRMED');
+          };
+          const beforeSend=()=>{
+            if(!valid())return false;
+            sendFailure=reserveFailure();
+            if(sendFailure===null){
+              if(scopedId)window.postMessage({type:'COR3_AUTO_MERC_LAUNCH_ATTEMPTED',mercDispatchId:scopedId},location.origin);
+              attempted=true;
+              release();
+              console.log('[COR3 Helper] Expedition configured total verified:',cost.total);
+            }
+            return sendFailure===null;
+          };
+          if(!wsSend(launchMsg,reportSendFailure,reportSendFailure,undefined,beforeSend))reportSendFailure();
         },humanDelay()+500);
       };
       window.addEventListener('message',configured);
       timer=setTimeout(()=>{cleanup();refused('EXPEDITION_CONFIGURE_UNCONFIRMED');},10000);
-      window.__cor3PendingMercConfigures.push({mercenaryId:configData.mercenaryId,launchTicket:ticket});
+      window.__cor3PendingMercConfigures.push(pending);
       const configureMsg='42["event",{"event":{"name":"expeditions","action":"configure"},"data":'+JSON.stringify(configData)+'}]';
-      if(!wsSend(configureMsg)){window.__cor3PendingMercConfigures.pop();cleanup();refused('EXPEDITION_CONFIGURE_UNCONFIRMED');}
+      const configureBeforeSend=socket=>{
+        if(!valid())return false;
+        configureSent=true;
+        pending.sent=true;
+        pending.socket=socket;
+        return true;
+      };
+      const configureNotSent=()=>refused('EXPEDITION_CONFIGURE_UNCONFIRMED');
+      if(!wsSend(configureMsg,configureNotSent,configureNotSent,undefined,configureBeforeSend))configureNotSent();
     }
     if (needsEndpoint && serverId) {
       let onEpResult = function(evt) {
@@ -2503,17 +2749,32 @@
           refused('EXPEDITION_ENDPOINT_UNCONFIRMED');
         }
       }, 8e3);
-      if(!valid()||!wsSend(setEp)){epHandled=true;clearTimeout(epTimeout);window.removeEventListener("message",onEpResult);refused("EXPEDITION_ENDPOINT_UNCONFIRMED");}
+      op.cleanup=()=>{
+        epHandled=true;
+        clearTimeout(epTimeout);
+        window.removeEventListener("message",onEpResult);
+      };
+      if(!valid()||!wsSend(setEp,()=>refused('EXPEDITION_ENDPOINT_UNCONFIRMED'),undefined,undefined,valid))
+        refused("EXPEDITION_ENDPOINT_UNCONFIRMED");
     } else {
       doConfigureAndLaunch();
     }
     return true;
   };
-  window.__cor3OpenContainer = function(expeditionId) {
+  window.__cor3OpenContainer = function(expeditionId, claimTicket) {
+    if (typeof expeditionId !== 'string' || !expeditionId) return false;
     console.log("[COR3 Helper] Opening container for expedition:", expeditionId);
-    var msg = '42["event",{"event":{"name":"expeditions","action":"open.container"},"data":{"expeditionId":"' + expeditionId + '"}}]';
-    wsSend(msg);
-    return true;
+    const msg = '42["event",{"event":{"name":"expeditions","action":"open.container"},"data":' + JSON.stringify({expeditionId}) + '}]';
+    let notified = false;
+    function notSent() {
+      if (notified || !claimTicket) return;
+      notified = true;
+      window.postMessage({type:'COR3_CONTAINER_NOT_SENT', expeditionId, claimTicket}, location.origin);
+    }
+    let uncertain = false;
+    const sent = wsSend(msg, notSent, () => { uncertain = true; });
+    if (!sent && !uncertain) notSent();
+    return sent;
   };
 
   // src/content-early/network-diagnostics.js
@@ -3183,6 +3444,27 @@
       }
     }, 6e4);
   }
+  function readMercRoster(message,usol) {
+    const {rosterOnly,mercQuote,mercDispatchTicket,networkTicket}=message;
+    let context=null;
+    const done=result=>{
+      if(!rosterOnly)window.postMessage({
+        type:usol?'COR3_USOL_MERCS_DONE':'COR3_CORE_MERCS_DONE',status:result?.status,mercDispatchTicket,
+        ...(mercQuote?{mercQuoteRoundId:mercQuote.roundId,quoteBatch:result?.quoteBatch}:{})
+      },location.origin);
+      if(networkTicket)window.postMessage({type:'COR3_NETWORK_DONE',networkTicket},location.origin);
+    };
+    if(mercQuote!==undefined){
+      if(!mercQuote||typeof mercQuote.roundId!=='string'||!mercQuote.roundId||mercQuote.roundId.length>160||
+         (mercQuote.locationConfigId!==null&&(typeof mercQuote.locationConfigId!=='string'||!mercQuote.locationConfigId))||
+         typeof mercQuote.hasInsurance!=='boolean'){
+        done({status:'partial'});return;
+      }
+      context={roundId:mercQuote.roundId,locationConfigId:mercQuote.locationConfigId,hasInsurance:mercQuote.hasInsurance};
+    }
+    if(usol)window.__cor3RequestUsolMercenaries(done,rosterOnly===true,context);
+    else window.__cor3RequestMercenaries(null,done,rosterOnly===true,context);
+  }
   function installMessageListener() {
     window.addEventListener("message", function(event) {
       if (event.source !== window) return;
@@ -3194,7 +3476,7 @@
         window.__cor3InitialFetchExclusive(event.data.networkTicket);return;
       }
       if (event.data && event.data.type === "COR3_REQUEST_EXPEDITIONS") {
-        window.__cor3RequestExpeditions();
+        window.__cor3RequestExpeditions(event.data.requireSnapshot === true);
       }
       if (event.data && event.data.type === "COR3_REQUEST_NETWORK_MAP") {
         window.__cor3AutoJobGetNetworkMap();
@@ -3677,6 +3959,9 @@
           });
         })(event.data.serverId);
       }
+      if (event.data?.type === "COR3_REQUEST_EXPEDITION_MAIL") {
+        void enterRooms(['mail']).then(ready=>{if(ready)sendRewardMail('get.state',{});});
+      }
       if (event.data && event.data.type === "COR3_REQUEST_STASH") {
         window.__cor3RequestStash();
       }
@@ -3731,14 +4016,21 @@
       if (event.data && event.data.type === "COR3_LEAVE_STASH") {
         leaveRoom("stash");
       }
-      if (event.data && event.data.type === "COR3_SELL_ITEM") {
-        window.__cor3SellItem(event.data.itemId, event.data.quantity || 1, event.data.skipStashRefresh);
+      if (event.origin === location.origin && event.data?.type === "COR3_INVALIDATE_REWARD_SALES") {
+        rewardSaleEpoch++;
+        if (event.data.stopMerc === true) rewardClaimEpoch.EXPEDITION++;
+        if (event.data.stopDrone === true) rewardClaimEpoch.DRONE_MISSION++;
+        return;
+      }
+      if (event.origin === location.origin && event.data?.type === "COR3_SELL_ITEM") {
+        if (Object.hasOwn(event.data,'requestId') || Object.hasOwn(event.data,'expectedStashRevision')) sellRewardSpace(event.data);
+        else window.__cor3SellItem(event.data.itemId,event.data.quantity || 1,event.data.skipStashRefresh);
       }
       if (event.data && event.data.type === "COR3_MAIL_CLAIM_ALL") {
-        window.__cor3MailClaimAll(event.data.messageId);
+        window.__cor3MailClaimAll(event.data.messageId,event.data.requestId,event.data.automaticSource);
       }
       if (event.data && event.data.type === "COR3_MAIL_CLAIM_ITEM") {
-        window.__cor3MailClaimItem(event.data.attachmentId, event.data.x, event.data.y, event.data.rotated);
+        window.__cor3MailClaimItem(event.data.attachmentId,event.data.x,event.data.y,event.data.rotated,event.data.requestId,event.data.automaticSource);
       }
       if (event.data && event.data.type === "COR3_STASH_MOVE_ITEM") {
         window.__cor3StashMoveItem(event.data.itemId, event.data.location, event.data.x, event.data.y, event.data.rotated);
@@ -3752,30 +4044,27 @@
       if (event.data && event.data.type === "COR3_SET_MERC_INSURANCE") {
         window.__cor3MercHasInsurance = !!event.data.hasInsurance;
       }
-      if (event.data && event.data.type === "COR3_REQUEST_MERCENARIES") {
-        window.__cor3RequestMercenaries(null, function() {
-          if(!event.data.rosterOnly)window.postMessage({ type: "COR3_CORE_MERCS_DONE" }, "*");
-          if(event.data.networkTicket)window.postMessage({type:"COR3_NETWORK_DONE",networkTicket:event.data.networkTicket},location.origin);
-        },event.data.rosterOnly===true);
+      if (event.origin === location.origin && event.data?.type === "COR3_REQUEST_MERCENARIES") {
+        readMercRoster(event.data,false);
       }
-      if (event.data && event.data.type === "COR3_REQUEST_USOL_MERCENARIES") {
-        window.__cor3RequestUsolMercenaries(function() {
-          if(!event.data.rosterOnly)window.postMessage({ type: "COR3_USOL_MERCS_DONE" }, "*");
-          if(event.data.networkTicket)window.postMessage({type:"COR3_NETWORK_DONE",networkTicket:event.data.networkTicket},location.origin);
-        },event.data.rosterOnly===true);
+      if (event.origin === location.origin && event.data?.type === "COR3_REQUEST_USOL_MERCENARIES") {
+        readMercRoster(event.data,true);
       }
       if (event.data && event.data.type === "COR3_REQUEST_EXPEDITION_CONFIG") {
         window.__cor3RequestExpeditionConfig();
       }
-      if (event.data && event.data.type === "COR3_LAUNCH_EXPEDITION") {
-        window.__cor3LaunchExpedition(event.data.config);
+      if (event.origin === location.origin && event.data?.type === "COR3_LAUNCH_EXPEDITION") {
+        window.__cor3LaunchExpedition(event.data.config,event.data.mercDispatchId);
+      }
+      if (event.origin === location.origin && event.data?.type === "COR3_CANCEL_AUTO_MERC_LAUNCH") {
+        cancelAutomaticMercLaunch(event.data.mercDispatchId);
       }
       if (event.data && event.data.type === "COR3_RELAUNCH_EXPEDITION") {
         console.log("[COR3 Helper] Relaunching expedition with stored data");
         window.__cor3LaunchExpedition(event.data.data);
       }
       if (event.data && event.data.type === "COR3_OPEN_CONTAINER") {
-        window.__cor3OpenContainer(event.data.expeditionId);
+        window.__cor3OpenContainer(event.data.expeditionId, event.data.claimTicket);
       }
       if (event.data && event.data.type === "COR3_STOP_DECRYPT_SOLVER") {
         window.__solverAbort = true;
@@ -3904,6 +4193,10 @@
   }
 
   window.__cor3MasterGate.onStop(() => {
+    pendingMercLaunch?.cancel();
+    rewardStashProof = null;
+    rewardStashSorting = false;
+    rewardSaleEpoch++;
     window.__cor3ResetInitialFetch();
     pendingRetryOps = [];
     bumpMarketRefreshAbortId();

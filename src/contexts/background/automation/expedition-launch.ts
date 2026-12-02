@@ -228,6 +228,27 @@ export async function launchExpedition(ctx: ExpeditionLaunchContext): Promise<vo
         return;
     }
     await humanDelay(500, 900);
+    const latest = await deps.settings.get();
+    if (state.preparationCancelled || latest.helperMode || !latest.autoExpeditionEnabled) {
+        state.last = {
+            at: deps.clock.now(),
+            decisions,
+            launched: false,
+            error: 'Auto Expedition was disabled before launch',
+            paid,
+            selectedMerc: selected.mercenary.name,
+            marketKey: profileKey,
+        };
+        await deps.state.set('auto-expedition', {
+            phase: 'idle',
+            runId: null,
+            nextActionAt: null,
+            lastError: null,
+            payload: { last: state.last },
+        });
+        deps.events.publish('expeditions.auto.done', state.last);
+        return;
+    }
     const launched = await deps.service.launch(config);
     if (!launched.ok) {
         const creditFailure = /insufficient|credit|not-enough/i.test(launched.error.message);

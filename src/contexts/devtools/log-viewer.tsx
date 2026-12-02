@@ -1,35 +1,30 @@
 import { render } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import { settingsV1Schema } from '../../contracts/storage.js';
-import { useT } from '../../ui/i18n-context.js';
-import { LanguageProvider } from '../../ui/i18n-context.js';
-
-interface ExportBundle {
-    readonly exportedAt?: string;
-    readonly diagnostics?: unknown;
-    readonly logs?: readonly { at: number; level: string; scope: string; message: string; data?: unknown }[];
-    readonly bridgeLogs?: readonly { at: number; ok: boolean; type: string; source: string; target: string; durationMs: number; code: string | null; payload?: string }[];
-    readonly wsLogs?: readonly { at: number; direction: string; event: string; action: string; text: string; socketUrl?: string }[];
-}
+import { LanguageProvider, useT } from '../../ui/i18n-context.js';
+import { MAX_IMPORT_BYTES, parseLogImport } from './log-import.js';
 
 type Category = 'logs' | 'bridge' | 'ws';
 
 function LogViewer() {
     const tr = useT();
-    const [bundle, setBundle] = useState<ExportBundle | null>(null);
+    const [bundle, setBundle] = useState<ReturnType<typeof parseLogImport> | null>(null);
     const [error, setError] = useState('');
     const [category, setCategory] = useState<Category>('logs');
     const [filter, setFilter] = useState('');
+    const importRevision = useRef(0);
 
     const importFile = async (file: File | null) => {
         if (!file) return;
+        const revision = ++importRevision.current;
         try {
+            if (file.size > MAX_IMPORT_BYTES) throw new Error(tr('Choose a log file up to 8 MiB.'));
             const text = await file.text();
-            const parsed = JSON.parse(text) as ExportBundle;
-            if (!parsed || typeof parsed !== 'object') throw new Error('Invalid JSON');
-            setBundle(parsed);
+            if (revision !== importRevision.current) return;
+            setBundle(parseLogImport(text));
             setError('');
         } catch (err) {
+            if (revision !== importRevision.current) return;
             setBundle(null);
             setError(err instanceof Error ? err.message : String(err));
         }

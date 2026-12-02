@@ -57,6 +57,41 @@ test('connection-only windows reload at three minutes even with a stuck task or 
         assert.equal(series(observe,{...advanced,[kind]:{}},420000,420000),null);
     }
 });
+function partitionWindow({name='Data Partition',body='Connecting to server...',controls=[]}={}){
+    const header={innerText:name,contains:el=>el.inHeader===true};
+    const title={textContent:name,closest:selector=>selector.includes('ApplicationHeaderStyled')?header:null};
+    const shell={
+        innerText:name+'\n'+body,
+        getClientRects:()=>[{}],
+        closest:selector=>selector.includes('ApplicationWindow')?shell:null,
+        querySelector:selector=>selector.includes('ApplicationTitleText')?title:null,
+        querySelectorAll:selector=>controls.filter(el=>selector.split(',').includes(el.tag)),
+    };
+    return shell;
+}
+const computed=el=>({visibility:el.hidden?'hidden':'visible',display:'block'});
+const surface=(tag,extra={})=>({tag,getClientRects:()=>[{}],...extra});
+test('the observed Data Partition loading window matches only while its playable surface is absent',()=>{
+    const policy=runtime({getComputedStyle:computed}).Cor3PageLifetime;
+    const original=partitionWindow({controls:[surface('button',{inHeader:true}),surface('canvas',{hidden:true})]});
+    assert.equal(policy.partitionWait(original),original);
+    assert.equal(policy.partitionWait(partitionWindow({name:'数据分区',body:'正在连接服务器…'}))!==null,true);
+    for(const tag of ['canvas','iframe','svg','button','[role="timer"]','[role="gridcell"]']){
+        assert.equal(policy.partitionWait(partitionWindow({controls:[surface(tag)]})),null,tag);
+    }
+    for(const alternate of [{name:'Unrelated calibration'},{body:'Connecting to server...\nRetry'},{body:'9 2 3'}]){
+        assert.equal(policy.partitionWait(partitionWindow(alternate)),null);
+    }
+});
+test('Data Partition observes for three minutes after independent operations clear',()=>{
+    const policy=runtime().Cor3PageLifetime, marker={};
+    for(const guard of [{active:'auto-jobs'},{queued:true},{batchBusy:true},{online:false},{busy:true}]){
+        const observe=policy.monitor();
+        assert.equal(series(observe,{partition:marker,...guard},0,360000),null);
+        assert.equal(series(observe,{partition:marker},390000,540000),null);
+        assert.equal(series(observe,{partition:marker},570000,570000),'partition-connect');
+    }
+});
 test('only an expired read-only roster lease can recover, with a stable ticket and no foreign work',()=>{
     const policy=runtime().Cor3PageLifetime;
     for(const market of ['home','usol']){
@@ -99,7 +134,7 @@ test('stalled batch reloads only its own document after final proof; receipt sur
         clock+=96000;assert.equal(ctx.Cor3PageWaitFor(scope()),null);
     }
 });
-function recoveryPage({hidden = false, openedAt = 0, saved = new Map()} = {}) {
+function recoveryPage({hidden = false, openedAt = 0, saved = new Map(), partition = false} = {}) {
     const content = source('content.js');
     const start = content.indexOf('  const pageOpenedAt=');
     const end = content.indexOf('  setInterval(()=>void checkPageRecovery()', start);
@@ -108,25 +143,53 @@ function recoveryPage({hidden = false, openedAt = 0, saved = new Map()} = {}) {
     const win = {addEventListener(){}, location:{reload(){ reloads.push({account, elapsed}); }}};
     win.top = win;
     const scope = () => ({accountId:account, documentId:account + '-doc'});
-    const marker = {}, protectedWork = {};
+    const marker = partition ? partitionWindow() : {}, protectedWork = {};
+    const queue={active:null,queued:[]}, windows=hidden?[]:[marker];
     const context = runtime({
         window:win, navigator:{onLine:true}, document:{hidden}, Date:{now:()=>1800000000000+elapsed},
         dailyRetryClock:()=>elapsed, networkScope:scope, cor3AutomationAllowed:()=>true,
-        network:()=>({snapshot:()=>({active:null, queued:[]})}),
-        timedWindows:()=>hidden ? [] : [marker],
+        network:()=>({snapshot:()=>queue}),timedWindows:()=>windows,getComputedStyle:computed,
         Cor3InPageControls:{readStatus:()=>({allowed:true, queue:{}}),
             verifyPage:async()=>beforeVerify?.(), recheckEquipment:async()=>equipmentCheck?.()},
         Cor3CenterStore:{onChanged:{addListener(fn){changed=fn;}},
             get:async()=>{reads++;return {pageAutoReloadEnabled:preferences.get(account) ?? true,...protectedWork};}},
         sessionStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
     });
-    context.Cor3PageLifetime={...context.Cor3PageLifetime,emptyIce:()=>false,terminalWait:()=>marker};
+    context.Cor3PageLifetime={...context.Cor3PageLifetime,emptyIce:()=>false,terminalWait:()=>partition?null:marker};
     vm.runInContext(content.slice(start,end),context);
-    return {reloads, preferences, protectedWork, reads:()=>reads, switchTo(name){account=name;},
+    return {reloads, preferences, protectedWork, queue, windows, wait:()=>context.Cor3PageWaitFor(scope()),reads:()=>reads, switchTo(name){account=name;},
         notify(value){preferences.set(account,value);changed({pageAutoReloadEnabled:{newValue:value}});},
         onVerify(callback){beforeVerify=callback;}, onEquipment(callback){equipmentCheck=callback;},
         async run(from,to){for(let n=from;n<=to;n+=30000){elapsed=n;await context.checkPageRecovery();}}};
 }
+test('Data Partition can reload during re-creatable startup reads and logs only this document',async()=>{
+    const saved=new Map(), page=recoveryPage({partition:true,saved});
+    page.queue.queued.push('initial-fetch','auto-update-markets');
+    await page.run(0,150000);
+    assert.equal(page.wait(),'partition-observing');
+    assert.deepEqual(page.reloads,[]);
+    await page.run(180000,180000);
+    assert.deepEqual(page.reloads,[{account:'one',elapsed:180000}]);
+    const recovery=JSON.parse(saved.get('cor3.relay.reload.one.last'));
+    assert.equal(recovery.reason,'partition-connect');
+    assert.equal(recovery.documentId,'one-doc');
+    assert.equal(runtime().Cor3PageLifetime.canReload([],recovery.at+180000,'terminal-connect',recovery),false);
+});
+test('Data Partition rechecks the board, active task and explicit preference before reloading',async()=>{
+    for(const change of [
+        page=>page.windows.push({}),
+        page=>page.windows.splice(0,1,partitionWindow({controls:[surface('canvas')]})),
+        page=>{page.queue.active='auto-jobs';},
+        page=>page.queue.queued.push('page-equip'),
+        page=>{page.protectedWork.autoJobsRunning=true;},
+        page=>page.notify(false)
+    ]){
+        const page=recoveryPage({partition:true});
+        page.onVerify(()=>change(page));
+        await page.run(0,180000);
+        assert.deepEqual(page.reloads,[]);
+    }
+});
 test('a disabled reload is scoped to its account and document across an in-place account change',async()=>{
     const page=recoveryPage();
     page.preferences.set('one',false);
@@ -156,6 +219,46 @@ test('a rejected equipment read does not silence independent connection recovery
     page.onEquipment(()=>{throw Error('read unavailable');});
     await page.run(0,180000);
     assert.equal(page.reloads.length,1);
+});
+test('an expired standalone market read can recover without interrupting a batch or mutation',()=>{
+    for (const active of ['auto-update-markets','manual-market:COR3_REFRESH_ALL_MARKETS_SEQ']) {
+        const read={active,ticket:'market-read',expired:true,fault:'lease-expired'};
+        const observe=runtime().Cor3PageLifetime.monitor();
+        assert.equal(series(observe,read,0,150000),null);
+        assert.equal(series(observe,read,180000,180000),'market-read');
+        for(const guard of [{queued:true},{batchBusy:true},{busy:true},{expired:false}]){
+            assert.equal(series(runtime().Cor3PageLifetime.monitor(),{...read,...guard},0,360000),null);
+        }
+    }
+    for (const active of ['job-batch-refresh','auto-jobs','auto-send','manual-market:COR3_REQUEST_MERCENARIES']) {
+        const held={active,ticket:'held-work',expired:true,fault:'lease-expired'};
+        assert.equal(series(runtime().Cor3PageLifetime.monitor(),held,0,360000),null);
+    }
+});
+test('stopping a page clears the scoped recovery state without leaking a global',()=>{
+    const cleanup=source('content.js').match(/^    observedCredits = undefined;[^\n]+recoveryMonitor\?\.reset\(\);/m)?.[0];
+    assert.ok(cleanup);
+    const context=vm.createContext({resetCount:0});
+    vm.runInContext(`let observedCredits=42,mercCreditHold={},mercConnectionRetry={},lastMercConnectionProbe={},mercCheckScope={},mercCheckAt=10,mercClaimReadAt=20;
+        const _collectedExpeditionIds=new Set(['exp']);
+        let disabledRecoveryScope={accountId:'one',documentId:'one-doc'},lastPageWait={};
+        const recoveryMonitor={reset(){resetCount++;}};
+        ${cleanup}
+        globalThis.cleared=disabledRecoveryScope===null&&lastPageWait===null&&mercClaimReadAt===0&&mercConnectionRetry===null&&lastMercConnectionProbe===null&&!_collectedExpeditionIds.size;`,context);
+    assert.equal(context.cleared,true);
+    assert.equal(context.resetCount,1);
+    assert.equal(Object.hasOwn(context,'recoveryDisabled'),false);
+});
+test('only the replacement document can read the reason for a Relay reload and only once',()=>{
+    const at=Date.now(), key='cor3.relay.reload.fixture.last';
+    const saved=new Map([[key,JSON.stringify({reason:'ice-empty',at,documentId:'old'})]]);
+    const ctx=runtime({sessionStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}});
+    const policy=ctx.Cor3PageLifetime;
+    assert.equal(policy.takeRecovery({accountId:'other',documentId:'new'}),null);
+    assert.equal(policy.takeRecovery({accountId:'fixture',documentId:'old'}),null);
+    assert.match(policy.takeRecovery({accountId:'fixture',documentId:'new'}),/ICE Wall/);
+    assert.equal(policy.takeRecovery({accountId:'fixture',documentId:'new'}),null);
+    assert.equal(policy.canReload([],at+60000,'terminal-connect',JSON.parse(saved.get(key))),false);
 });
 test('an explicit opt-out during page verification is honored before a connection reload',async()=>{
     const page=recoveryPage();
@@ -208,10 +311,10 @@ test('a day of background sampling reloads idle documents only at the six-hour d
 });
 test('awaiting a panel action does not mask a stuck connection; actual unsaved edits still count',()=>{
     const code=source('inpage-controls.js').split('\n').find(line=>line.includes('globalThis.Cor3ControlDraftOpen='));
-    const ctx=vm.createContext({busy:true,dirtyMerc:false,dirtyDrone:false});
+    const ctx=vm.createContext({busy:true,dirtyMerc:false,dirtyDrone:false,dirtyRewardKeep:false});
     vm.runInContext(code,ctx);
     assert.equal(ctx.Cor3ControlDraftOpen(true),false);assert.equal(ctx.Cor3ControlDraftOpen(),true);
-    for(const edit of ['dirtyMerc','dirtyDrone']){
+    for(const edit of ['dirtyMerc','dirtyDrone','dirtyRewardKeep']){
         ctx[edit]=true;assert.equal(ctx.Cor3ControlDraftOpen(true),true);ctx[edit]=false;
     }
 });
@@ -229,20 +332,6 @@ test('tab budget enforces both cooldown and rolling ceiling, including clock reg
         assert.equal(canReload(['invalid'],now,reason),false);
     }
 });
-test('Wings projections are bounded, repeatable across worlds and preserve unknown inventory',()=>{
-    const {wings,wingsMaterials}=runtime().Cor3PageLifetime;
-    const page=wings('get.page',{currentStep:7,status:'ACTIVE',privateValue:'ignore',
-      currentStepSubtasks:[{title:'Cable',status:'PENDING',buyCost:17000,barterItems:[
-        {title:'Cable',requiredQuantity:1},{title:'Slab',availableQuantity:0,requiredQuantity:1}]}]});
-    assert.deepEqual(wings('get.page',page),page);
-    assert.equal(page.currentStepSubtasks[0].barterItems[0].availableQuantity,null);
-    assert.equal(page.currentStepSubtasks[0].barterItems[1].availableQuantity,0);
-    assert.equal(JSON.stringify(page).includes('privateValue'),false);
-    assert.equal(wings('list.history',{items:Array(49).fill({step:1})}).items.length,32);
-    assert.equal(wings('get.page',{}),null);
-    assert.equal(wingsMaterials.length,15);
-    assert.ok(wingsMaterials.find(row=>row.step===7).items.some(row=>row.name==='Californium-252 slab' && row.quantity===1));
-});
 test('both worlds load recovery policy before their entrypoint',()=>{
     const entries=JSON.parse(source('manifest.json')).content_scripts;
     for(const entrypoint of ['content-early.js','content.js']){
@@ -250,22 +339,12 @@ test('both worlds load recovery policy before their entrypoint',()=>{
         assert.ok(files.indexOf('page-lifetime.js')>=0 && files.indexOf('page-lifetime.js')<files.indexOf(entrypoint));
     }
 });
-test('early socket projection accepts only a current tracked game transport',()=>{
-    const text=source('content-early.js'),start=text.indexOf("    if (eventName==='drone-build'"),end=text.indexOf('    if (handleDroneMessage',start);
-    const socket={},other={},sent=[],expiredSockets=new WeakSet();
-    const c=runtime({trackedSockets:[socket],expiredSockets,location:{origin:'game'},cor3AutomationAllowed:()=>true,window:{postMessage:m=>sent.push(m)}});
-    vm.runInContext('function capture(eventName,payload,socket){'+text.slice(start,end)+'}',c);
-    const payload={event:{action:'list.history'},data:{items:[{step:7,title:'Cable',status:'ACTIVE'}]}};
-    c.capture('drone-build',payload,other);c.capture('drone-build',payload,socket);
-    expiredSockets.add(socket);c.capture('drone-build',payload,socket);
-    assert.equal(sent.length,1);assert.equal(sent[0].snapshot.items[0].step,7);
-});
 test('expedition retry deadline survives unrelated fresh reads and explicit off suppresses fallback',async()=>{
     const text=source('content.js'),a=text.indexOf('  let mercCreditHold'),b=text.indexOf('  setInterval(()=>void checkMercDeadline',a);
     let now=10000000;const posted=[],state={autoSendMerc:{enabled:true,checkIntervalMinutes:5},expeditionsDataUpdatedAt:now};
     const ctx=vm.createContext({Date:{now:()=>now},networkScope:()=>({accountId:'fixture',documentId:'doc'}),cor3AutomationAllowed:()=>true,
         Cor3CenterStore:{get:async()=>state,set:async p=>Object.assign(state,p)},network:()=>({snapshot:()=>({active:null,queued:[]})}),
-        timedActivityRunning:()=>false,window:{postMessage:e=>posted.push(e)},location:{origin:'fixture'}});
+        timedActivityRunning:()=>false,sameRecoveryScope:()=>false,window:{postMessage:e=>posted.push(e)},location:{origin:'fixture'}});
     vm.runInContext(text.slice(a,b),ctx);
     await ctx.checkMercDeadline();await ctx.deferMercCredits('insufficient');now+=299999;
     await ctx.checkMercDeadline();assert.equal(posted.length,0);
@@ -273,12 +352,71 @@ test('expedition retry deadline survives unrelated fresh reads and explicit off 
     now+=300000;state.autoSendMerc.enabled=false;await ctx.checkMercDeadline();assert.equal(posted.length,1);
     assert.equal(posted[0].type,'COR3_REQUEST_EXPEDITIONS');
 });
+test('only a definitely unsent mercenary connection failure gets one early scoped read',async()=>{
+    const text=source('content.js'),a=text.indexOf('  let mercCreditHold'),b=text.indexOf('  setInterval(()=>void checkMercDeadline',a);
+    let now=10000000,active=null,queued=[],timed=false,scope={accountId:'one',documentId:'first'};
+    const posted=[],state={autoSendMerc:{enabled:true,checkIntervalMinutes:30},expeditionsDataUpdatedAt:now};
+    const ctx=vm.createContext({Date:{now:()=>now},networkScope:()=>scope,cor3AutomationAllowed:()=>true,
+        sameRecoveryScope:(left,right)=>left?.accountId===right.accountId&&left?.documentId===right.documentId,
+        Cor3CenterStore:{get:async()=>state,set:async update=>Object.assign(state,update)},
+        network:()=>({snapshot:()=>({active,queued})}),timedActivityRunning:()=>timed,
+        window:{postMessage:message=>posted.push(structuredClone(message))},location:{origin:'fixture'}});
+    vm.runInContext(text.slice(a,b),ctx);
+    await ctx.checkMercDeadline();
+    const endpoint={error:'EXPEDITION_ENDPOINT_UNCONFIRMED',confirmedNotSent:true};
+    const configure={error:'EXPEDITION_CONFIGURE_UNCONFIRMED',confirmedNotSent:true};
+    for(const [error,attempted] of [[endpoint,true],[{...configure,confirmedNotSent:false},false],
+        [{...endpoint,error:'EXPEDITION_TOTAL_OVER_LIMIT'},false],[{...endpoint,error:'EXPEDITION_ENDPOINT_UNAVAILABLE'},false]]){
+        ctx.deferMercConnectionRetry(error,attempted);
+        assert.equal(ctx.currentMercConnectionRetry(scope),null);
+    }
+    ctx.deferMercConnectionRetry(endpoint,false);
+    const retry=ctx.currentMercConnectionRetry(scope);
+    assert.equal(retry.dueAt,now+60000);
+    now+=59999;
+    ctx.deferMercConnectionRetry(configure,false);
+    assert.equal(retry.dueAt,now+1);
+    await ctx.checkMercDeadline();
+    assert.equal(posted.length,0);
+    now++;active={type:'protected'};
+    await ctx.checkMercDeadline();
+    now+=60000;active=null;queued=['protected'];
+    await ctx.checkMercDeadline();
+    now+=60000;queued=[];timed=true;
+    await ctx.checkMercDeadline();
+    assert.equal(posted.length,0);
+    now+=60000;timed=false;
+    await ctx.checkMercDeadline();
+    assert.deepEqual(posted,[{type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true}]);
+    ctx.confirmMercConnectionRead(scope,true,now-1);
+    ctx.confirmMercConnectionRead(scope,false,now);
+    assert.equal(ctx.currentMercConnectionRetry(scope),retry);
+    now+=60000;
+    await ctx.checkMercDeadline();
+    assert.equal(posted.length,1); // Without a reply the next read uses the normal interval.
+    ctx.confirmMercConnectionRead(scope,true,now);
+    assert.equal(ctx.currentMercConnectionRetry(scope),null);
+    ctx.deferMercConnectionRetry(configure,false);
+    const next=ctx.currentMercConnectionRetry(scope);
+    assert.equal(next.dueAt,retry.requestedAt+1800000);
+    now+=60000;
+    await ctx.checkMercDeadline();
+    assert.equal(posted.length,1);
+    scope={accountId:'one',documentId:'second'};
+    assert.equal(ctx.currentMercConnectionRetry(scope),null);
+    scope={accountId:'one',documentId:'first'};
+    now=next.dueAt;
+    state.autoSendMerc.enabled=false;
+    await ctx.checkMercDeadline();
+    assert.equal(ctx.currentMercConnectionRetry(scope),null);
+    assert.equal(posted.length,1);
+});
 test('maintenance select-all excludes ineligible targets and a selection change requires fresh confirmation',()=>{
     const text=source('popup.js'),start=text.indexOf('      let reviewed=null;'),end=text.indexOf('      bottomRow.append(allLabel',start);
     const control=(name,id)=>({checked:false,dataset:{serverName:name,serverId:id},on:{},addEventListener(k,fn){this.on[k]=fn;}});
     const all=control(),review={},batchBtn=control(),boxes=[control('Alpha','a'),control('Beta','b'),control('Done','c')];boxes[2].disabled=true;
     let runs=0;
-    const ctx=vm.createContext({all,review,batchBtn,t:(en)=>en,handleForceMaintenanceBatch:()=>runs++,valuableContentMaintenance:{
+    const ctx=vm.createContext({all,review,batchBtn,setPopupMessage:(node,_key,_values,english)=>{node.textContent=english;},handleForceMaintenanceBatch:()=>runs++,valuableContentMaintenance:{
         querySelectorAll:selector=>{assert.equal(selector,'.maint-checkbox:not(:disabled)');return boxes.filter(x=>!x.disabled);}
     }});
     vm.runInContext(text.slice(start,end),ctx);
@@ -293,7 +431,7 @@ test('ICE observer ignores hidden remnants and starts once per visible window an
  const part=(a,b)=>code.slice(code.indexOf(a),code.indexOf(b,code.indexOf(a)));
  const nodes=[{getClientRects:()=>[]},{getClientRects:()=>[{}]}],old=nodes[1],next={getClientRects:()=>[{}]};
  let ticks=0;const calls=[];
- const c=vm.createContext({window:{},console:{log(){}},gameGeneration:1,pendingMinigameData:null,solverListeners:[],
+ const c=vm.createContext({window:{},console:{log(){}},gameGeneration:1,finishWaitingForRound(){},
   getComputedStyle:()=>({visibility:'visible'}),document:{querySelectorAll:()=>nodes},masterAllowed:()=>ticks<7,
   runIceWallSolver:async()=>{calls.push([c.findIceWallApp(),c.gameGeneration]);c.window.__iceWallGameEnded=true;},
   sleep:async()=>{ticks++;if(ticks===2)nodes[1]=next;if(ticks===4)c.gameGeneration++;}
@@ -313,4 +451,37 @@ test('a locked batch waits through a transient ICE shell; only the same empty wi
   while(next){const fn=next;next=null;at+=2000;fn();assert.ok(at<=180000);}
   assert.equal((await outcome).held,scenario==='expired');
  }
+});
+test('a hidden or inert loading window is not evidence for automatic recovery',()=>{
+ const style=node=>({visibility:'visible',display:'block',opacity:node.opacity??'1'});
+ const policy=runtime({getComputedStyle:style}).Cor3PageLifetime;
+ const shell=partitionWindow();
+ const outer={opacity:'0'};
+ shell.parentElement=outer;
+ assert.equal(policy.partitionWait(shell),null);
+ outer.opacity='1';
+ outer.getAttribute=name=>name==='aria-hidden'?'true':null;
+ assert.equal(policy.partitionWait(shell),null);
+ outer.getAttribute=()=>null;
+ outer.hasAttribute=name=>name==='inert';
+ assert.equal(policy.partitionWait(shell),null);
+ outer.hasAttribute=()=>false;
+ assert.equal(policy.partitionWait(shell),shell);
+});
+
+test('cancelled ICE watcher removes its listener and settles shared external waiters',async()=>{
+ const listeners=new Set(),logs=[];let permit=true,release,finished=0;
+ const window={addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn),postMessage:(...rows)=>logs.push(rows),
+  __cor3SolverLifecycle:{begin:()=>({valid:()=>permit,sleep:()=>new Promise(r=>release=r),finish:()=>finished++})}};
+ const context=vm.createContext({window,document:{currentScript:{dataset:{cor3LifecycleTicket:'fixture'}},querySelectorAll:()=>[]},
+  location:{origin:'https://fixture.invalid'},console:{log(){}}});
+ vm.runInContext(source('ice-wall-solver.js'),context);
+ assert.equal(listeners.size,1);
+ const wait=window.awaitIceWallSolver();
+ assert.equal(window.awaitIceWallSolver(),wait);
+ assert.doesNotThrow(()=>[...listeners][0]({source:window,origin:'https://fixture.invalid',data:{type:'COR3_ICE_WALL_MINIGAME_START'}}));
+ permit=false;release();
+ await wait;await new Promise(r=>setImmediate(r));
+ assert.equal(listeners.size,0);assert.equal(finished,1);
+ assert.equal(window.awaitIceWallSolver,undefined);assert.deepEqual(logs,[]);
 });

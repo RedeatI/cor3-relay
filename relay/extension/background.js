@@ -1179,17 +1179,26 @@
   };
   scheduleAutoFinishAllBg();
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if(request?.centerExpectedBinding&&!Cor3CenterBinding.isCurrent(request.centerExpectedBinding)){sendResponse({success:false,error:'CENTER_BINDING_CHANGED'});return;}
-    if (request.action === "scheduleAutoFinishAll") {
-      globalThis.Cor3FullScheduleAutoFinishAll().then(sendResponse, () => sendResponse({ success: false, error: "SCHEDULE_FAILED" }));
-      return true;
+    const action=request?.action;
+    if (action !== "scheduleAutoFinishAll" && action !== "runAutoCleanupFailedJobs") return;
+    const expected=request.centerExpectedBinding;
+    const popup=chrome.runtime.getURL("popup.html");
+    const fromToolbar=sender?.id===chrome.runtime.id &&
+      (sender.frameId===undefined||sender.frameId===0) &&
+      (sender.documentLifecycle===undefined||sender.documentLifecycle==="active") &&
+      [popup,popup+"?mode=popout",popup+"?mode=sidepanel"].includes(sender.url);
+    if(!fromToolbar){sendResponse({success:false,error:"CENTER_PRIVILEGED_UI_REQUIRED"});return;}
+    if(!expected||Object.keys(expected).sort().join(",")!=="accountId,documentId,epoch,tabId,url,windowId"||
+       !Cor3CenterBinding.isCurrent(expected)||(sender.tab&&sender.tab.windowId!==expected.windowId)){
+      sendResponse({success:false,error:"CENTER_BINDING_CHANGED"});return;
     }
-    if (request.action === "runAutoCleanupFailedJobs") {
-      runAutoCleanupFailedJobs().then((result) => sendResponse({ success: true, result })).catch((e) => {
-        sendResponse({ success: false, error: e && e.message ? e.message : String(e) });
-      });
-      return true;
-    }
+    const run=action==="scheduleAutoFinishAll"
+      ? ()=>globalThis.Cor3FullScheduleAutoFinishAll()
+      : async()=>({success:true,result:await runAutoCleanupFailedJobs()});
+    Cor3CenterBinding.guard(expected.tabId,run,expected).then(
+      sendResponse,()=>sendResponse({success:false,error:"CENTER_COMMAND_UNCONFIRMED"})
+    );
+    return true;
   });
 })();
 

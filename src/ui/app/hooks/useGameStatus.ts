@@ -31,6 +31,8 @@ export function useGameStatus(portal: PopupPortal, deps: GameStatusDeps): GameSt
     const [overview, setOverview] = useState<OverviewState | null>(null);
     const [credits, setCredits] = useState<number | null>(null);
     const [gameTabReady, setGameTabReady] = useState(false);
+    const overviewActive = activePage === 'overview';
+    const settingsActive = activePage === 'settings';
 
     const loadActivity = useCallback(async () => {
         const response = await portal.activityState();
@@ -56,17 +58,16 @@ export function useGameStatus(portal: PopupPortal, deps: GameStatusDeps): GameSt
         setGameTabReady(response.value.readiness.some((entry) => isGameReady(entry.readiness)));
     }, [portal]);
 
-    usePolling(loadActivity, 3000, { enabled: activePage === 'overview' });
-    usePolling(loadOverview, 10000, { enabled: activePage === 'overview' });
-    usePolling(loadCredits, 60000, { enabled: activePage === 'overview' });
+    usePolling(loadActivity, 3000, { enabled: overviewActive });
+    usePolling(loadOverview, overviewActive ? 10000 : 15000, { enabled: overviewActive || settingsActive });
+    usePolling(loadCredits, 60000, { enabled: overviewActive });
 
     // Opening the settings page also refreshes the network summary once; the
-    // poll below covers readiness only, as before.
+    // shared overview poll covers readiness.
     useEffect(() => {
-        if (activePage !== 'settings') return;
+        if (!settingsActive) return;
         void loadNetwork();
-    }, [activePage, loadNetwork]);
-    usePolling(loadOverview, 15000, { enabled: activePage === 'settings' });
+    }, [settingsActive, loadNetwork]);
 
     return { activity, overview, credits, gameTabReady, loadActivity, loadCredits, loadOverview };
 }

@@ -15,7 +15,11 @@
             // No artificial reload latch. Every stop invalidates old run generations.
       latched = false;
       if (!allowed() && (wasAllowed || paused)) {
-        for (const listener of listeners) listener(snapshot());
+        let cleanupFailed = false;
+        for (const listener of listeners) {
+          try { listener(snapshot()); } catch { cleanupFailed = true; }
+        }
+        if (cleanupFailed) throw Error("MASTER_CLEANUP_UNCONFIRMED");
       }
       return snapshot();
     }

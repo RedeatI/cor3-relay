@@ -14,6 +14,8 @@ function setup(){
   Cor3CenterIdentity:{snapshot:()=>scope},withDailyToken:cb=>cb('synthetic-test-token',()=>true),Cor3CenterStore:{get:async(k,cb)=>{const result={};cb?.(result);return result;},set:async x=>writes.push(x)},
   Cor3Automation:{contentDocumentId:'content-document',allowed:()=>allowed,permitsRequest:()=>allowed},
   cor3AutomationAllowed:()=>allowed,network:()=>({enqueue:()=>assert.fail('unexpected mutation'),snapshot:()=>null}),
+  mercLaunchAttempt:null,getAutomationActive:()=>({type:'auto-send',id:'current'}),
+  currentMercDispatch:ticket=>ticket?.id==='current',
   queueMarketRefresh:m=>{messages.push(structuredClone(m));return 'queued';},
   fetch:async(url,options)=>{fetches.push({url,options});return {ok:true,json:async()=>({hasClaimedToday:true})};},fetchDailyRewards:()=>{},cor3LogError:()=>assert.fail('unexpected error')});
  vm.runInContext(content.slice(content.indexOf('  function dailyReadOptions'),content.indexOf('  const dailyRetryClock')),c);
@@ -25,9 +27,18 @@ test('actual content adapter admits the real accountId and document and invokes 
  const f=setup();
  for(const kind of ['loadout','drone','expeditions','daily'])await f.c.Cor3InPageControls.refresh(kind,f.scope());
  assert.deepEqual(f.messages.map(x=>x.type),['COR3_REQUEST_LOADOUT','COR3_REQUEST_DRONE_OPTIONS','COR3_REQUEST_EXPEDITIONS','COR3_REQUEST_MERCENARIES','COR3_REQUEST_USOL_MERCENARIES','COR3_REQUEST_EXPEDITION_CONFIG']);
+ assert.equal(f.messages.find(x=>x.type==='COR3_REQUEST_EXPEDITIONS').requireSnapshot,false);
  assert.equal(f.fetches.length,1);assert.equal(f.fetches[0].url,'https://svc-corie.cor3.gg/api/user-daily-claim');
  assert.ok(f.writes.some(x=>x.dailyOpsData?.hasClaimedToday===true));
  assert.ok(f.admissions.length>0&&f.admissions.every(x=>x.type==='centerAdmission'&&x.documentId==='identity-document'));
+});
+test('the existing toolbar expedition read asks for a full list only for the current handed-off dispatch',()=>{
+ const f=setup(),replies=[];f.c.mercLaunchAttempt={attemptedAt:1000,ticketId:'old'};
+ f.listener()({action:'requestExpeditions'}, {id:'own-extension'},value=>replies.push(value));
+ f.c.mercLaunchAttempt={attemptedAt:1000,ticketId:'current'};
+ f.listener()({action:'requestExpeditions'}, {id:'own-extension'},value=>replies.push(value));
+ assert.equal(replies[0].success,true);
+ assert.deepEqual(f.messages,[{type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:false},{type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true}]);
 });
 test('actual runtime listener still rejects a foreign sender, old identity and closed full automation gate',()=>{
  const f=setup(),replies=[];

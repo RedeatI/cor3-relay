@@ -28,6 +28,7 @@ export interface ReadinessDeps {
 export class ReadinessRegistry {
     private readonly readinessByTab = new Map<number, GameReadiness>();
     private readonly autoReadyKeys = new Set<string>();
+    private revision = 0;
 
     constructor(private readonly deps: ReadinessDeps) {}
 
@@ -36,6 +37,7 @@ export class ReadinessRegistry {
     }
 
     async handle(tabId: number, readiness: GameReadiness): Promise<void> {
+        this.revision += 1;
         this.readinessByTab.set(tabId, readiness);
         this.deps.events.publish('game.readiness', { tabId, readiness });
         if (!readiness.ready || readiness.readyAt === null) {
@@ -58,11 +60,13 @@ export class ReadinessRegistry {
     }
 
     async refreshFromTab(): Promise<void> {
+        const revision = this.revision;
         const snapshot = await this.deps.adapter.read();
-        if (snapshot) await this.handle(snapshot.tabId, snapshot.readiness);
+        if (snapshot && revision === this.revision) await this.handle(snapshot.tabId, snapshot.readiness);
     }
 
     removeTab(tabId: number): void {
+        this.revision += 1;
         this.readinessByTab.delete(tabId);
         if (this.deps.tabs.getPreferredTabId() === tabId) this.deps.tabs.setPreferredTabId(null);
         this.deps.events.publish('game.readiness', { tabId, readiness: null });

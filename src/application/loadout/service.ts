@@ -378,7 +378,11 @@ export class LoadoutService {
         if (verified) return ok(plan);
 
         const current = await this.runtime.get();
-        const retry = await this.apply(plan, current.ok ? current.value.inventory : runtime.value.inventory, current.ok ? current.value.catalog : runtime.value.catalog);
+        if (!current.ok) {
+            return err({ code: 'VERIFY_FAILED', message: current.error.message, partial: true });
+        }
+        if (this.matchesPlan(plan, current.value)) return ok(plan);
+        const retry = await this.apply(plan, current.value.inventory, current.value.catalog);
         if (!retry.ok) {
             this.invalidate();
             return retry;
@@ -474,9 +478,12 @@ export class LoadoutService {
 
     private async verify(plan: LoadoutPlan): Promise<boolean> {
         const runtime = await this.runtime.get();
-        if (!runtime.ok) return false;
-        return sameHardware(plan, runtime.value.inventory.equippedHardware) &&
-            runtime.value.inventory.equippedSoftwareIds.length === 1 &&
-            runtime.value.inventory.equippedSoftwareIds[0] === plan.software.id;
+        return runtime.ok && this.matchesPlan(plan, runtime.value);
+    }
+
+    private matchesPlan(plan: LoadoutPlan, runtime: LoadoutRuntime): boolean {
+        return sameHardware(plan, runtime.inventory.equippedHardware) &&
+            runtime.inventory.equippedSoftwareIds.length === 1 &&
+            runtime.inventory.equippedSoftwareIds[0] === plan.software.id;
     }
 }

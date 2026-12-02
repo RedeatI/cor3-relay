@@ -41,7 +41,7 @@ export function encodeTabRequest(message: unknown): TabRequestEnvelope | null {
 
 export function decodeTabRequest(message: unknown): Record<string, unknown> | null {
     const parsed = tabRequestSchema.safeParse(message);
-    if (!parsed.success) return null;
+    if (!parsed.success || Object.hasOwn(parsed.data.payload, 'type')) return null;
     return { type: parsed.data.type, ...parsed.data.payload };
 }
 

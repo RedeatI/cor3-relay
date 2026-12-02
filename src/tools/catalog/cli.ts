@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { catalogSourceSchema } from '../../contracts/catalog-source.js';
 import { parseItemCatalog } from '../../contracts/catalog.js';
 import type { ItemCatalog } from '../../domains/loadout/model.js';
@@ -30,16 +30,19 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 function option(args: readonly string[], name: string): string | null {
     const index = args.indexOf(name);
     if (index < 0) return null;
-    return args[index + 1] ?? null;
+    const value = args[index + 1];
+    if (!value || value.startsWith('--')) usage();
+    return value;
 }
 
 async function build(args: readonly string[]): Promise<void> {
     const input = option(args, '--input');
     const output = option(args, '--output');
     if (!input || !output) usage();
+    const manifestPath = option(args, '--manifest') ?? `${output}.manifest.json`;
+    if (!relative(resolve(output), resolve(manifestPath))) throw new Error('Catalog and manifest require distinct output files');
     const source = catalogSourceSchema.parse(await readJson(input));
     const catalog = buildCatalog(source);
-    const manifestPath = option(args, '--manifest') ?? `${output}.manifest.json`;
     const manifest = await buildCatalogManifest(catalog, source);
     await writeJson(output, catalog);
     await writeJson(manifestPath, manifest);
@@ -51,6 +54,8 @@ async function fromLoadout(args: readonly string[]): Promise<void> {
     const input = option(args, '--input');
     const output = option(args, '--output');
     if (!input || !output) usage();
+    const manifestPath = option(args, '--manifest') ?? `${output}.manifest.json`;
+    if (!relative(resolve(output), resolve(manifestPath))) throw new Error('Catalog and manifest require distinct output files');
     const raw = rawLoadoutSchema.parse(await readJson(input));
     const capturedAt = new Date().toISOString();
     const source = catalogSourceFromLoadout(raw, {
@@ -59,7 +64,6 @@ async function fromLoadout(args: readonly string[]): Promise<void> {
         capturedAt,
     });
     const catalog = buildCatalog(source);
-    const manifestPath = option(args, '--manifest') ?? `${output}.manifest.json`;
     const manifest = await buildCatalogManifest(catalog, source);
     await writeJson(output, catalog);
     await writeJson(manifestPath, manifest);

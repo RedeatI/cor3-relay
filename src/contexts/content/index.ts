@@ -44,7 +44,7 @@ function publishMarketCache(value: unknown, marketId: unknown): void {
 }
 
 window.addEventListener('message', (event) => {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data as { version?: unknown; type?: unknown; readiness?: unknown; marketId?: unknown; snapshot?: unknown; level?: unknown; message?: unknown; data?: unknown } | null;
     if (data?.version !== undefined && data.version !== 2) return;
     if (data?.type === 'V2_GAME_READINESS_CHANGED') publishReadiness(data.readiness);
@@ -92,7 +92,8 @@ void game.request('game.saiFiles', {}, saiFileSnapshotSchema, 5000).then((result
     if (result.ok) saiHighlighter.setFiles(result.value.files);
 });
 
-chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id) return false;
     const request = tabRequestSchema.safeParse(message);
     if (!request.success) {
         sendResponse({ ok: false, error: { code: 'INVALID_TAB_ENVELOPE', message: 'Tab request envelope is missing or invalid' } });

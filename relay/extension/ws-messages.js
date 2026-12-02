@@ -8,13 +8,26 @@ const COR3_WS_LOGS_STORE = 'logs';
 const COR3_WS_MAX_AGE = 24 * 60 * 60 * 1000;
 const COR3_WS_MAX_ENTRIES = 30000;
 const COR3_WS_LOGS_MAX_ENTRIES = 30000;
+const COR3_WS_MAX_PENDING = 128;
+const COR3_WS_MAX_MESSAGE = 8192;
+const COR3_WS_LOG_CATEGORIES = new Set(['ext-console', 'page-console', 'auto-jobs', 'auto-valuable', 'error-logs']);
+const COR3_WS_LOG_LEVELS = new Set(['log', 'debug', 'info', 'warn', 'error', 'success']);
 
 let _wsDbInstance = null;
 let _wsOpening = null;
 let _wsLastPurge = 0;
+let _wsLastWarning = -Infinity;
+const _wsPendingWrites = new Map();
 
-function _wsInvalidateDb() {
-    _wsDbInstance = null;
+function _wsWriteWarning() {
+    const now = Date.now();
+    if (now >= _wsLastWarning && now - _wsLastWarning < 60000) return;
+    _wsLastWarning = now;
+    console.log('[COR3 WS-Log] Local diagnostic storage is unavailable.');
+}
+
+function _wsInvalidateDb(db = _wsDbInstance) {
+    if (_wsDbInstance === db) _wsDbInstance = null;
 }
 
 function _wsOpenDb() {
@@ -31,8 +44,16 @@ function _wsOpenDb() {
     }
     if (_wsDbInstance) return Promise.resolve(_wsDbInstance);
     if (_wsOpening) return _wsOpening;
-    _wsOpening = new Promise((resolve, reject) => {
-        const req = indexedDB.open(COR3_WS_DB_NAME, COR3_WS_DB_VERSION);
+    let req;
+    try {
+        req = indexedDB.open(COR3_WS_DB_NAME, COR3_WS_DB_VERSION);
+    } catch (error) {
+        return Promise.reject(error);
+    }
+    const opening = new Promise((resolve, reject) => {
+        // A blocked upgrade can complete later. Fail pending writes promptly while
+        // tracking the same request until the browser settles it.
+        req.onblocked = () => reject(new Error('Diagnostic database upgrade blocked'));
         req.onupgradeneeded = (e) => {
             const db = e.target.result;
             if (!db.objectStoreNames.contains(COR3_WS_STORE)) {
@@ -52,15 +73,16 @@ function _wsOpenDb() {
             const disconnected = () => { if (_wsDbInstance === db) _wsInvalidateDb(); };
             db.onclose = disconnected;
             db.onversionchange = () => { db.close(); disconnected(); };
-            console.log('[COR3 WS-Log] IndexedDB opened successfully');
-            resolve(_wsDbInstance);
+            _wsOpening = null;
+            resolve(db);
         };
         req.onerror = (e) => {
-            console.log('[COR3 WS-Log] IndexedDB open failed:', e.target.error);
+            _wsOpening = null;
             reject(e.target.error);
         };
-    }).finally(() => { _wsOpening = null; });
-    return _wsOpening;
+    });
+    _wsOpening = opening;
+    return opening;
 }
 
 function _wsTransactionDone(tx) {
@@ -114,46 +136,53 @@ async function _wsPurgeOld() {
         await _wsPruneStore(db, COR3_WS_STORE, COR3_WS_MAX_ENTRIES, cutoff);
         await _wsPruneStore(db, COR3_WS_LOGS_STORE, COR3_WS_LOGS_MAX_ENTRIES, cutoff);
     } catch (e) {
-        console.log('[COR3 WS-Log] Purge failed:', e);
+        _wsWriteWarning();
     } finally {
         _wsPurgeRunning = false;
     }
 }
 
-async function _wsWriteEntry(entry) {
-    const db = await _wsOpenDb();
-    const tx = db.transaction(COR3_WS_STORE, 'readwrite');
-    tx.objectStore(COR3_WS_STORE).add(entry);
-    await _wsTransactionDone(tx);
+function _sanitizeWsMessage(value) {
+    const message = globalThis.Cor3RunLog?.diagnosticMessage?.(value) ?? '[Log redaction unavailable]';
+    return message.slice(0, COR3_WS_MAX_MESSAGE);
 }
 
-function _sanitizeWsMessage(msg) {
-    return globalThis.Cor3RunLog?.text(typeof msg==="string"?msg:JSON.stringify(globalThis.Cor3RunLog?.redact(msg)||msg))||String(msg);
-}
-
-async function cor3LogWsMessage(direction, message) {
+async function _wsSaveLog(store, metadata, message) {
+    const pending = _wsPendingWrites.get(store) ?? 0;
+    if (pending >= COR3_WS_MAX_PENDING) return;
+    _wsPendingWrites.set(store, pending + 1);
     try {
         const entry = {
             timestamp: new Date().toISOString(),
-            direction: direction,
+            ...metadata,
             message: _sanitizeWsMessage(message)
         };
-        try {
-            await _wsWriteEntry(entry);
-        } catch (e) {
-            // Retry once on stale connection (NotFoundError / InvalidStateError)
-            if (e && (e.name === 'NotFoundError' || e.name === 'InvalidStateError')) {
-                console.log('[COR3 WS-Log] Stale DB connection (' + e.name + ') — reopening and retrying');
-                _wsInvalidateDb();
-                await _wsWriteEntry(entry);
-            } else {
-                throw e;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const db = await _wsOpenDb();
+            try {
+                const tx = db.transaction(store, 'readwrite');
+                tx.objectStore(store).add(entry);
+                await _wsTransactionDone(tx);
+                void _wsPurgeOld();
+                return;
+            } catch (error) {
+                if (attempt || (error?.name !== 'NotFoundError' && error?.name !== 'InvalidStateError')) {
+                    throw error;
+                }
+                _wsInvalidateDb(db);
+                db.close();
             }
         }
-        _wsPurgeOld();
-    } catch (e) {
-        console.log('[COR3 WS-Log] cor3LogWsMessage error:', e);
+    } catch {
+        _wsWriteWarning();
+    } finally {
+        _wsPendingWrites.set(store, (_wsPendingWrites.get(store) ?? 1) - 1);
     }
+}
+
+function cor3LogWsMessage(direction, message) {
+    if (direction !== 'received' && direction !== 'sent') return Promise.resolve();
+    return _wsSaveLog(COR3_WS_STORE, { direction }, message);
 }
 
 async function cor3ClearWsMessages() {
@@ -164,41 +193,16 @@ async function cor3ClearWsMessages() {
         await _wsTransactionDone(tx);
         console.log('[COR3 WS-Log] All messages cleared');
     } catch (e) {
-        console.log('[COR3 WS-Log] Clear failed:', e);
+        _wsWriteWarning();
     }
 }
 
-async function cor3LogEntry(category, message, level) {
-    try {
-        const entry = {
-            timestamp: new Date().toISOString(),
-            category: category,
-            message: globalThis.Cor3RunLog?.text(message)||String(message),
-            level: level || 'info'
-        };
-        const db = await _wsOpenDb();
-        const tx = db.transaction(COR3_WS_LOGS_STORE, 'readwrite');
-        tx.objectStore(COR3_WS_LOGS_STORE).add(entry);
-        await _wsTransactionDone(tx);
-        void _wsPurgeOld();
-    } catch (e) {
-        if (e && (e.name === 'NotFoundError' || e.name === 'InvalidStateError')) {
-            _wsInvalidateDb();
-            try {
-                const db = await _wsOpenDb();
-                const tx = db.transaction(COR3_WS_LOGS_STORE, 'readwrite');
-                tx.objectStore(COR3_WS_LOGS_STORE).add({
-                    timestamp: new Date().toISOString(),
-                    category: category,
-                    message: globalThis.Cor3RunLog?.text(message)||String(message),
-                    level: level || 'info'
-                });
-                await _wsTransactionDone(tx);
-            } catch (e2) {
-                console.log('[COR3 WS-Log] cor3LogEntry retry failed:', e2);
-            }
-        }
-    }
+function cor3LogEntry(category, message, level) {
+    if (!COR3_WS_LOG_CATEGORIES.has(category)) return Promise.resolve();
+    return _wsSaveLog(COR3_WS_LOGS_STORE, {
+        category,
+        level: COR3_WS_LOG_LEVELS.has(level) ? level : 'info'
+    }, message);
 }
 
 async function cor3ClearLogsByCategory(category) {
@@ -215,7 +219,7 @@ async function cor3ClearLogsByCategory(category) {
         await _wsTransactionDone(tx);
         console.log('[COR3 WS-Log] Cleared logs for category:', category);
     } catch (e) {
-        console.log('[COR3 WS-Log] Clear logs failed:', e);
+        _wsWriteWarning();
     }
 }
 

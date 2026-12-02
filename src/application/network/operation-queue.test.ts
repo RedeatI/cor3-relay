@@ -75,3 +75,25 @@ describe('NetworkOperationQueue', () => {
         expect(ran).toBe(false);
     });
 });
+
+it('keeps draining when the status observer throws', async () => {
+    const queue = new NetworkOperationQueue({ onChange: () => { throw new Error('observer failed'); } });
+    await expect(queue.enqueue({ owner: 'one', reason: 'test' }, async () => ok('one'))).resolves.toEqual(ok('one'));
+    await expect(queue.enqueue({ owner: 'two', reason: 'test' }, async () => ok('two'))).resolves.toEqual(ok('two'));
+    expect(queue.status().waiting).toEqual([]);
+});
+
+it('keeps arrival order when equally prioritized operations have the same clock reading', async () => {
+    const queue = new NetworkOperationQueue({ now: () => 10 });
+    const seen: string[] = [];
+    let release!: () => void;
+    const held = queue.enqueue({ owner: 'held', reason: 'test' }, async () => {
+        await new Promise<void>(resolve => { release = resolve; });
+        return ok(undefined);
+    });
+    const z = queue.enqueue({ id: 'z', owner: 'same', reason: 'test' }, async () => { seen.push('z'); return ok(undefined); });
+    const a = queue.enqueue({ id: 'a', owner: 'same', reason: 'test' }, async () => { seen.push('a'); return ok(undefined); });
+    release();
+    await Promise.all([held, z, a]);
+    expect(seen).toEqual(['z', 'a']);
+});

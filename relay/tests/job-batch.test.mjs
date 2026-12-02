@@ -11,6 +11,17 @@ function fixture(){let at=10000,valid=true,busy=false,scope={accountId:'FREEL_FF
 test('one click refreshes, starts one batch, reports completion and never schedules another run',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq','startAutoJobs']);assert.equal(f.calls[1].extra.settings.skipFinalRefresh,true);assert.equal(f.manager.status(f.scope()).phase,'running');await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;f.data.autoJobsTracker[0].status='done';});assert.equal(f.manager.status(f.scope()).phase,'complete');assert.equal(f.manager.status(f.scope()).ready,true);assert.equal(f.calls.length,2);});
 test('busy operations and minigames queue a single batch without consuming refresh timeout',async()=>{for(const mode of ['queue','mini']){const f=fixture();if(mode==='queue')f.queue.active='auto-daily';else f.busy(true);await f.manager.begin(f.scope());await flush();assert.equal(f.manager.status(f.scope()).phase,'queued');assert.equal(f.calls.length,1);await f.next(180000);assert.equal(f.manager.status(f.scope()).phase,'queued');await assert.rejects(f.manager.begin(f.scope()),/RUNNING/);f.queue.active=null;f.busy(false);f.refresh();await f.next();assert.equal(f.manager.status(f.scope()).phase,'running');assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);}});
 test('recurring Auto Finish is refused without changing settings',async()=>{const f=fixture();f.data.autoFinishAllJobsEnabled=true;await assert.rejects(f.manager.begin(f.scope()),/PAGE_JOB_LOOP_ENABLED/);assert.equal(f.calls.length,0);assert.equal(f.data.autoFinishAllJobsEnabled,true);});
+test('a standalone job occupying or waiting for the endpoint cannot be started again from the task panel',async()=>{
+ for(const state of ['active','queued','unverified']){
+  const f=fixture();
+  if(state==='active')f.queue.active='auto-jobs';
+  if(state==='queued')f.queue.queued=['auto-jobs'];
+  if(state==='unverified')f.data.autoJobsRunning=true;
+  assert.equal(f.factory.executorStatus(f.queue,f.scope(),f.data.autoJobsRunning),state);
+  await assert.rejects(f.manager.begin(f.scope()),/PAGE_JOB_ALREADY_RUNNING/);
+  assert.equal(f.calls.length,0);
+ }
+});
 test('double-clicks cannot start two batches',async()=>{const f=fixture();const a=f.manager.begin(f.scope()),b=f.manager.begin(f.scope());await a;await assert.rejects(b,/RUNNING/);await flush();assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);f.revoke();await f.next();});
 test('empty selections remain empty; they cannot silently enable every job type',async()=>{const f=fixture();assert.equal(f.factory.resolveTypes([]).length,0);await assert.rejects(f.manager.begin(f.scope(),[]),/TYPES_EMPTY/);assert.equal(f.calls.length,0);});
 test('fresh taken jobs win over open rows, preventing another deposit',()=>{const f=fixture(),row={id:'job1',name:'File Decryption',status:'TAKEN',canComplete:true};f.data.marketData.recentJobs=[row];f.data.marketDataUpdatedAt=10000;const result=f.factory.collect(f.data,['File Decryption'],10000,10000);assert.equal(result.jobs.length,1);assert.equal(result.jobs[0].alreadyTaken,true);assert.equal(result.jobs[0].canComplete,true);assert.equal(result.jobs[0].serverId,null);});
@@ -69,7 +80,7 @@ test('a confirmed missing game prerequisite excludes repeated nodes and preserve
    state:{},log(){},getServerNameById:id=>id,fetchMapData:async()=>{},
    serverMap:{isReady:()=>true,findAllPaths:()=>paths,findBestReachablePath:()=>paths[0],getServer:()=>null},
    checkPathMaintenance:async()=>({blocked:false}),delay:async()=>{},humanDelay:()=>0,
-   _sendSetEndpoint:async id=>{endpointCalls.push(id);return {unreachable:id==='target'&&endpointCalls.length===1};},
+    _sendSetEndpoint:async id=>{endpointCalls.push(id);const unreachable=id==='target'&&endpointCalls.length===1;return {ok:!unreachable,unreachable};},
    stepLogin:async id=>{checks.push(id);if(id==='missing')throw missing;if(lastError)throw lastError;}
   });
   vm.runInContext(part,c);
@@ -86,13 +97,60 @@ test('a confirmed missing game prerequisite excludes repeated nodes and preserve
  await assert.rejects(mixed.result,/still unreachable/);
  assert.deepEqual(mixed.checks,['missing','alternate']);
 });
+test('retained engines stop on unknown endpoint outcome instead of caching or continuing',async()=>{
+ for(const [name,method,end] of [
+  ['auto-job-solver.js','stepSetEndpoint','stepLogin'],
+  ['auto-valuable-seller.js','setEndpoint','getLoginStatus'],
+ ]){
+  const code=src(name),start=code.indexOf('  async function '+method+'('),trace=[];
+  const context=vm.createContext({state:{_lastEndpointServerId:'old'},log(){},getServerNameById:id=>id,getServerName:id=>id,
+   fetchMapData:async()=>{},_sendSetEndpoint:async id=>{trace.push(id);return {ok:false,timeout:true};},
+   delay:async()=>assert.fail('no subsequent operation after uncertain endpoint')});
+  vm.runInContext(code.slice(start,code.indexOf('  async function '+end+'(',start)),context);
+  await assert.rejects(context[method]('fixture-endpoint'),/Endpoint change was not confirmed/);
+  assert.deepEqual(trace,['fixture-endpoint']);
+  if(method==='stepSetEndpoint')assert.equal(context.state._lastEndpointServerId,null);
+ }
+});
+test('seller loadout confirmation needs the exact hardware and does not repeat writes',async()=>{
+ const code=src('auto-valuable-seller.js'),start=code.indexOf('  async function waitForAppliedLoadout('),commands=[];
+ const context=vm.createContext({log(){},delay:async()=>{},getLoadoutData:async()=>({
+  equippedSoftware:[{id:'fixture-app'}],equippedHardware:{cpu:{id:'wrong-slot-item'}}
+ }),sendCmd:cmd=>commands.push(cmd),waitForEvent:async(type,_timeout,predicate)=>{
+  assert.equal(type,'COR3_AUTOJOB_LOADOUT');
+  assert.equal(predicate({action:'get.options'}),false);
+  assert.equal(predicate({action:'equip.software'}),true);
+  return {action:'equip.software'};
+ }});
+ vm.runInContext(code.slice(start,code.indexOf('  async function ensureHackOnlyLoadout',start)),context);
+ const cpu={id:'expected-cpu',specs:{}},loadout={ownedSoftware:[{id:'fixture-app'}],equippedHardware:{cpu},equippedSoftware:[]};
+ await assert.rejects(context.applyLoadoutChange(loadout,{cpu},['fixture-app']),/Loadout change was not confirmed/);
+ assert.deepEqual(commands,['loadout.equip.software']);
+});
+test('post-minigame login requires an acknowledged success receipt in both retained engines',async()=>{
+ for(const name of ['auto-job-solver.js','auto-valuable-seller.js']){
+  const code=src(name),start=code.indexOf('  async function confirmLoginReceipt()');
+  const end=code.indexOf('  async function ',start+4);
+  let response;
+  const context=vm.createContext({waitForEvent:async(type,ms)=>{
+   assert.equal(type,'COR3_AUTOJOB_SAI_LOGIN_RESULT');assert.equal(ms,10000);
+   if(response===null)throw Error('fixture timeout');return response;
+  }});
+  vm.runInContext(code.slice(start,end),context);
+  for(const unconfirmed of [null,{}, {data:{success:false}}, {data:{success:true},error:{kind:'rejected'}}]){
+   response=unconfirmed;await assert.rejects(context.confirmLoginReceipt(),/Login outcome was not confirmed/);
+  }
+  response={data:{success:true}};await context.confirmLoginReceipt();
+  assert.equal(code.match(/await confirmLoginReceipt\(\)/g)?.length,3);
+ }
+});
 test('late tracker persistence is observed before handing the thread back',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;});assert.equal(f.manager.status(f.scope()).phase,'finishing');assert.equal(f.manager.status(f.scope()).ready,false);await f.next(500,()=>f.data.autoJobsTracker[0].status='done');assert.equal(f.manager.status(f.scope()).phase,'complete');});
 function injectionFixture(){const hooks=new Set(),scripts=[],timers=new Map();let n=0;const w={addEventListener:(_e,f)=>hooks.add(f),removeEventListener:(_e,f)=>hooks.delete(f)};
  const c=vm.createContext({window:w,location:{origin:'https://cor3.gg'},cor3AutomationAllowed:()=>true,chrome:{runtime:{getURL:p=>p}},crypto:{getRandomValues:a=>a.fill(++n)},setTimeout:f=>{const id=++n;timers.set(id,f);return id;},clearTimeout:id=>timers.delete(id),document:{createElement:()=>({dataset:{},remove(){}}),head:{appendChild:s=>scripts.push(s)}}});const code=src('content.js');vm.runInContext('var autoJobSolverInjected=false,autoJobSolverPromise=null;'+code.slice(code.indexOf('  function injectAutoJobSolver()'),code.indexOf('  var autoValuableSellerInjected')),c);return {c,hooks,scripts,timers,ready:ticket=>{for(const f of [...hooks])f({source:w,origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_ENGINE_READY',ticket}});}};
 }
 test('executor startup shares a readiness promise and ignores the wrong ticket',async()=>{const f=injectionFixture(),a=f.c.injectAutoJobSolver(),b=f.c.injectAutoJobSolver();assert.equal(a,b);assert.equal(f.scripts.length,1);f.ready('wrong');assert.equal(f.hooks.size,1);f.ready(f.scripts[0].dataset.cor3EngineTicket);await a;assert.equal(f.hooks.size,0);assert.equal(f.timers.size,0);});
 test('a failed script load can retry and does not pretend to be ready',async()=>{const f=injectionFixture(),a=f.c.injectAutoJobSolver();f.scripts[0].onerror();await assert.rejects(a,/UNAVAILABLE/);await flush();const b=f.c.injectAutoJobSolver();assert.equal(f.scripts.length,2);f.ready(f.scripts[1].dataset.cor3EngineTicket);await b;});
-test('the real engine ignores duplicate starts and can start again after a completed stop',()=>{const code=src('auto-job-solver.js'),listeners=[],state={running:false,abortFlag:false,jobQueue:[{jobId:'existing'}]},starts=[];const w={addEventListener:(_e,f)=>listeners.push(f),postMessage(){}};vm.runInNewContext(code.slice(code.indexOf('  // src/auto-job-solver/index.js'),code.lastIndexOf('})();')),{window:w,masterAllowed:()=>true,state,ready(){},updateTracker(){},location:{origin:'https://cor3.gg'},log(){},processQueue:()=>starts.push(state.runTicket),console:{log(){}}});const send=d=>listeners[0]({source:w,data:d});send({type:'COR3_AUTOJOB_STOP'});assert.equal(state.jobQueue.length,1);send({type:'COR3_AUTOJOB_START',jobs:[{jobId:'one'}],runTicket:'new'});assert.equal(state.abortFlag,false);assert.deepEqual(starts,['new']);state.running=true;send({type:'COR3_AUTOJOB_START',jobs:[{jobId:'bad'}],runTicket:'duplicate'});assert.equal(state.jobQueue[0].jobId,'one');});
+test('the real engine ignores duplicate starts and can start again after a completed stop',()=>{const code=src('auto-job-solver.js'),listeners=[],state={running:false,abortFlag:false,jobQueue:[{jobId:'existing'}]},starts=[];const w={addEventListener:(_e,f)=>listeners.push(f),postMessage(){}};vm.runInNewContext(code.slice(code.indexOf('  // src/auto-job-solver/index.js'),code.lastIndexOf('})();')),{window:w,masterAllowed:()=>true,state,ready(){},updateTracker(){},location:{origin:'https://cor3.gg'},log(){},processQueue:()=>starts.push(state.runTicket),console:{log(){}}});const send=d=>listeners[0]({source:w,origin:'https://cor3.gg',data:d});send({type:'COR3_AUTOJOB_STOP'});assert.equal(state.jobQueue.length,1);send({type:'COR3_AUTOJOB_START',jobs:[{jobId:'one'}],runTicket:'new'});assert.equal(state.abortFlag,false);assert.deepEqual(starts,['new']);state.running=true;send({type:'COR3_AUTOJOB_START',jobs:[{jobId:'bad'}],runTicket:'duplicate'});assert.equal(state.jobQueue[0].jobId,'one');});
 test('floating panel geometry stays within the viewport and clear of its launcher',()=>{const c={};vm.runInNewContext(src('helper-ui-shell.js'),c);for(const width of [320,800,1440])for(const height of [400,800])for(const y of [12,height/2,height-40]){const p=c.Cor3HelperUiFactory.layout({width,height,x:width-20,y});assert.ok(p.left>=8&&p.left+p.width<=width-8);assert.ok(p.top>=8);const h=Math.min(470,p.maxHeight,height-72);assert.ok(p.top+h<=p.y-8||p.top>=p.y+40);}});
 
 test('fresh options timestamps cannot substitute for this document’s completed jobs read',()=>{const f=fixture();f.data.marketDataUpdatedAt=10000;assert.equal(f.factory.collect(f.data,null,10000,10000,'doc').jobs.length,0);f.data.marketReadProofs={home:{status:'ok',at:10000,documentId:'old-doc'}};assert.equal(f.factory.collect(f.data,null,10000,10000,'doc').jobs.length,0);f.data.marketReadProofs.home.documentId='doc';assert.equal(f.factory.collect(f.data,null,10000,10000,'doc').jobs.length,1);});
@@ -116,3 +174,133 @@ test('stale or foreign-document fresh-market evidence cannot dispatch an executo
 test('a minigame racing admission refuses before queueing any action',async()=>{const f=fixture();f.busy(true);await assert.rejects(f.manager.beginAfterRefresh(f.scope(),{markets:['home'],after:f.now(),jobIds:['job1']}),/ALREADY_RUNNING/);assert.equal(f.calls.length,0);});
 
 test('execution monitoring reads only progress keys after the one-time market selection',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();const before=f.reads.length;for(let i=0;i<3;i++)await f.next(1000);const monitored=f.reads.slice(before);assert.ok(monitored.length>=3);assert.ok(monitored.every(keys=>!keys.includes('marketData')&&!keys.includes('darkMarketData')&&!keys.includes('autoJobsCompletedResults')));assert.ok(monitored.every(keys=>keys.includes('autoJobsTracker')));f.revoke();await f.next();});
+
+test('seller cancellation does not admit another run before the prior continuation settles',async()=>{
+ const code=src('auto-valuable-seller.js'),start=code.indexOf('  // src/auto-valuable-seller/index.js');
+ const events=[],calls=[],window={addEventListener:(_,fn)=>events.push(fn)};let release;
+ const context=vm.createContext({window,location:{origin:'https://fixture.invalid'},log(){},running:false,masterAllowed:()=>true,setMode(){}});
+ Object.assign(context,{setRunning(value){context.running=value;},signalDone(){context.running=false;},
+   runSearch:()=>{calls.push('one');return new Promise(r=>release=r);},
+   runSeller:async()=>{calls.push('two');}});
+ vm.runInContext(code.slice(start,code.lastIndexOf('})();')),context);
+ const emit=(type,origin='https://fixture.invalid')=>events[0]({source:window,origin,data:{type,selectedDownloads:['fixture-item']}});
+ emit('COR3_VALUABLE_START_SEARCH','https://other.invalid');assert.deepEqual(calls,[]);
+ emit('COR3_VALUABLE_START_SEARCH');emit('COR3_VALUABLE_STOP');emit('COR3_VALUABLE_START_SELLER');
+ assert.deepEqual(calls,['one']);
+ release();await flush();emit('COR3_VALUABLE_START_SELLER');
+ assert.deepEqual(calls,['one','two']);await flush();
+});
+test('retained seller deduplicates user-selected inventory and stops on an unconfirmed sale',async()=>{
+ const code=src('auto-valuable-seller.js'),trace=[];
+ const slice=(start,end)=>code.slice(code.indexOf(start),code.indexOf(end,code.indexOf(start)));
+ const context=vm.createContext({Set,isAborted:()=>false,log(){},delay:async()=>{},humanDelay:()=>0,
+   waitForEvent:()=>{trace.push('listening');return Promise.reject(Error('fixture timeout'));},
+   sendCmd:(_,data)=>trace.push(data.items[0].itemId)});
+ vm.runInContext(slice('  function selectedSaleItems','  async function runSeller')+slice('  async function sellItems','  // src/auto-valuable-seller/maintenance.js'),context);
+ const items=context.selectedSaleItems([
+  {id:'chosen'},{fileId:'chosen'},{id:'unticked'},{id:'next'}
+ ],new Set(['chosen','next']));
+ assert.deepEqual(Array.from(items,item=>item.itemId),['chosen','next']);
+ await assert.rejects(context.sellItems('fixture-market',items),/Sale outcome unconfirmed/);
+ assert.deepEqual(trace,['listening','chosen']);
+});
+test('retained job observers ignore foreign messages and are removed on early exits',async()=>{
+ const code=src('auto-job-solver.js'),start=code.indexOf('  async function stepTakeJob'),end=code.indexOf('  async function stepDiscoverDownloadFolder',start);
+ const listeners=new Set(),window={addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn)};
+ const foreign={source:window,origin:'https://foreign.invalid',data:{type:'COR3_AUTOJOB_PROFILE_CREDITS',data:{amount:999}}};
+ let phase='command';
+ const context=vm.createContext({window,location:{origin:'https://fixture.invalid'},state:{},masterAllowed:()=>true,
+  jobLabel:()=>'',getMarketNameById:()=>phase==='endpoint'?'D4RK':'CORE',DARK_MARKET_SERVER_ID:'fixture-endpoint',
+  stepSetEndpoint:async()=>{assert.equal(listeners.size,0);throw Error('fixture endpoint');},
+  sendCmd:()=>{if(phase==='command')throw Error('fixture command');},
+  log(){},humanDelay:()=>0,delay:async()=>{throw Error('fixture revoked');},
+  waitForEvent:async()=>{for(const listener of listeners)listener(foreign);return {};}});
+ vm.runInContext(code.slice(start,end),context);
+ await assert.rejects(context.stepTakeJob({}),/fixture command/);assert.equal(listeners.size,0);
+ phase='delay';await assert.rejects(context.stepTakeJob({}),/fixture revoked/);assert.equal(listeners.size,0);
+ phase='endpoint';await assert.rejects(context.stepCompleteJob({}),/fixture endpoint/);assert.equal(listeners.size,0);
+ phase='command';await assert.rejects(context.stepCompleteJob({}),/fixture command/);assert.equal(listeners.size,0);
+ phase='success';assert.equal((await context.stepCompleteJob({rewardCredits:10})).credits,10);assert.equal(listeners.size,0);
+});
+test('job admission never replaces authoritative file metadata with an unsolicited update',async()=>{
+ const code=src('auto-job-solver.js'),start=code.indexOf('  async function stepTakeJob'),listeners=new Set();
+ const origin='https://fixture.invalid',window={addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn)};
+ let incoming;
+ const context=vm.createContext({window,location:{origin},state:{},masterAllowed:()=>true,jobLabel:()=>'',log(){},
+  humanDelay:()=>0,delay:async()=>{},sendCmd(){},safeTimeout:fn=>fn(),safeClearTimeout(){},
+  waitForEvent:async()=>{for(const listener of listeners) listener({source:window,origin,data:{type:'COR3_AUTOJOB_DESKTOP_FILE',data:{file:incoming}}});return {};}});
+ vm.runInContext(code.slice(start,code.indexOf('  async function stepCompleteJob',start)),context);
+ const known={id:'known',name:'known.file'};
+ for(const [file,expected] of [[{id:'alien',jobId:'other'},known],[{id:'unidentified'},known],[{id:'fresh',jobId:'scope'},known]]){
+  incoming=file;const job={jobId:'scope',fileInfo:known};await context.stepTakeJob(job);
+  assert.equal(job.fileInfo,expected);assert.equal(listeners.size,0);
+ }
+ const job={jobId:'scope'};await context.stepTakeJob(job);assert.equal(job.fileInfo.id,'fresh');
+});
+test('a timed out or partial final refresh is never reported as completed',async()=>{
+ const code=src('auto-job-solver.js'),start=code.indexOf('      if (!state.abortFlag && !state.solverSettings.skipFinalRefresh)');
+ const end=code.indexOf('    } catch (queueErr)',start),helper=code.slice(code.indexOf('  async function refreshJobMarkets'),code.indexOf('  async function processQueue'));
+ for(const status of ['timeout','partial','cancelled','ok']){
+  const trace=[],state={abortFlag:false,solverSettings:{}},pending=[];
+  const context=vm.createContext({state,delay:async()=>{},masterAllowed:()=>true,location:{origin:'https://fixture.invalid'},
+   window:{postMessage:()=>trace.push('published')},log:(line,level)=>trace.push([line,level]),
+   waitForEvent:(type,ms)=>{assert.equal(type,'COR3_ALL_MARKETS_REFRESHED');assert.equal(ms,30000);trace.push('listening');return new Promise((resolve,reject)=>pending.push({resolve,reject}));}});
+  const work=vm.runInContext(helper+';(async()=>{'+code.slice(start,end)+'})()',context);
+  await flush();assert.deepEqual(trace.slice(-2),['listening','published']);
+  if(status==='timeout')pending[0].reject(Error('fixture deadline'));else pending[0].resolve({status});
+  await work;
+  assert.deepEqual(trace.at(-1),status==='ok'?['Market refresh complete.',undefined]:['Final market refresh was not confirmed.','warn']);
+ }
+});
+
+test('the retained maintenance status clears on rejection without announcing success',async()=>{
+ const code=src('auto-valuable-seller.js'),start=code.indexOf('  // src/auto-valuable-seller/index.js');
+ const callbacks=[],messages=[],origin='https://fixture.invalid';
+ const window={addEventListener:(_,fn)=>callbacks.push(fn),postMessage:(data,target)=>messages.push({data,target})};
+ let finish, starts=0, clearCount=0;
+ const context=vm.createContext({window,location:{origin},log(){},running:false,_forceMaintenanceRunning:false,
+   masterAllowed:()=>true,setRunning:value=>{context.running=value;},setForceMaintenanceRunning:value=>{context._forceMaintenanceRunning=value;clearCount++;},
+   forceMaintenanceBatch:()=>{starts++;context.running=true;context._forceMaintenanceRunning=true;return new Promise((_,reject)=>finish=reject);}});
+ vm.runInContext(code.slice(start,code.lastIndexOf('})();')),context);
+ const emit=()=>callbacks[0]({source:window,origin,data:{type:'COR3_VALUABLE_FORCE_MAINTENANCE_BATCH',servers:[{id:'fixture'}]}});
+ emit();emit();assert.equal(starts,1);
+ finish(Error('synthetic rejection'));await flush();
+ assert.equal(context.running,false);assert.equal(context._forceMaintenanceRunning,false);assert.equal(clearCount,1);
+ assert.equal(messages.length,1);assert.equal(messages[0].data.success,false);
+ assert.equal(messages[0].target,origin);
+});
+
+test('legacy maintenance notices need evidence for the specific selected target in the normal final map read',async()=>{
+ const code=src('auto-valuable-seller.js');
+ const start=code.indexOf('  // src/auto-valuable-seller/maintenance.js');
+ const end=code.indexOf('  // src/auto-valuable-seller/search-mode.js',start);
+ assert.ok(start>=0&&end>start);
+ const until='2030-04-19T13:00:00.000Z';
+ for(const [map,verified] of [
+  [{other:{maintenanceEndsAt:until}},false],
+  [{selected:{maintenanceEndsAt:'2020-04-19T13:00:00.000Z'}},false],
+  [{selected:{maintenanceEndsAt:until}},true],
+ ]){
+  const listeners=new Set(),reported=[],commands=[],origin='https://fixture.invalid';
+  const browser={addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn),
+   postMessage:message=>reported.push(message)};
+  let confirmations=0;
+  const context={window:browser,location:{origin},running:false,_forceMaintenanceRunning:false,isAborted:()=>!context.running,
+   setRunning:value=>{context.running=value;},setForceMaintenanceRunning:value=>{context._forceMaintenanceRunning=value;},
+   getServerPathLength:()=>0,ensureSearchOnlyLoadout:async()=>1,delay:async()=>{},log(){},
+   setTimeout,clearTimeout,Date:{parse:Date.parse,now:()=>Date.parse('2029-04-19T12:00:00.000Z')},
+   sendCmd:action=>{commands.push(action);queueMicrotask(()=>{
+    for(const handle of listeners) handle({ source:browser,origin,data:{type:'COR3_WS_MAINTENANCE_STARTED'} });
+   });}};
+  vm.runInNewContext(code.slice(start,end),context);
+  context.fetchMaintenanceData=async()=>{confirmations++;return map;};
+  const outcome=await context.forceMaintenanceBatch([{id:'selected',name:'Fixture'}]);
+  assert.equal(outcome,verified);
+  assert.equal(confirmations,1);
+  assert.deepEqual(commands,['file.search-valuable']);
+  assert.equal(listeners.size,0);
+  const saved=reported.filter(message=>message.type==='COR3_VALUABLE_FORCE_MAINT_SERVER_DONE');
+  assert.equal(saved.length,Number(verified));
+  if(verified)assert.equal(saved[0].maintenanceEndsAt,until);
+ }
+});

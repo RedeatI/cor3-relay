@@ -35,15 +35,15 @@ export class ChromeTabAuthAdapter implements AuthRequestPort {
     }
 
     async execute<T>(operation: AuthOperation): Promise<Result<T, AuthError>> {
-        const first = await this.executeOnce<T>(operation);
-        if (first.ok || first.error.code !== 'AUTH_EXPIRED') return first;
-        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
-        return this.executeOnce<T>(operation);
-    }
-
-    private async executeOnce<T>(operation: AuthOperation): Promise<Result<T, AuthError>> {
         const tabId = await this.tabs.findCor3Tab();
         if (tabId === null) return err({ code: 'NO_COR3_TAB', message: 'No cor3.gg tab found' });
+        const first = await this.executeOnce<T>(tabId, operation);
+        if (first.ok || first.error.code !== 'AUTH_EXPIRED') return first;
+        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
+        return this.executeOnce<T>(tabId, operation);
+    }
+
+    private async executeOnce<T>(tabId: number, operation: AuthOperation): Promise<Result<T, AuthError>> {
         try {
             const response = await this.tabs.send(tabId, {
                 type: 'V2_AUTH_EXECUTE',

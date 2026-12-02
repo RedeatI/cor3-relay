@@ -55,3 +55,10 @@ describe('mapMailState', () => {
         expect(mapMailState('mail')).toBeNull();
     });
 });
+
+it('ignores the cycle in a malformed wrapper and still accepts another mailbox branch', () => {
+    const wrapped: { mail?: unknown; data?: unknown } = {};
+    wrapped.mail = wrapped;
+    wrapped.data = { messages: [{ id: 'message' }], pendingCount: 3 };
+    expect(mapMailState(wrapped)).toMatchObject({ pendingCount: 3, messages: [{ id: 'message' }] });
+});

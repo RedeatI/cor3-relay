@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { LoadoutView, PopupPortal } from '../../../application/popup/portal.js';
+import type { BridgeResult } from '../../../contracts/bridge.js';
 import type { TranslateSource } from '../../i18n-context.js';
-import type { LoadoutFeedback } from '../../pages/LoadoutPage.js';
+import type { LoadoutFeedback, LoadoutFeedbackScope } from '../../pages/LoadoutPage.js';
 
 /**
  * Loadout view, recommendation and module equipping (H8 phase 7).
@@ -35,52 +36,79 @@ export function useLoadout(portal: PopupPortal, tt: TranslateSource): LoadoutSta
     const [loadoutPower, setLoadoutPower] = useState(0);
     const [loadoutBusy, setLoadoutBusy] = useState(false);
 
+    const loadoutWritePending = useRef(false);
+    const loadoutReadRevision = useRef(0);
     const loadLoadout = useCallback(async () => {
-        const response = await portal.loadoutView();
-        if (response.ok) {
+        const revision = ++loadoutReadRevision.current;
+        try {
+            const response = await portal.loadoutView();
+            if (revision !== loadoutReadRevision.current) return;
+            if (!response.ok) throw Error(response.error.message);
             setLoadout(response.value);
             setLoadoutStatus(tt('{hardware} hardware / {software} software owned', { hardware: response.value.ownedHardware, software: response.value.ownedSoftware }));
-        } else {
+        } catch (error) {
+            if (revision !== loadoutReadRevision.current) return;
             setLoadoutStatus(tt('Loadout load failed'));
-            setLoadoutFeedback({ scope: 'general', message: response.error.message, tone: 'error' });
+            setLoadoutFeedback({ scope: 'general', message: error instanceof Error ? error.message : String(error), tone: 'error' });
         }
     }, [portal, tt]);
 
     useEffect(() => {
         void loadLoadout();
+        return () => { ++loadoutReadRevision.current; };
     }, [loadLoadout]);
 
-    const applyLoadout = useCallback(async (strategy: 'best' | 'weakest' = 'best') => {
+    const updateLoadout = useCallback(async <T>(
+        scope: LoadoutFeedbackScope,
+        message: string,
+        submit: () => Promise<BridgeResult<T>>,
+        success: (value: T) => LoadoutFeedback,
+    ) => {
+        if (loadoutWritePending.current) return;
+        loadoutWritePending.current = true;
         setLoadoutBusy(true);
-        setLoadoutFeedback({ scope: 'recommend', message: strategy === 'weakest' ? tt('Applying weakest viable loadout...') : tt('Applying recommended loadout...') });
-        const response = await portal.applyLoadout(loadoutAbility, loadoutTarget, loadoutPower, strategy);
-        setLoadoutFeedback(response.ok
-            ? { scope: 'recommend', message: `${strategy === 'weakest' ? tt('Weakest') : tt('Optimized')} · ${response.value.ability} ${response.value.target} · ${response.value.softwareName} · ${tt('Power')} ${response.value.power}/${response.value.requiredPower} · ${response.value.feasible ? tt('feasible') : tt('infeasible')}`, tone: response.value.feasible ? 'ok' : 'warn' }
-            : { scope: 'recommend', message: response.error.message, tone: 'error' });
-        setLoadoutBusy(false);
-        if (response.ok) await loadLoadout();
-    }, [portal, loadoutAbility, loadoutTarget, loadoutPower, loadLoadout, tt]);
+        setLoadoutFeedback({ scope, message });
+        try {
+            const response = await submit();
+            if (!response.ok) {
+                setLoadoutFeedback({ scope, message: response.error.message, tone: 'error' });
+                return;
+            }
+            setLoadoutFeedback(success(response.value));
+            await loadLoadout();
+        } catch (error) {
+            setLoadoutFeedback({ scope, message: error instanceof Error ? error.message : String(error), tone: 'error' });
+        } finally {
+            loadoutWritePending.current = false;
+            setLoadoutBusy(false);
+        }
+    }, [loadLoadout]);
 
-    const equipLoadoutHardware = useCallback(async (moduleConfigId: string) => {
-        setLoadoutFeedback({ scope: 'hardware', message: tt('Equipping hardware...') });
-        const response = await portal.equipLoadoutHardware(moduleConfigId);
-        if (response.ok) await loadLoadout();
-        setLoadoutFeedback({ scope: 'hardware', message: response.ok ? tt('Hardware equipped') : response.error.message, tone: response.ok ? 'ok' : 'error' });
-    }, [portal, loadLoadout, tt]);
+    const applyLoadout = useCallback((strategy: 'best' | 'weakest' = 'best') => updateLoadout(
+        'recommend',
+        strategy === 'weakest' ? tt('Applying weakest viable loadout...') : tt('Applying recommended loadout...'),
+        () => portal.applyLoadout(loadoutAbility, loadoutTarget, loadoutPower, strategy),
+        (result) => ({
+            scope: 'recommend',
+            message: `${strategy === 'weakest' ? tt('Weakest') : tt('Optimized')} · ${result.ability} ${result.target} · ${result.softwareName} · ${tt('Power')} ${result.power}/${result.requiredPower} · ${result.feasible ? tt('feasible') : tt('infeasible')}`,
+            tone: result.feasible ? 'ok' : 'warn',
+        }),
+    ), [portal, loadoutAbility, loadoutTarget, loadoutPower, updateLoadout, tt]);
 
-    const equipLoadoutSoftware = useCallback(async (moduleConfigId: string) => {
-        setLoadoutFeedback({ scope: 'software', message: tt('Installing software...') });
-        const response = await portal.equipLoadoutSoftware(moduleConfigId);
-        if (response.ok) await loadLoadout();
-        setLoadoutFeedback({ scope: 'software', message: response.ok ? tt('Software installed') : response.error.message, tone: response.ok ? 'ok' : 'error' });
-    }, [portal, loadLoadout, tt]);
+    const equipLoadoutHardware = useCallback((moduleConfigId: string) => updateLoadout(
+        'hardware', tt('Equipping hardware...'), () => portal.equipLoadoutHardware(moduleConfigId),
+        () => ({ scope: 'hardware', message: tt('Hardware equipped'), tone: 'ok' }),
+    ), [portal, updateLoadout, tt]);
 
-    const unequipLoadoutSoftware = useCallback(async (moduleConfigId: string) => {
-        setLoadoutFeedback({ scope: 'software', message: tt('Uninstalling software...') });
-        const response = await portal.unequipLoadoutSoftware(moduleConfigId);
-        if (response.ok) await loadLoadout();
-        setLoadoutFeedback({ scope: 'software', message: response.ok ? tt('Software uninstalled') : response.error.message, tone: response.ok ? 'ok' : 'error' });
-    }, [portal, loadLoadout, tt]);
+    const equipLoadoutSoftware = useCallback((moduleConfigId: string) => updateLoadout(
+        'software', tt('Installing software...'), () => portal.equipLoadoutSoftware(moduleConfigId),
+        () => ({ scope: 'software', message: tt('Software installed'), tone: 'ok' }),
+    ), [portal, updateLoadout, tt]);
+
+    const unequipLoadoutSoftware = useCallback((moduleConfigId: string) => updateLoadout(
+        'software', tt('Uninstalling software...'), () => portal.unequipLoadoutSoftware(moduleConfigId),
+        () => ({ scope: 'software', message: tt('Software uninstalled'), tone: 'ok' }),
+    ), [portal, updateLoadout, tt]);
 
     return {
         loadout,
