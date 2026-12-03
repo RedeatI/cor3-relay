@@ -82,6 +82,7 @@ test('native document metadata pins follow-up messages without changing the publ
  assert.equal((await f.bind()).ok,true);
  const expectedBinding=f.binding.snapshot();
  assert.ok(!Object.hasOwn(expectedBinding,'browserDocumentId'));
+ assert.equal(f.binding.recoveryTarget().browserDocumentId,tab.browserDocumentId);
  const probes=f.calls.filter(call=>call.m.type==='cor3-center-probe');
  assert.equal(probes[0].options.frameId,0);
  assert.ok(probes.slice(1).every(call=>call.options.documentId===tab.browserDocumentId));
@@ -91,6 +92,17 @@ test('native document metadata pins follow-up messages without changing the publ
  assert.equal((await f.binding.admission(sender,tab.documentId)).allowed,true);
  assert.equal((await f.binding.admission({...sender,documentLifecycle:'cached'},tab.documentId)).allowed,false);
  assert.equal((await f.binding.admission({...sender,documentId:'another-browser-document'},tab.documentId)).allowed,false);
+ f.binding.close();
+});
+test('top-frame recovery target follows the pinned Gecko binding and is withdrawn at navigation',async()=>{
+ const f=fixture(true),tab=f.records.get(1);
+ assert.equal(f.binding.recoveryTarget(),null);
+ assert.equal((await f.bind()).ok,true);
+ const target=f.binding.recoveryTarget();
+ assert.equal(target.browserDocumentId,null);
+ assert.equal(target.documentId,tab.documentId);
+ f.api.tabs.onUpdated.emit(1,{status:'loading'},tab);
+ assert.equal(f.binding.recoveryTarget(),null);
  f.binding.close();
 });
 test('a previous native document cannot revoke a current proof in the same tab',async()=>{

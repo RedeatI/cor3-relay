@@ -239,6 +239,25 @@ test('toolbar diagnostics update the existing scoped status in another language 
  f.hidePage();assert.equal(changed,null);
 });
 
+test('a failed settings read can still paint the current document’s verified execution',()=>{
+ const text=source('inpage-controls.js');
+ const scope={accountId,documentId:'current'},batch={phase:'blocked',executorActive:true,processed:1,total:14};
+ const queue={active:'auto-jobs',queued:[],blocked:null};
+ const painted=[];
+ const context=vm.createContext({
+  current:{scope,jobs:{reportedRunning:true}},samePageScope:(a,b)=>a?.accountId===b?.accountId&&a?.documentId===b?.documentId,
+  Cor3JobBatchFactory:{executorStatus:(q,s)=>q.documentId===s.documentId&&q.active==='auto-jobs'?'active':'unverified'},
+  showQueue:value=>painted.push(value.active),
+  renderJobs:value=>painted.push([value.executor,value.batch.executorActive]),
+  c3Copy:(_key,fallback)=>fallback,el:()=>({}),shell:{},setLocalized(){},
+ });
+ vm.runInContext(text.slice(text.indexOf(' function showLiveJobsDuringRead('),text.indexOf(' const canReadPanel=')),context);
+ assert.equal(context.showLiveJobsDuringRead({scope:{...scope,documentId:'old'},queue,batch}),false);
+ assert.deepEqual(painted,[]);
+ assert.equal(context.showLiveJobsDuringRead({scope,queue,batch,allowed:true}),true);
+ assert.deepEqual(JSON.parse(JSON.stringify(painted)),['auto-jobs',['active',true]]);
+});
+
 test('C3 clears old expedition routes and notices only when the original account document cannot be verified',()=>{
  const text=source('inpage-controls.js'),fields=new Map();
  const el=id=>{
@@ -248,7 +267,7 @@ test('C3 clears old expedition routes and notices only when the original account
  const scope={accountId,documentId:'first'};
  let local=scope;
  const context=vm.createContext({
-  el,stale:false,current:{scope},dirtyMerc:true,dirtyDrone:true,dirtyRewardKeep:false,
+   el,stale:false,current:{scope},client:()=>null,dirtyMerc:true,dirtyDrone:true,dirtyRewardKeep:false,
   Cor3CenterIdentity:{snapshot:()=>local},errors:{},identityLabels:{},
   savedExpeditionDrafts:{merc:{mercGoal:'default'},drone:{droneMission:'last-mission'}},
   c3Copy:(_key,fallback)=>fallback,setText:(node,label)=>{node.textContent=label;},

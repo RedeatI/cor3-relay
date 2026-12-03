@@ -2,12 +2,13 @@ import test from 'node:test';import assert from 'node:assert/strict';import vm f
 const src=n=>readFileSync(new URL('../extension/'+n,import.meta.url),'utf8');
 function fixture(){
  let scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},permitted=true,minigame=false,current=null,q={...scope,active:null,queued:[]},claimFailure=false,onRead=null,beginFailure=null,at=10000;
- const data={},calls=[],timers=new Map();let seq=0;const c=vm.createContext({setTimeout,clearTimeout});vm.runInContext(src('job-batch.js'),c);vm.runInContext(src('auto-market-jobs.js'),c);
+ const data={},calls=[],timers=new Map();let seq=0,reads=0;const c=vm.createContext({setTimeout,clearTimeout});vm.runInContext(src('job-batch.js'),c);vm.runInContext(src('auto-market-jobs.js'),c);
  const check=async expected=>{if(!permitted||expected.accountId!==scope.accountId||expected.documentId!==scope.documentId)throw Error('PAGE_CHANGED');return {...scope};};
- const make=()=>c.Cor3AutoMarketFactory.create({scope:()=>scope,check,allowed:()=>permitted,busy:()=>minigame,read:async()=>{if(onRead){const fn=onRead;onRead=null;fn();}return structuredClone(data);},claim:async patch=>{if(claimFailure)throw Error('CENTER_STORE_UNAVAILABLE');Object.assign(data.autoMarketJobsSeenV1||=( {}),structuredClone(patch));},begin:async(s,fresh)=>{if(beginFailure)throw Object.assign(Error(beginFailure),{code:beginFailure});calls.push({scope:structuredClone(s),fresh:structuredClone(fresh)});current={phase:'queued'};return {id:'1'};},batch:()=>current,queue:()=>q,now:()=>at,setTimer:fn=>{const n=++seq;timers.set(n,fn);return n;},clearTimer:id=>timers.delete(id)});
+ const make=()=>c.Cor3AutoMarketFactory.create({scope:()=>scope,check,allowed:()=>permitted,busy:()=>minigame,read:async()=>{++reads;if(onRead){const fn=onRead;onRead=null;fn();}return structuredClone(data);},claim:async patch=>{if(claimFailure)throw Error('CENTER_STORE_UNAVAILABLE');Object.assign(data.autoMarketJobsSeenV1||=( {}),structuredClone(patch));},begin:async(s,fresh)=>{if(beginFailure)throw Object.assign(Error(beginFailure),{code:beginFailure});calls.push({scope:structuredClone(s),fresh:structuredClone(fresh)});current={phase:'queued'};return {id:'1'};},batch:()=>current,queue:()=>q,now:()=>at,setTimer:(fn,delay)=>{const n=++seq;timers.set(n,{fn,at:at+delay});return n;},clearTimer:id=>timers.delete(id)});
  let runner=make();runner.start();
  function pool(key='home',ids=['job-1'],reset='reset-1'){const m=c.Cor3JobBatchFactory.markets[key];data[m.key]={jobs:ids.map(id=>({id,name:'File Decryption'})),recentJobs:[],nextJobsResetAt:reset};data[m.at]=at;data.marketReadProofs||={};data.marketReadProofs[key]={status:'ok',at,documentId:scope.documentId};}
- return {data,c,calls,timers,pool,run:()=>runner.tick(),state:()=>runner.status(),queue:x=>q=x,batch:x=>current=x,busy:x=>minigame=x,deny:()=>permitted=false,change:()=>scope={...scope,documentId:'other'},readHook:fn=>onRead=fn,claimFail:()=>claimFailure=true,beginFail:x=>beginFailure=x,reload:()=>{runner.stop();runner=make();runner.start();current=null;},now:x=>at=x,scope:()=>scope};
+ async function fireDue(){const due=[...timers].find(([,t])=>t.at<=at);if(!due)return;timers.delete(due[0]);due[1].fn();await new Promise(resolve=>setImmediate(resolve));}
+ return {data,c,calls,timers,pool,run:()=>runner.tick(),wake:delay=>runner.wake(delay),fireDue,reads:()=>reads,state:()=>runner.status(),queue:x=>q=x,batch:x=>current=x,busy:x=>minigame=x,deny:()=>permitted=false,change:()=>scope={...scope,documentId:'other'},readHook:fn=>onRead=fn,claimFail:()=>claimFailure=true,beginFail:x=>beginFailure=x,reload:()=>{runner.stop();runner=make();runner.start();current=null;},now:x=>at=x,scope:()=>scope};
 }
 for(const key of ['home','dark','soyuz','usol'])test(key+' alone triggers the default-on round without other market caches',async()=>{const f=fixture();f.pool(key);await f.run();assert.equal(f.calls.length,1);assert.deepEqual(Array.from(f.calls[0].fresh.markets),[key]);assert.equal(f.state().phase,'submitted');});
 test('four fresh replies coalesce into one admission; identical pools survive reload without replay',async()=>{const f=fixture();for(const [i,k]of ['home','dark','soyuz','usol'].entries())f.pool(k,['job-'+i]);await f.run();assert.equal(f.calls.length,1);assert.equal(f.calls[0].fresh.markets.length,4);f.reload();await f.run();assert.equal(f.calls.length,1);assert.equal(f.state().phase,'idle');});
@@ -91,8 +92,32 @@ test('a temporary background read failure re-arms the unclaimed check without re
  assert.equal(f.calls.length,0);
  assert.equal(f.state().phase,'waiting-permission');
  assert.equal(f.timers.size,1);
+ f.now(15000);
  await f.run();
  assert.equal(f.calls.length,1);
+});
+
+test('repeated same-scope notifications cannot bypass a transient read retry deadline',async()=>{
+ const f=fixture();f.pool('home',['old-job']);
+ const reject=()=>{f.wake(0);f.readHook(reject);throw Error('CENTER_STORE_UNAVAILABLE');};
+ f.readHook(reject);await f.run();
+ assert.equal([...f.timers.values()][0].at,15000);
+ for(const at of [11000,12000,13000,14000]){
+  f.now(at);f.wake(0);await f.fireDue();assert.equal(f.reads(),1);
+ }
+ f.pool('home',['latest-job'],'reset-2');f.readHook(null);f.now(15000);await f.fireDue();
+ assert.equal(f.reads(),3);
+ assert.equal(f.calls.length,1);
+ assert.deepEqual(f.calls[0].fresh.jobIds,['latest-job']);
+});
+
+test('a new document does not inherit the previous scope retry',async()=>{
+ const f=fixture();f.pool();
+ f.readHook(()=>{throw Error('CENTER_STORE_TIMEOUT');});await f.run();
+ f.now(11000);f.change();f.queue({...f.scope(),active:null,queued:[]});
+ f.pool('home',['new-document']);f.wake(0);await f.fireDue();
+ assert.equal(f.calls.length,1);
+ assert.equal(f.calls[0].scope.documentId,'other');
 });
 
 test('lost storage verification before admission only recovers the matching reservation',async()=>{
@@ -101,9 +126,9 @@ test('lost storage verification before admission only recovers the matching rese
  f.readHook(()=>f.readHook(reject));await f.run();
  const saved=structuredClone(f.data.autoMarketJobsSeenV1.home);
  assert.equal(f.calls.length,0);assert.equal(f.state().code,'CENTER_STORE_TIMEOUT');
- f.readHook(reject);await f.run();
+ f.now(15000);f.readHook(reject);await f.run();
  assert.deepEqual(f.data.autoMarketJobsSeenV1.home,saved);assert.equal(f.calls.length,0);
- await f.run();assert.equal(f.calls.length,1);
+ f.now(20000);await f.run();assert.equal(f.calls.length,1);
  f.batch(null);await f.run();assert.equal(f.calls.length,1);
 });
 
@@ -112,6 +137,6 @@ test('pre-admission read recovery leaves a superseding coverage record untouched
  f.readHook(()=>f.readHook(()=>{throw Error('CENTER_STORE_TIMEOUT');}));await f.run();
  const later={...f.data.autoMarketJobsSeenV1.home,at:10001};
  f.data.autoMarketJobsSeenV1.home=later;
- await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'idle');
+ f.now(15000);await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'idle');
  assert.deepEqual(f.data.autoMarketJobsSeenV1.home,later);
 });

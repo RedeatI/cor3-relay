@@ -162,14 +162,16 @@ test('reopening C3 shows matching batch progress and rows while the full read is
   {name:'First job',status:'done'},{name:'Second job',status:'failed'},
   {name:'Third job',status:'skipped'},{name:'Fourth job',status:'failed'},
  ]};
- let snapshot={scope,batch:running,queue:{active:'auto-jobs',queued:[]},allowed:true},open,close,pending,resolve;
+ let snapshot={scope,batch:running,queue:{active:'auto-jobs',queued:[]},allowed:true},open,close,pending,resolve,scopeChecks=0;
+ const launcherBatches=[],launcherQueues=[];
  const view={scope,jobs:{batch:running,executor:'active'}};
- const shell={onOpen:fn=>{open=fn;},onClose:fn=>{close=fn;}};
+ const shell={onOpen:fn=>{open=fn;},onClose:fn=>{close=fn;},
+  setTaskStatus:batch=>launcherBatches.push(batch),setQueueStatus:status=>launcherQueues.push(status.queue)};
  const ui=src('inpage-controls.js');
  const code=(start,end)=>ui.slice(ui.indexOf(start),ui.indexOf(end,ui.indexOf(start)));
  Object.assign(f.c,{current:view,el,panel,host:{dataset:{}},date:String,resultsKey:'',
   document:{visibilityState:'visible',createElement:()=>({dataset:{}})},shell,errors:{},disposed:false,historyParked:false,
-  client:()=>({readStatus:()=>snapshot}),verifyVisibleScope(){},presetDeleteArmed:false,invalidatePresetPreview(){},choices:[],
+  client:()=>({readStatus:()=>snapshot}),verifyVisibleScope(){scopeChecks++;},presetDeleteArmed:false,invalidatePresetPreview(){},choices:[],
   timer:null,clearTimeout(){},schedule(){},
  });
  vm.runInContext(c3CopySource+c3FormatSource+code(' const samePageScope=',' function rememberSections(')
@@ -182,11 +184,17 @@ test('reopening C3 shows matching batch progress and rows while the full read is
  f.c.read=()=>pending=reader.read();
  f.c.renderJobs(view.jobs);
  assert.deepEqual(el('jobResults').children.map(row=>row.dataset.result),['done','running','pending','pending']);
+ const runningRows=el('jobResults').children;
  close();
  snapshot={...snapshot,batch:finished,queue:{queued:[]}};
- f.c.sampleStatus();
+ for(let index=0;index<12;index++)f.c.sampleStatus();
+ assert.equal(el('jobResults').children,runningRows);
+ assert.equal(scopeChecks,0);
+ assert.equal(launcherBatches.filter(batch=>batch===finished).length,12);
+ assert.equal(launcherQueues.filter(queue=>queue===snapshot.queue).length,12);
  open('tasks');
  await flush();
+ assert.equal(scopeChecks,1);
  assert.equal(typeof resolve,'function');
  assert.equal(el('jobProgress').textContent,'本轮已结束，请核对明细 · 4 / 4 · 成功 1 / 失败 2 / 跳过 1');
  const visibleRows=el('jobResults').children;
@@ -365,6 +373,49 @@ test('cache timestamps use the selected format metadata and retain Shanghai time
  assert.match(render(),/1\.12\.2026.*\b0?8:00:00\b/);
  tag='ja-JP';
  assert.match(render(),/2026\/12\/1.*\b0?8:00:00\b/);
+});
+test('identical C3 snapshots reuse cache and log labels while live notices keep updating',()=>{
+ const ui=src('inpage-controls.js'),values={},writes={},logFormats=[];
+ const start=ui.indexOf(' function renderViewDates('),end=ui.indexOf(' const marketIcons=',start);
+ const view={
+  scope:{accountId:'FREEL_FF000001-0001',documentId:'a'},
+  loadout:{at:12},dailyClaim:true,mercRetryAt:30,readStatus:{drone:'ready'},
+  cache:{marketDataUpdatedAt:1,darkMarketDataUpdatedAt:2,soyuzMarketDataUpdatedAt:3,usolMarketDataUpdatedAt:4,
+   expeditionsDataUpdatedAt:5,droneDataUpdatedAt:6,dailyOpsUpdatedAt:7},
+  logs:Array.from({length:10},(_,index)=>({at:100+index,code:'test',message:'message '+index})),
+ };
+ let now=20,locale='en',dates=0,reloads=0;
+ const context=vm.createContext({
+  Cor3UiLanguage:{locale:()=>({id:locale,formatTag:locale}),logText:(_code,text)=>{logFormats.push(text);return text;}},
+  Date:{now:()=>now},formatTag:()=>locale,el:id=>id,
+  setText(id,text){values[id]=text;writes[id]=(writes[id]??0)+1;},
+  date(value){dates++;return locale+':'+value;},tDaily:()=> 'claimed',renderReloadHelp(){reloads++;},
+ });
+ vm.runInContext(c3CopySource+ui.slice(start,end),context);
+ for(let index=0;index<10;index++)context.renderViewDates(structuredClone(view));
+ assert.equal(dates,39);
+ assert.equal(logFormats.length,10);
+ assert.deepEqual([writes.loadoutAt,writes.dailyCache,writes.cache,writes.logs],[1,1,1,1]);
+ assert.equal(reloads,10);
+ assert.match(values.mercRetry,/en:30/);
+ now=31;
+ context.renderViewDates(structuredClone(view));
+ assert.equal(values.mercRetry,'');
+ view.logs[0].message='new log';
+ context.renderViewDates(structuredClone(view));
+ assert.deepEqual([writes.cache,writes.logs],[1,2]);
+ assert.match(values.logs,/new log/);
+ view.cache.marketDataUpdatedAt=200;
+ context.renderViewDates(structuredClone(view));
+ assert.deepEqual([writes.cache,writes.logs],[2,2]);
+ assert.match(values.cache,/HOME en:200/);
+ locale='fr';
+ context.renderViewDates(structuredClone(view));
+ assert.deepEqual([writes.cache,writes.logs],[3,3]);
+ assert.match(values.cache,/HOME fr:200/);
+ view.scope.documentId='b';
+ context.renderViewDates(structuredClone(view));
+ assert.deepEqual([writes.cache,writes.logs],[4,4]);
 });
 test('expansion preferences remember deliberate changes and restore without an initial write',()=>{
  const ui=src('inpage-controls.js');

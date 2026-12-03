@@ -201,6 +201,24 @@ test('same-code diagnostics from different markets remain visible within one sec
 test('log persistence recovers from a rejected sink and discards old-document pending work',async()=>{const c=vm.createContext({});vm.runInContext(src('run-log.js'),c);let fail=true,scope={accountId:'a',documentId:'d'};const saved=[],log=c.Cor3RunLog.create({scope:()=>scope,sink:p=>{if(fail){fail=false;throw Error('quota');}saved.push(p);}});log.log('read.partial','first');await log.flush();log.log('read.partial','second');await log.flush();assert.equal(saved.length,1);log.log('read.partial','third');scope={accountId:'b',documentId:'e'};await log.flush();assert.equal(saved.length,1);assert.equal(log.stats().discarded,2);});
 test('a slow log sink has bounded pending work and flush observes the latest snapshot',async()=>{const c=vm.createContext({});vm.runInContext(src('run-log.js'),c);let release,at=0;const saved=[],log=c.Cor3RunLog.create({scope:()=>({accountId:'a',documentId:'d'}),now:()=>++at,sink:async p=>{saved.push(p);if(saved.length===1)await new Promise(r=>release=r);}});log.log('page.ready','initial');await flush();for(let i=0;i<100;i++)log.log('read.partial','step '+i);assert.equal(saved.length,1);release();await log.flush();assert.equal(saved.length,2);assert.equal(saved[1].entries.at(-1).message,'step 99');});
 test('an early renewal extends the actual expiry even when its redundant publication is suppressed',()=>{const c=vm.createContext({});vm.runInContext(src('network-coordinator.js'),c);let at=0,task;const q=c.Cor3NetworkCoordinator.create({scope:()=>({accountId:'a',documentId:'d'}),allowed:()=>true,now:()=>at,ttlMs:5000});q.enqueue('auto-jobs',t=>task=t);at=1000;assert.equal(task.renew(),true);assert.equal(q.snapshot().lease.expiresAt,6000);at=5500;q.pump();assert.equal(q.snapshot().blocked,null);});
+test('queue wakeups stop when idle and follow waiting work or the exact lease deadline',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(src('network-coordinator.js'),c);
+ let at=0,blocked=true,task;
+ const q=c.Cor3NetworkCoordinator.create({scope:()=>({accountId:'a',documentId:'d'}),allowed:()=>true,blocked:()=>blocked,now:()=>at,ttlMs:5000});
+ assert.equal(q.nextPumpDelay(),null);
+ q.enqueue('auto-jobs',t=>task=t);
+ assert.equal(q.nextPumpDelay(),1000);
+ blocked=false;q.pump();
+ assert.equal(q.nextPumpDelay(),5000);
+ at=4000;task.renew();
+ assert.equal(q.nextPumpDelay(),5000);
+ at=9000;q.pump();
+ assert.equal(q.snapshot().blocked,'lease-expired');
+ assert.equal(q.nextPumpDelay(),null);
+ task.finish();
+ assert.equal(q.nextPumpDelay(),null);
+});
 test('a passive queue snapshot samples time once at the lease boundary',()=>{
  const c=vm.createContext({});vm.runInContext(src('network-coordinator.js'),c);
  let at=10000;

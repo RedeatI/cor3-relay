@@ -1551,14 +1551,16 @@
   return executor==='idle'?'':c3Copy("c3.copy.checking-market-batch-status","正在核对市场任务状态");
  }
  function jobProgress(batch){
-  const phases={queued:c3Copy("c3.copy.this-batch-is-queued","本轮已排队{value1}",{value1:batch.waitingFor?c3Copy('c3.job.waitingFor',' · 等待 {owner}',{owner:batch.waitingFor}):''}),reconnecting:c3Copy("c3.copy.rechecking-the-connection-execution-is-not-confirmed","连接正在重新核对；执行结果尚未确认"),'waiting-minigame':c3Copy("c3.copy.a-timed-puzzle-is-active-market-tasks-are-waiting","限时小游戏进行中，市场任务等待"),refreshing:c3Copy("c3.copy.refreshing-markets","正在刷新市场…"),starting:c3Copy("c3.copy.starting-tasks","正在启动任务…"),'waiting-ack':c3Copy("c3.copy.waiting-for-the-executor-this-batch-still-holds-the-endpoint","等待执行器确认；端点仍由本轮占用"),finishing:c3Copy("c3.copy.checking-this-batch-s-results","正在核对本轮结果"),running:batch.leaseExpired?c3Copy("c3.copy.endpoint-lease-timed-out-waiting-for-this-batch-to-finish","端点占用已超时，等待本轮结束确认"):c3Copy("c3.copy.running","正在执行"),cancelling:c3Copy("c3.copy.stopping-after-the-current-step-finishes","正在停止，等待当前步骤结束"),complete:batch.summary&&(batch.summary.failed||batch.summary.skipped)?c3Copy("c3.copy.batch-finished-check-the-results","本轮已结束，请核对明细"):batch.unreadMarkets?.length?c3Copy("c3.copy.batch-finished-some-markets-were-not-read","本轮已结束，部分市场未读取"):batch.ready?c3Copy("c3.copy.batch-complete-you-can-continue-the-story","本轮已完成，可继续主线"):c3Copy("c3.copy.batch-complete-waiting-for-the-current-operation","本轮已完成，等待当前操作结束"),cancelled:batch.ready?c3Copy("c3.copy.batch-stopped-you-can-continue-other-work","本轮已停止，可继续其他事项"):c3Copy("c3.copy.stopped-waiting-for-the-current-operation","已停止，等待当前操作结束"),blocked:errors[batch.code]||c3Copy("c3.copy.batch-unconfirmed-check-status","本轮未确认，请查看状态"),unconfirmed:c3Copy("c3.copy.some-results-are-unconfirmed-check-tasks-and-logs","部分结果未确认，请核对任务与日志")};
-  return (phases[batch.phase]||batch.phase)+(batch.total?' · '+(batch.processed??batch.done)+' / '+batch.total:'')+(batch.current?' · '+batch.current:'')+(batch.summary?c3Copy("c3.copy.succeeded-failed-skipped"," · 成功 {value1} / 失败 {value2} / 跳过 {value3}",{value1:batch.summary.done,value2:batch.summary.failed,value3:batch.summary.skipped}):'');
+  const review=c3Copy("c3.copy.batch-unconfirmed-check-status","本轮未确认，请查看状态");
+  const phases={queued:c3Copy("c3.copy.this-batch-is-queued","本轮已排队{value1}",{value1:batch.waitingFor?c3Copy('c3.job.waitingFor',' · 等待 {owner}',{owner:batch.waitingFor}):''}),reconnecting:batch.code==='CENTER_STORE_TIMEOUT'?errors.CENTER_STORE_TIMEOUT:c3Copy("c3.copy.rechecking-the-connection-execution-is-not-confirmed","连接正在重新核对；执行结果尚未确认"),'waiting-minigame':c3Copy("c3.copy.a-timed-puzzle-is-active-market-tasks-are-waiting","限时小游戏进行中，市场任务等待"),refreshing:c3Copy("c3.copy.refreshing-markets","正在刷新市场…"),starting:c3Copy("c3.copy.starting-tasks","正在启动任务…"),'waiting-ack':c3Copy("c3.copy.waiting-for-the-executor-this-batch-still-holds-the-endpoint","等待执行器确认；端点仍由本轮占用"),finishing:c3Copy("c3.copy.checking-this-batch-s-results","正在核对本轮结果"),running:batch.leaseExpired?c3Copy("c3.copy.endpoint-lease-timed-out-waiting-for-this-batch-to-finish","端点占用已超时，等待本轮结束确认"):c3Copy("c3.copy.running","正在执行"),cancelling:c3Copy("c3.copy.stopping-after-the-current-step-finishes","正在停止，等待当前步骤结束"),complete:batch.summary&&(batch.summary.failed||batch.summary.skipped)?c3Copy("c3.copy.batch-finished-check-the-results","本轮已结束，请核对明细"):batch.unreadMarkets?.length?c3Copy("c3.copy.batch-finished-some-markets-were-not-read","本轮已结束，部分市场未读取"):batch.ready?c3Copy("c3.copy.batch-complete-you-can-continue-the-story","本轮已完成，可继续主线"):c3Copy("c3.copy.batch-complete-waiting-for-the-current-operation","本轮已完成，等待当前操作结束"),cancelled:batch.ready?c3Copy("c3.copy.batch-stopped-you-can-continue-other-work","本轮已停止，可继续其他事项"):c3Copy("c3.copy.stopped-waiting-for-the-current-operation","已停止，等待当前操作结束"),blocked:batch.code==='CENTER_STORE_TIMEOUT'?review:errors[batch.code]||review,unconfirmed:c3Copy("c3.copy.some-results-are-unconfirmed-check-tasks-and-logs","部分结果未确认，请核对任务与日志")};
+  const phase=batch.executorActive?'running':batch.phase;
+  return (phases[phase]||phase)+(batch.total?' · '+(batch.processed??batch.done)+' / '+batch.total:'')+(batch.current?' · '+batch.current:'')+(batch.summary?c3Copy("c3.copy.succeeded-failed-skipped"," · 成功 {value1} / 失败 {value2} / 跳过 {value3}",{value1:batch.summary.done,value2:batch.summary.failed,value3:batch.summary.skipped}):'');
  }
  function renderResultTitle(jobs){
   setLocalized(el('resultTitle'),()=>jobs?.batch?c3Copy("c3.label.batch-results","本轮明细"):c3Copy("c3.copy.recent-task-history","最近任务记录 · {value1}",{value1:date(jobs?.recent?.at)}));
  }
  function jobStatusText(jobs){
-  const batch=jobs?.batch,active=globalThis.Cor3JobBatchFactory?.isActivePhase(batch?.phase);
+  const batch=jobs?.batch,active=batch?.executorActive||globalThis.Cor3JobBatchFactory?.isActivePhase(batch?.phase);
   const executorLabel={active:c3Copy("c3.copy.another-job-batch-is-in-progress","另一批委托正在处理"),queued:c3Copy("c3.copy.another-job-batch-is-queued","另一批委托已排队"),unverified:c3Copy("c3.copy.current-job-execution-is-unconfirmed","当前委托执行状态尚未确认")}[jobs?.executor];
   const idleLabel=jobs?.recent?.unconfirmed?c3Copy("c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed","上轮有任务结果未确认"):jobs?.autoEnabled?c3Copy("c3.copy.waiting-for-new-tasks-from-any-market","等待任一市场新任务"):c3Copy("c3.copy.waiting-for-a-manual-run","等待手动运行");
   return active?jobProgress(batch):executorLabel||(batch?jobProgress(batch):idleLabel);
@@ -1572,14 +1574,14 @@
     'waiting-permission':a?.code==='CENTER_STORE_TIMEOUT'?c3Copy("c3.copy.background-read-timed-out-retrying","后台读取超时，正在重试…"):c3Copy("c3.copy.waiting-for-current-page-permission","等待当前页面许可"),
     submitted:c3Copy("c3.copy.the-refreshed-batch-is-queued","刷新后的一轮已加入队列"),
     empty:c3Copy("c3.copy.no-pending-tasks-in-this-refresh","本次刷新没有待执行任务"),
-    review:c3Copy("c3.copy.automatic-tasks-need-review","自动任务待核对：{value1}",{value1:errors[a?.code]||c3Copy('c3.job.checkLogs','请查看日志')}),
+    review:c3Copy("c3.copy.automatic-tasks-need-review","自动任务待核对：{value1}",{value1:(a?.code!=='CENTER_STORE_TIMEOUT'&&errors[a?.code])||c3Copy('c3.job.checkLogs','请查看日志')}),
     'legacy-loop':c3Copy("c3.copy.continuous-jobs-are-already-enabled-no-duplicate-batch-was-started","已有连续自动任务，未重复启动")
     };
     return jobs.autoEnabled?(phases[a?.phase]||c3Copy("c3.copy.new-tasks-from-any-market-are-queued-automatically","任一市场读到新任务后自动排队")):c3Copy("c3.copy.automatic-batches-are-off","已关闭自动运行");
    });
   }
   const batch=jobs?.batch;
-  const factory=globalThis.Cor3JobBatchFactory,active=factory?.isActivePhase(batch?.phase);
+  const factory=globalThis.Cor3JobBatchFactory,active=batch?.executorActive||factory?.isActivePhase(batch?.phase);
   const review=['active','queued','unverified'].includes(jobs?.executor)||['unconfirmed','blocked'].includes(batch?.phase);
   el('jobCard').dataset.phase=active?'active':review?'review':'idle';
   setLocalized(el('jobProgress'),()=>jobStatusText(jobs));
@@ -1591,7 +1593,7 @@
   shell.setTaskStatus?.(batch,jobs?.executor==='idle');
  }
  function renderJobResults(jobs,scope=current?.scope){
-  const batch=jobs?.batch,factory=globalThis.Cor3JobBatchFactory,active=factory?.isActivePhase(batch?.phase);
+  const batch=jobs?.batch,factory=globalThis.Cor3JobBatchFactory,active=batch?.executorActive||factory?.isActivePhase(batch?.phase);
   const bar=el('jobBar');
   bar.hidden=!batch?.total;
   bar.max=batch?.total||1;
@@ -1692,24 +1694,23 @@
    value2:globalThis.Cor3UiLanguage?.activity?.('solver',status?.code||'SOLVER_STARTING')??fallback
   }));
  }
- function sampleStatus(){
+ function sampleStatus(opening=false){
   if(disposed||historyParked)return;
   const status=client()?.readStatus?.();
   if(!status)return;
   shell.setQueueStatus?.(status);
-  if(document.visibilityState==='hidden'){
+  if(document.visibilityState==='hidden'||(panel.hidden&&!opening)){
    shell.setTaskStatus?.(status.batch,Boolean(status.queue));
    return;
   }
   verifyVisibleScope();
-  if(!panel.hidden)return;
+  if(!panel.hidden){if(stale)showLiveJobsDuringRead(status);return;}
   const {scope,queue,batch,connection}=status;
-  renderSolverStatus();
   setLocalized(el('droneAvailability'),()=>c3Copy("c3.copy.open-operations-to-see-drone-status","展开操作页查看无人机"));
   setLocalized(el('identity'),()=>scope?c3Copy('c3.account.status','{account} · {status}',{account:scope.accountId,status:status.allowed?c3Copy("c3.copy.page-automation-allowed","页面许可开"):c3Copy("c3.copy.automation-paused","自动操作暂停")}):(identityLabels[connection]||c3Copy("c3.copy.account-binding-is-not-confirmed-yet","当前账号绑定尚未确认")));
   showQueue(queue);
   setLocalized(el('jobProgress'),()=>batch?jobProgress(batch):queue?c3Copy("c3.copy.no-batch-active","当前无单轮任务"):c3Copy("c3.label.current-progress-is-unconfirmed","当前进度未确认"));
-  // The reopened panel can paint before its full account view has finished reading.
+  // Paint the newly visible controls from live status while their full read is pending.
   renderJobResults({batch,recent:samePageScope(scope,current?.scope)?current.jobs?.recent:null},scope);
   shell.setTaskStatus?.(batch,Boolean(queue));
  }
@@ -1751,19 +1752,32 @@
   renderViewDates(view);
  }
  function renderViewDates(view){
-  setText(el('loadoutAt'),c3Copy("c3.copy.loadout-updated","配装更新：{value1}",{value1:date(view.loadout.at)}));
   const droneLabel=view.readStatus.drone==='ready'?c3Copy('c3.copy.drone-read-successfully-available','已读取无人机状态'):
    view.readStatus.drone==='none'?c3Copy('c3.copy.read-successfully-no-drone-found-unlock-status-is-unconfirmed','已读取，当前无无人机；解锁状态未确认'):
    view.readStatus.drone==='error'?c3Copy('workflow.dispatch.droneReadFailed','未能读取无人机状态，可尝试刷新。'):c3Copy('c3.label.drone-not-read','无人机未读取');
   setText(el('droneAvailability'),droneLabel+(view.cache.droneDataUpdatedAt?' · '+date(view.cache.droneDataUpdatedAt):''));
   renderReloadHelp(view);
   setText(el('mercRetry'),view.mercRetryAt>Date.now()?c3Copy("c3.copy.insufficient-credits-next-check","余额不足，下次检查：{value1}",{value1:date(view.mercRetryAt)}):'');
-  const daily=c3Copy('c3.copy.daily','日常');
-  setText(el('dailyCache'),view.dailyClaim==null?daily+' · —':daily+' · '+tDaily(view.dailyClaim)+' · '+date(view.cache.dailyOpsUpdatedAt));
-  const labels={marketDataUpdatedAt:'HOME',darkMarketDataUpdatedAt:'D4RK',soyuzMarketDataUpdatedAt:'SOYUZ',usolMarketDataUpdatedAt:'USOL',expeditionsDataUpdatedAt:c3Copy("c3.copy.expeditions","远征"),droneDataUpdatedAt:c3Copy("c3.copy.drone","无人机"),dailyOpsUpdatedAt:daily};
-  setText(el('cache'),Object.entries(view.cache).map(([k,v])=>labels[k]+' '+date(v)).join('\n'));
+  renderCacheAndLogs(view);
+ }
+ let cacheDatesKey=null,cacheLogsKey=null;
+ function renderCacheAndLogs(view){
   const language=globalThis.Cor3UiLanguage;
-  setText(el('logs'),view.logs.map(x=>date(x.at)+' '+(language?.logText?.(x.code,x.message)??x.message)).join('\n')||c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志"));
+  const locale=language?.locale?.(),context=[view.scope.accountId,view.scope.documentId,locale?.id??language?.get?.(),formatTag('zh-CN',locale)];
+  const datesKey=JSON.stringify([context,view.loadout.at,view.dailyClaim,view.cache]);
+  if(datesKey!==cacheDatesKey){
+   setText(el('loadoutAt'),c3Copy("c3.copy.loadout-updated","配装更新：{value1}",{value1:date(view.loadout.at)}));
+   const daily=c3Copy('c3.copy.daily','日常');
+   setText(el('dailyCache'),view.dailyClaim==null?daily+' · —':daily+' · '+tDaily(view.dailyClaim)+' · '+date(view.cache.dailyOpsUpdatedAt));
+   const labels={marketDataUpdatedAt:'HOME',darkMarketDataUpdatedAt:'D4RK',soyuzMarketDataUpdatedAt:'SOYUZ',usolMarketDataUpdatedAt:'USOL',expeditionsDataUpdatedAt:c3Copy("c3.copy.expeditions","远征"),droneDataUpdatedAt:c3Copy("c3.copy.drone","无人机"),dailyOpsUpdatedAt:daily};
+   setText(el('cache'),Object.entries(view.cache).map(([k,v])=>labels[k]+' '+date(v)).join('\n'));
+   cacheDatesKey=datesKey;
+  }
+  const logsKey=JSON.stringify([context,view.logs]);
+  if(logsKey!==cacheLogsKey){
+   setText(el('logs'),view.logs.map(x=>date(x.at)+' '+(language?.logText?.(x.code,x.message)??x.message)).join('\n')||c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志"));
+   cacheLogsKey=logsKey;
+  }
  }
  const marketIcons=Object.freeze({"home":"factions/core_faction-96x96.png","dark":"factions/bmi_faction-96x96.png","soyuz":"factions/soyuz_faction-96x96.png","usol":"factions/usol_faction-96x96.png"});
  const marketRows=new Map(),marketNumberFormats=new Map();
@@ -1908,18 +1922,23 @@
    invalidatePresetPreview();
    syncJobTypes(shown.jobs);
    el('autoReload').checked=shown.autoReload!==false;
-   setCopy(el('autoMarketState'),'c3.copy.verifying-the-account-showing-the-last-known-settings','正在核对账号，显示上次读取的设置');
-   shell.setTaskStatus?.({...shown.jobs?.batch,phase:'reconnecting'});
-   setCopy(el('identity'),'c3.copy.rechecking-the-connection','{value1} · 连接正在重新核对',{value1:shown.scope.accountId});
-   el('queue').dataset.tone='wait';
-   setLocalized(el('queue'),()=>c3Copy('c3.job.staleQueue','操作状态暂未确认；保留上次读数\n{reading}',{reading:queueText(shown.queue)}));
-   setLocalized(el('jobProgress'),()=>c3Copy('c3.job.staleProgress','最近读到：{reading}',{reading:jobStatusText(shown.jobs)}));
+   if(showLiveJobsDuringRead(client()?.readStatus?.())){
+    setCopy(el('autoMarketState'),'c3.copy.reading-failed-temporarily-retrying','读取暂时失败，正在重试…');
+   }else{
+    setCopy(el('autoMarketState'),'c3.copy.verifying-the-account-showing-the-last-known-settings','正在核对账号，显示上次读取的设置');
+    shell.setTaskStatus?.({...shown.jobs?.batch,phase:'reconnecting'});
+    setCopy(el('identity'),'c3.copy.rechecking-the-connection','{value1} · 连接正在重新核对',{value1:shown.scope.accountId});
+    el('queue').dataset.tone='wait';
+    setLocalized(el('queue'),()=>c3Copy('c3.job.staleQueue','操作状态暂未确认；保留上次读数\n{reading}',{reading:queueText(shown.queue)}));
+    setLocalized(el('jobProgress'),()=>c3Copy('c3.job.staleProgress','最近读到：{reading}',{reading:jobStatusText(shown.jobs)}));
+   }
    if(reason==='PAGE_RECHECKING')setText(el('notice'),'');
    else setCopy(el('notice'),'c3.copy.recovering-the-read-automatically-do-not-restart-the-task-or-refresh','正在自动恢复读取，请勿重复启动或刷新游戏');
    enabled();
    return;
   }
   current=null;
+  cacheDatesKey=cacheLogsKey=null;
   resetPresets();
   dirtyMerc=dirtyDrone=dirtyRewardKeep=false;
   savedExpeditionDrafts.merc=savedExpeditionDrafts.drone=null;
@@ -1962,6 +1981,18 @@
   shadow.querySelectorAll('input[type=checkbox]').forEach(x=>{x.checked=false;x.indeterminate=true;});
   setCopy(el('logs'),'c3.copy.current-page-logs-not-read','当前页面日志未读取');
   enabled();
+ }
+ function showLiveJobsDuringRead(status){
+  if(!status?.queue||!samePageScope(status.scope,current?.scope))return false;
+  const {scope,queue,batch}=status;
+  const executor=globalThis.Cor3JobBatchFactory.executorStatus({...scope,...queue},scope,current.jobs?.reportedRunning);
+  showQueue(queue);
+  setLocalized(el('identity'),()=>c3Copy('c3.account.status','{account} · {status}',{
+   account:scope.accountId,status:status.allowed?c3Copy('c3.copy.page-automation-allowed','页面许可开'):c3Copy('c3.copy.automation-paused','自动操作暂停')
+  }));
+  renderJobs({batch,executor,recent:current.jobs?.recent},null,false,false);
+  if(!batch&&executor==='active')shell.setTaskStatus?.({phase:'running'},true);
+  return true;
  }
  const canReadPanel=()=>!disposed&&!historyParked&&!panel.hidden;
  const canPollPanel=()=>canReadPanel()&&document.visibilityState!=='hidden';
@@ -2054,7 +2085,7 @@
   renderAutoRead(currentScope());
   for(const [node,renderText] of localizedText)writeText(node,renderText());
  });
- shell.onOpen(tab=>{if(tab==='status')return;if(panel.hidden)sampleStatus();globalThis.Cor3PageDataLoader?.ensure();host.dataset.view=tab;panel.inert=panel.hidden=false;el('jobsArea').inert=el('jobsArea').hidden=tab!=='tasks';el('operationsArea').inert=el('operationsArea').hidden=tab!=='operations';void read();schedule();});
+ shell.onOpen(tab=>{if(tab==='status')return;if(panel.hidden)sampleStatus(true);globalThis.Cor3PageDataLoader?.ensure();host.dataset.view=tab;panel.inert=panel.hidden=false;el('jobsArea').inert=el('jobsArea').hidden=tab!=='tasks';el('operationsArea').inert=el('operationsArea').hidden=tab!=='operations';void read();schedule();});
  shell.onClose(()=>{presetDeleteArmed=false;invalidatePresetPreview();for(const choice of choices.values())choice.close?.();host.dataset.view='closed';panel.inert=panel.hidden=true;clearTimeout(timer);sampleStatus();});
  const selectedJobTypes=()=>[...shadow.querySelectorAll('[data-job-type]')].filter(x=>x.checked).map(x=>x.dataset.jobType);
  async function saveJobSettings(event){

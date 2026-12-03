@@ -21,15 +21,25 @@
  }
  function changed(previous,pool){return !previous||previous.reset!==pool.reset||pool.ids.some(id=>!previous.ids?.includes(id));}
  function create({scope,check,read,claim,begin,batch,queue,allowed,busy=()=>false,log=()=>{},now=()=>Date.now(),setTimer=setTimeout,clearTimer=clearTimeout}={}){
-  let enabled=false,timer=null,timerAt=null,flight=null,deferredAt=null,generation=0,state=null,pendingCoverage=null;
+  let enabled=false,timer=null,timerAt=null,flight=null,deferredAt=null,generation=0,state=null,pendingCoverage=null,readRetry=null;
   const update=(s,phase,extra={})=>{const next={scope:s?{...s}:null,phase,...extra};if(state?.phase!==phase||JSON.stringify(state?.markets)!==JSON.stringify(extra.markets))log('market.auto.'+phase,phase,extra);state=next;};
-  function arm(at){if(!enabled||timer!==null&&timerAt<=at)return;if(timer!==null)clearTimer(timer);timerAt=at;timer=setTimer(()=>{timer=null;timerAt=null;void tick();},Math.max(0,at-now()));}
+  function earliestRead(s,at){
+   if(!readRetry||!s)return at;
+   if(!same(readRetry.scope,s)){readRetry=null;return at;}
+   if(at<readRetry.observedAt)readRetry.until=at+Math.max(0,readRetry.until-readRetry.observedAt);
+   readRetry.observedAt=at;return readRetry.until;
+  }
+  function arm(at){if(!enabled)return;const current=now();at=Math.max(at,earliestRead(scope(),current));if(timer!==null&&timerAt<=at)return;if(timer!==null)clearTimer(timer);timerAt=at;timer=setTimer(()=>{timer=null;timerAt=null;void tick();},Math.max(0,at-current));}
   function wake(delay=800){if(!enabled)return;const at=now()+Math.max(0,delay);if(flight){deferredAt=deferredAt===null?at:Math.min(deferredAt,at);return;}arm(at);}
   function waitForQueue(scope){update(scope,'waiting',{owner:'queue',code:'PAGE_QUEUE_UNREAD'});wake(5000);}
-  function waitForRead(scope,code){update(scope,'waiting-permission',{code});wake(5000);}
+  function waitForRead(scope,code){
+   const at=now();readRetry={scope:{...scope},until:at+5000,observedAt:at};
+   update(scope,'waiting-permission',{code});wake(0);
+  }
   async function step(gen){
    const s=scope();if(!s||!allowed()){update(s,'waiting-permission');return;}
    if(pendingCoverage&&!same(pendingCoverage.scope,s))pendingCoverage=null;
+   const at=now();if(earliestRead(s,at)>at){wake(0);return;}readRetry=null;
    const valid=async()=>{if(!enabled||gen!==generation||!same(s,scope())||!allowed())throw Error('PAGE_CHANGED');await check(s);if(!enabled||gen!==generation||!same(s,scope())||!allowed())throw Error('PAGE_CHANGED');};
    const q=queue();if(!q){waitForQueue(s);return;}if(!same(q,s))throw Error('PAGE_CHANGED');
    const current=batch(s);
@@ -104,7 +114,7 @@
    flight=step(gen).catch(e=>{if(gen===generation&&enabled)update(scope(),e.message==='PAGE_CHANGED'?'waiting-permission':'review',{code:e.code||e.message||'PAGE_JOB_START_UNCONFIRMED'});});
    try{await flight;}finally{flight=null;if(deferredAt!==null&&enabled){const at=deferredAt;deferredAt=null;arm(at);}}
   }
-  return Object.freeze({start(){if(!enabled){enabled=true;++generation;}wake();},stop(){enabled=false;++generation;deferredAt=null;if(timer!==null)clearTimer(timer);timer=null;timerAt=null;},wake,tick,status:()=>state?JSON.parse(JSON.stringify(state)):null});
+  return Object.freeze({start(){if(!enabled){enabled=true;++generation;}wake();},stop(){enabled=false;++generation;deferredAt=null;readRetry=null;if(timer!==null)clearTimer(timer);timer=null;timerAt=null;},wake,tick,status:()=>state?JSON.parse(JSON.stringify(state)):null});
  }
  root.Cor3AutoMarketFactory=Object.freeze({create,freshPools,changed,seenKey,flag});
 })(globalThis);

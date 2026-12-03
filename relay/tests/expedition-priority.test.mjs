@@ -331,7 +331,7 @@ test('automatic dispatch waits for confirmed health while preserving repair, cla
   let identity = {accountId:'one',documentId:'doc'}, requestId;
   const box = vm.createContext({
     window:{postMessage:m=>{messages.push(m.type);if(m.type==='COR3_LAUNCH_DRONE')requestId=m.requestId;}}, console:{log(){}}, expeditionLog(){},
-    Date:{now:()=>100}, setTimeout:()=>1, clearTimeout(){},
+    Date:{now:()=>100}, location:{origin:'https://cor3.gg'}, setTimeout:()=>1, clearTimeout(){},
     networkScope:()=>identity, cor3AutomationAllowed:()=>true, expeditionRules:rules,
     Cor3CenterStore:{get:(keys,cb)=>cb(state),set:obj=>Object.assign(state,obj),remove:key=>{delete state[key];},update(){assert.fail('unexpected preference change');}}
   });

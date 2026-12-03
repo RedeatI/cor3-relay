@@ -235,6 +235,40 @@ test('only an open C3 watches game DOM and overlay detection remains frame-coale
  assert.equal(frames.size,0);assert.equal(onMutation,null);
 });
 
+test('C3 only observes its panel and mounted surfaces while open',()=>{
+ const watched=new Set(),frames=new Map();
+ let onResize,nextFrame=0;
+ const f=fixture(null,false,{
+  ResizeObserver:class{
+   constructor(callback){onResize=callback;}
+   observe(node){watched.add(node);}
+   disconnect(){watched.clear();}
+  },
+ },{
+  requestAnimationFrame:callback=>{frames.set(++nextFrame,callback);return nextFrame;},
+  cancelAnimationFrame:id=>frames.delete(id),
+ });
+ const panel=f.shadow.getElementById('window'),controls=new Node(),status=new Node();
+ f.shell.mount('controls',controls);
+ f.shell.mount('status',status);
+ assert.equal(watched.size,0);
+ for(let index=0;index<15;index++)onResize();
+ assert.equal(frames.size,0);
+ f.shell.show();
+ assert.deepEqual([...watched],[panel,controls,status]);
+ for(let index=0;index<15;index++)onResize();
+ assert.equal(frames.size,1);
+ f.shell.close();
+ assert.equal(watched.size,0);
+ assert.equal(frames.size,0);
+ onResize();
+ assert.equal(frames.size,0);
+ f.resize(320,440);
+ assert.equal(f.pos().y,388);
+ f.shell.show('status');
+ assert.deepEqual([...watched],[panel,controls,status]);
+});
+
 test('every statically referenced C3 control exists in the mounted panel template',()=>{
  const controls=readFileSync(new URL('../extension/inpage-controls.js',import.meta.url),'utf8');
  const markup=controls.match(/shadow\.innerHTML\s*=\s*`([\s\S]*?)<\/section>`/)?.[1];

@@ -9,9 +9,9 @@ test('sleep or forward wall-clock jumps catch up in one check without replaying 
 test('unknown or failed reset replies retry after a bounded minute, not every heartbeat',()=>{const f=factory(),data=cached(at-3000),state={lastAttemptAt:at};assert.equal(f.plan(data,state,at+59999).due,false);assert.equal(f.plan(data,state,at+60000).due,true);});
 test('missing cache probe deadline persists rather than sliding forward on every check',()=>{const f=factory(),p=f.plan({},null,at),q=f.plan({},p,at+30000);assert.equal(p.at,at+600000);assert.equal(q.at,p.at);assert.equal(f.plan({},q,at+600001).due,true);});
 test('moving system time backwards resets stale retry timestamps without mutating server deadlines',()=>{const f=factory(),data=cached(at+3600000),p=f.plan(data,{observedAt:at+7200000,lastAttemptAt:at+7200000},at);assert.equal(p.reason,'clock-backward');assert.equal(p.lastAttemptAt,0);assert.equal(p.at,at+3602000);assert.equal(data.marketData.nextJobsResetAt,iso(at+3600000));});
-function fixture(){let time=at,allowed=true,busy=false,scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},hook=null;const data=cached(at-3000),writes=[],calls=[],f=factory();
- const runner=f.create({scope:()=>scope,allowed:()=>allowed,busy:()=>busy,read:async()=>structuredClone(data),write:async(state)=>{data.marketRefreshClockV1=structuredClone(state);writes.push(state);if(hook)hook();},enqueue:request=>calls.push(Array.from(request.markets)),now:()=>time});
- return {data,writes,calls,runner,time:n=>time=n,busy:x=>busy=x,deny:()=>allowed=false,change:()=>scope={...scope,documentId:'other'},hook:fn=>hook=fn};
+function fixture(observe=false){let time=at,allowed=true,busy=false,scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},hook=null,readHook=null,listener;const data=cached(at-3000),writes=[],calls=[],reads=[],f=factory();
+ const runner=f.create({scope:()=>scope,allowed:()=>allowed,busy:()=>busy,read:async()=>{reads.push(time);const value=structuredClone(data);if(readHook)await readHook();return value;},write:async(state)=>{data.marketRefreshClockV1=structuredClone(state);writes.push(state);if(hook)hook();},enqueue:request=>calls.push(Array.from(request.markets)),now:()=>time,...(observe?{changes:{addListener:fn=>listener=fn}}:{})});
+ return {data,writes,calls,reads,runner,time:n=>time=n,busy:x=>busy=x,deny:()=>allowed=false,change:()=>scope={...scope,documentId:'other'},hook:fn=>hook=fn,onRead:fn=>readHook=fn,notify:(key,area='local')=>listener?.({[key]:{}},area)};
 }
 test('the real clock persists an attempt before one queue admission; concurrent wake events coalesce',async()=>{const f=fixture();await Promise.all([f.runner.tick(),f.runner.tick(),f.runner.tick()]);assert.equal(f.calls.length,1);assert.equal(f.writes[0].lastAttemptAt,at);await f.runner.tick();assert.equal(f.calls.length,1);});
 test('minigames and an occupied endpoint defer clock reads and admission',async()=>{const f=fixture();f.busy(true);await f.runner.tick();assert.equal(f.writes.length,0);assert.equal(f.calls.length,0);f.busy(false);await f.runner.tick();assert.equal(f.calls.length,1);});
@@ -38,6 +38,59 @@ test('a queue that becomes busy before dispatch does not spend a market retry',a
  const f=fixture();f.hook(()=>f.busy(true));await f.runner.tick();assert.equal(f.calls.length,0);
  assert.deepEqual(f.data.marketRefreshClockV1.retryByMarket,{});
  f.hook(null);f.busy(false);await f.runner.tick();assert.equal(f.calls.length,1);
+});
+
+test('quiet heartbeats share only a negative deadline and periodically verify it from storage',async()=>{
+ const f=fixture(true);Object.assign(f.data,cached(at+7200000));
+ await f.runner.tick();
+ for(const tick of [30000,60000,90000]){
+  f.time(at+tick);await f.runner.tick();
+ }
+ f.notify('autoJobsTracker');f.notify('marketDataUpdatedAt','sync');
+ await f.runner.tick();
+ assert.deepEqual(f.reads,[at]);
+ f.time(at+120000);await f.runner.tick();
+ assert.deepEqual(f.reads,[at,at+120000]);assert.deepEqual(f.calls,[]);
+});
+
+test('the exact stored deadline is re-read before queue admission',async()=>{
+ const f=fixture(true);Object.assign(f.data,cached(at+7200000));
+ f.data.marketData.nextJobsResetAt=iso(at+40000);
+ await f.runner.tick();
+ f.time(at+41999);await f.runner.tick();
+ assert.deepEqual(f.reads,[at]);
+ f.time(at+42000);await f.runner.tick();
+ assert.deepEqual(f.reads,[at,at+42000]);assert.deepEqual(f.calls,[['home']]);
+});
+
+test('a changed market input and a new document bypass a previous quiet result',async()=>{
+ const f=fixture(true);Object.assign(f.data,cached(at+7200000));
+ await f.runner.tick();
+ f.time(at+1000);f.data.marketData.nextJobsResetAt=iso(at-3000);f.notify('marketDataSummaryV1');
+ await f.runner.tick();
+ assert.deepEqual(f.reads,[at,at+1000]);assert.deepEqual(f.calls,[['home']]);
+ Object.assign(f.data,cached(at+7200000));f.notify('marketDataUpdatedAt');
+ f.time(at+2000);await f.runner.tick();
+ f.change();f.time(at+3000);await f.runner.tick();
+ assert.deepEqual(f.reads,[at,at+1000,at+2000,at+3000]);assert.deepEqual(f.calls,[['home']]);
+});
+
+test('a relevant update during a read is not hidden by a stale quiet result',async()=>{
+ const f=fixture(true);Object.assign(f.data,cached(at+7200000));
+ let release;
+ f.onRead(()=>new Promise(resolve=>release=resolve));
+ const read=f.runner.tick();
+ f.data.soyuzMarketData.nextJobsResetAt=iso(at-3000);f.notify('soyuzMarketDataUpdatedAt');
+ release();await read;f.onRead(null);
+ f.time(at+1000);await f.runner.tick();
+ assert.deepEqual(f.reads,[at,at+1000]);assert.deepEqual(f.calls,[['soyuz']]);
+});
+
+test('clock rollback bypasses a cached not-due result even after a skipped heartbeat',async()=>{
+ const f=fixture(true);Object.assign(f.data,cached(at+7200000));
+ await f.runner.tick();f.time(at+90000);await f.runner.tick();
+ f.time(at+10000);await f.runner.tick();
+ assert.deepEqual(f.reads,[at,at+10000]);assert.deepEqual(f.calls,[]);
 });
 
 test('turning off the real page market switch during a checkpoint prevents queue admission',async()=>{

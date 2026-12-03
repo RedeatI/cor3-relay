@@ -2,7 +2,9 @@
 (function(root){'use strict';
  const key='marketRefreshClockV1',markets={home:'marketData',dark:'darkMarketData',soyuz:'soyuzMarketData',usol:'usolMarketData'};
  const keys=[key,'autoUpdateMarkets',...Object.values(markets).flatMap(k=>[k+'SummaryV1',k+'UpdatedAt'])];
+ const invalidatingKeys=[...keys,...Object.values(markets)];
  const firstRetryMs=60000,maxRetryMs=900000,maxAttempts=5;
+ const quietReadLimitMs=120000;
  function plan(data,state={},now=Date.now()){
   state=state||{};const back=Number(state.observedAt)>now+60000,attempt=back?0:Number(state.lastAttemptAt)||0;
   const deadlines=Object.fromEntries(Object.entries(markets).map(([k,v])=>[k,Date.parse((data[v+'SummaryV1']||data[v])?.nextJobsResetAt)]).filter(([,at])=>Number.isFinite(at)));
@@ -25,11 +27,22 @@
   const reason=back?'clock-backward':unknown&&!due.some(name=>deadlines[name]!==undefined)?'cache-probe':'cached-deadline';
   return {due:due.length>0,at,cacheProbeAt:unknownAt,deadlines,markets:due,reason,lastAttemptAt:attempt,observedAt:now,retryByMarket};
  }
- function create({read,write,scope,allowed,busy,enqueue,now=()=>Date.now(),log=()=>{}}={}){
-  let flight=null,lastScope=null,lastObservedAt=0,errorLogged=false;
+ function create({read,write,scope,allowed,busy,enqueue,now=()=>Date.now(),log=()=>{},changes=root.Cor3CenterStore?.onChanged}={}){
+  let flight=null,lastScope=null,lastObservedAt=0,errorLogged=false,quietUntil=0,revision=0;
   const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
+  const canReuse=typeof changes?.addListener==='function';
+  if(canReuse)changes.addListener((updated,area)=>{
+   if(area!=='local'||!invalidatingKeys.some(name=>Object.hasOwn(updated,name)))return;
+   quietUntil=0;++revision;
+  });
   async function check(){
-   const s=scope();if(!s||!allowed()||busy())return;
+   const s=scope();if(!s||!allowed())return;
+   const checkingAt=now();
+   // A same-document not-due result may skip a heartbeat. Admission always re-reads.
+   if(same(lastScope,s)&&checkingAt>=lastObservedAt&&checkingAt<quietUntil){lastObservedAt=checkingAt;return;}
+   quietUntil=0;
+   if(busy())return;
+   const issued=revision;
    const data=await read(keys);if(!same(s,scope())||!allowed()||busy()||data.autoUpdateMarkets===false)return;
    const at=now(),saved=data[key],remembered=same(lastScope,s)?lastObservedAt:0;
    const p=plan(data,{...saved,observedAt:Math.max(Number(saved?.observedAt)||0,remembered)},at);lastScope={...s};lastObservedAt=at;
@@ -45,7 +58,7 @@
    if(!saved||p.due||signature(saved)!==signature(state)||at-(Number(saved.observedAt)||0)>=600000)await write(state,s);
    if(!same(s,scope())||!allowed())return;
    if(busy()){if(p.due)await write({...p,nextCheckAt:p.at},s);return;}
-   if(!p.due)return;
+   if(!p.due){if(canReuse&&revision===issued)quietUntil=Math.min(p.at,at+quietReadLimitMs);return;}
    log('market.clock.due','缓存市场截止时间已到，按系统时间补查',{markets:p.markets,reason:p.reason});
    // Queue admission is synchronous; a queued refresh has its own unknown-receipt lease.
    return enqueue({markets:p.markets,reason:p.reason,at});

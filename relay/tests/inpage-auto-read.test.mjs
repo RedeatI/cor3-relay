@@ -2,10 +2,10 @@ import test from 'node:test';import assert from 'node:assert/strict';import vm f
 const src=n=>readFileSync(new URL('../extension/'+n,import.meta.url),'utf8');
 function fixture(){
  let scope={accountId:'FREEL_FF000009-0009',documentId:'doc-one'},at=10000,allowed=true,respond=true;
- const data={autoSendMerc:{enabled:false},autoDrone:{enabled:false}},requests=[],writes=[];
+ const data={autoSendMerc:{enabled:false},autoDrone:{enabled:false}},requests=[],writes=[],reads=[];
  const c=vm.createContext({});for(const name of ['network-coordinator.js','job-batch.js','inpage-controls-core.js'])vm.runInContext(src(name),c);
  const network=c.Cor3NetworkCoordinator.create({scope:()=>scope,allowed:()=>allowed,now:()=>at});
- const store={get:async keys=>Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]])),set:async x=>writes.push(x),update:async(...x)=>writes.push(x)};
+ const store={get:async keys=>{reads.push([...keys]);return Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]));},set:async x=>writes.push(x),update:async(...x)=>writes.push(x)};
  const dispatch=async r=>{requests.push(r);if(!respond)return {success:true};at++;
   if(r.action==='requestLoadout'){data.loadoutData={equippedHardware:{},ownedHardware:[],equippedSoftware:[],ownedSoftware:[]};data.loadoutUpdatedAt=at;}
   if(r.action==='requestExpeditions'){data.expeditionsData=[];data.expeditionsDataUpdatedAt=at;}
@@ -17,7 +17,7 @@ function fixture(){
   if(r.action==='refreshAllMarketsSeq'){for(const k of ['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt'])data[k]=at;for(const k of ['marketDataSummaryV1','darkMarketDataSummaryV1','soyuzMarketDataSummaryV1','usolMarketDataSummaryV1'])if(data[k])data[k].nextJobsResetAt=new Date(at+3600000).toISOString();}
   return {success:true};};
  const client=c.Cor3InPageControlsFactory.create({identity:{snapshot:()=>scope},admit:async()=>({allowed:true,snapshot:scope}),allowed:()=>allowed,store,dispatch,enqueue:(type,run)=>network.enqueue(type,run),queue:()=>network.snapshot(),now:()=>at});
- return {client,network,data,requests,writes,scope:()=>scope,advance:ms=>at+=ms,pause:()=>allowed=false,change:()=>scope={accountId:'FREEL_FF00000A-000A',documentId:'doc-two'},noResponse:()=>respond=false};
+ return {client,network,data,requests,writes,reads,scope:()=>scope,advance:ms=>at+=ms,pause:()=>allowed=false,change:()=>scope={accountId:'FREEL_FF00000A-000A',documentId:'doc-two'},noResponse:()=>respond=false};
 }
 async function complete(f,session=1){let status;for(let i=0;i<9;i++){status=await f.client.autoRead(f.scope(),session);if(['complete','partial'].includes(status.phase))return status;}assert.fail('auto read did not settle');}
 test('opening automatically requests missing loadout, expeditions, drone, daily and markets without changing any setting',async()=>{
@@ -32,6 +32,25 @@ test('automatic reads wait behind initial fetch and other active or queued work 
 test('fresh data from initial fetch and rapid reopen are reused without duplicate requests',async()=>{
  const f=fixture();await complete(f);const count=f.requests.length;assert.equal((await complete(f,2)).phase,'complete');assert.equal(f.requests.length,count);
  f.advance(31000);assert.equal((await complete(f,3)).phase,'complete');assert.equal(f.requests.length,count);f.advance(269000);assert.equal((await f.client.autoRead(f.scope(),4)).kind,'loadout');assert.equal(f.requests.length,count+1);
+});
+
+test('read-freshness checks omit UI-only data while the full view continues to read it',async()=>{
+ const f=fixture();
+ await complete(f);
+ f.reads.length=0;
+ assert.equal((await f.client.autoRead(f.scope(),2)).phase,'complete');
+ assert.equal(f.reads.length,1);
+ const freshness=f.reads[0];
+ for(const key of ['automationRunLogs','autoJobsTracker','autoSendMerc','loadoutPresetsV1']){
+  assert.ok(!freshness.includes(key),key);
+ }
+ for(const key of ['loadoutData','loadoutUpdatedAt','loadoutError','expeditionsDataUpdatedAt','marketDataSummaryV1']){
+  assert.ok(freshness.includes(key),key);
+ }
+ await f.client.read(f.scope());
+ const panel=f.reads[1];
+ assert.ok(panel.length>freshness.length);
+ assert.ok(panel.includes('automationRunLogs')&&panel.includes('autoJobsTracker'));
 });
 
 test('a minute-old reopen refreshes expedition and drone data while retaining five-minute loadout and Daily',async()=>{const f=fixture();await complete(f);const before=f.requests.length;f.advance(61000);const result=await complete(f,2);assert.equal(result.phase,'complete');assert.deepEqual(f.requests.slice(before).map(x=>x.action),['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig','requestDroneOptions']);});

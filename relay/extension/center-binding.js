@@ -19,6 +19,7 @@
   const snapshot=()=>binding?Object.freeze({...binding}):null;
   const same=(a,b)=>!!a&&!!b&&['windowId','tabId','accountId','documentId','url','epoch'].every(k=>a[k]===b[k]);
   const isCurrent=b=>!closed&&same(b,binding);
+  const recoveryTarget=()=>binding&&!closed?Object.freeze({...binding,browserDocumentId}):null;
   function revoke(){const old=binding,oldDocumentId=browserDocumentId;binding=null;browserDocumentId=null;epoch++;for(const [k,p]of pending){clearTimer(p.timer);pending.delete(k);p.reject(error('CENTER_BINDING_REVOKED'))}if(old)for(const f of hooks){try{Promise.resolve(f(Object.freeze({...old}))).catch(()=>{})}catch{}}
    // The page may still remember a successful announcement after a transport timeout.
    // Ask only that document's tab to re-announce; binding still requires fresh probes.
@@ -219,6 +220,7 @@
   const attached=(id,info)=>{touchWindow(info.newWindowId);if(binding?.tabId===id)revoke();else checkBoundWindow(info.newWindowId)};
   const detached=(id,info)=>{touchWindow(info.oldWindowId);if(binding?.tabId===id)revoke();else checkBoundWindow(info.oldWindowId)};
   const windowRemoved=id=>{touchWindow(id);if(binding?.windowId===id)revoke()};
+  const replaced=(_addedId,removedId)=>{if(binding?.tabId===removedId)revoke()};
   const activated=({tabId,windowId})=>{
    if(expectedAccount===undefined&&!profile)return;
    checkBoundWindow(windowId);
@@ -226,7 +228,8 @@
   };
   api.runtime.onMessage.addListener(message);api.tabs.onUpdated.addListener(updated);api.tabs.onRemoved.addListener(removed);api.tabs.onCreated?.addListener(created);api.tabs.onAttached?.addListener(attached);api.tabs.onDetached?.addListener(detached);api.windows.onRemoved?.addListener(windowRemoved);
   api.tabs.onActivated?.addListener(activated);
-  return Object.freeze({snapshot,isCurrent,resolve,guard,revoke,admission,matchesTopFrame,onBound(f){boundHooks.add(f);return()=>boundHooks.delete(f)},onRevoke(f){hooks.add(f);return()=>hooks.delete(f)},close(){if(closed)return;closed=true;revoke();api.runtime.onMessage.removeListener(message);api.tabs.onUpdated.removeListener(updated);api.tabs.onRemoved.removeListener(removed);api.tabs.onCreated?.removeListener(created);api.tabs.onAttached?.removeListener(attached);api.tabs.onDetached?.removeListener(detached);api.tabs.onActivated?.removeListener(activated);api.windows.onRemoved?.removeListener(windowRemoved)}});
+  api.tabs.onReplaced?.addListener(replaced);
+  return Object.freeze({snapshot,isCurrent,resolve,guard,revoke,admission,matchesTopFrame,recoveryTarget,onBound(f){boundHooks.add(f);return()=>boundHooks.delete(f)},onRevoke(f){hooks.add(f);return()=>hooks.delete(f)},close(){if(closed)return;closed=true;revoke();api.runtime.onMessage.removeListener(message);api.tabs.onUpdated.removeListener(updated);api.tabs.onRemoved.removeListener(removed);api.tabs.onCreated?.removeListener(created);api.tabs.onAttached?.removeListener(attached);api.tabs.onDetached?.removeListener(detached);api.tabs.onActivated?.removeListener(activated);api.tabs.onReplaced?.removeListener(replaced);api.windows.onRemoved?.removeListener(windowRemoved)}});
  }
  root.Cor3CenterBindingFactory=Object.freeze({create,safeUrl,countActiveJobs});if(root.chrome?.runtime?.onMessage||root.browser?.runtime?.onMessage)root.Cor3CenterBinding=create();
 })(globalThis);

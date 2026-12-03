@@ -1092,7 +1092,9 @@
     try {
       const target = Cor3CenterBinding.snapshot();
       if (target) {
-        await Cor3CenterBinding.guard(target.tabId, () => chrome.tabs.sendMessage(target.tabId, { action: "keepWorkerAlive", centerIdentityDocumentId: target.documentId }, {frameId:0}), target);
+        // Keep the bound worker available using browser metadata. A page probe here
+        // would revoke the binding before the recovery alarm could verify a stall.
+        await (globalThis.browser || chrome).runtime.getPlatformInfo();
       }
     } catch (e) {
       console.log("[COR3 Helper] Keep-alive failed:", e);
@@ -1100,7 +1102,7 @@
     }
   }
   keepWorkerAlive();
-  setInterval(keepWorkerAlive, 3e4);
+  setInterval(keepWorkerAlive, 25e3);
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === "autoFinishAllJobs") {
       runAutoFinishAllBg();

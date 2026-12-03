@@ -39,9 +39,10 @@ function fixture({ failCompletedRemove = false } = {}) {
       onChanged: { addListener(callback) { settingsListeners.push(callback); } },
       get(keys, callback) {
         if (holdCheckRead && Array.isArray(keys) && keys.includes('droneCompleted')) {
-          const resolve = holdCheckRead;
+          const { resolve, snapshot } = holdCheckRead;
           holdCheckRead = null;
-          resolve(() => callback(state));
+          const captured = snapshot ? structuredClone(state) : null;
+          resolve(() => callback(captured ?? state));
           return;
         }
         callback(state);
@@ -81,7 +82,7 @@ function fixture({ failCompletedRemove = false } = {}) {
       holdOptionsWrite = new Promise(resolve => { release = resolve; });
       return release;
     },
-    pauseAutoCheck() { return new Promise(resolve => { holdCheckRead = resolve; }); },
+    pauseAutoCheck(snapshot = false) { return new Promise(resolve => { holdCheckRead = { resolve, snapshot }; }); },
     options: (data) => emit('COR3_WS_DRONE_OPTIONS', { data }),
     advance(ms) {
       const end = now + ms;
@@ -500,9 +501,30 @@ test('completed drone rewards request mail regardless of dispatch and retry read
   await f.emit('COR3_MAIL_CLAIMED',{source:'DRONE_MISSION',sourceId:'reward',assumed:true});
   assert.equal(f.state.droneCompleted.missionId,'reward');
   f.advance(60000);
+  assert.equal(f.count('COR3_CHECK_MAIL'),2);
   f.ctx.checkAutoDrone();
   assert.equal(f.count('COR3_CHECK_MAIL'),2);
   assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
   await f.emit('COR3_MAIL_CLAIMED',{source:'DRONE_MISSION',sourceId:'reward',assumed:false});
   assert.equal(f.state.droneCompleted,undefined);
+  f.advance(120000);
+  assert.equal(f.count('COR3_CHECK_MAIL'),2);
+  assert.equal(f.count('COR3_REQUEST_DRONE_OPTIONS'),0);
+});
+
+test('a completion arriving during an older drone check wakes a reward-only reread',async()=>{
+  const f=fixture();
+  f.state.autoDrone.enabled=false;
+  const paused=f.pauseAutoCheck(true);
+  f.ctx.checkAutoDrone();
+  const release=await paused;
+  await f.emit('COR3_WS_DRONE_COMPLETED',{data:{missionId:'new-reward',loot:[{claimed:false}]}});
+  assert.equal(f.count('COR3_CHECK_MAIL'),0);
+  release();
+  assert.equal(f.count('COR3_CHECK_MAIL'),1);
+  assert.equal(f.sent.find(x=>x.type==='COR3_CHECK_MAIL').sourceId,'new-reward');
+  f.changeSettings({autoClaim:false});
+  f.advance(60000);
+  assert.equal(f.count('COR3_CHECK_MAIL'),1);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
 });

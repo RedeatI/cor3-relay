@@ -8,9 +8,9 @@
   const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
   const valid=t=>t&&t.epoch===epoch&&allowed()&&same(t.scope,scope());
   const info=t=>t?{id:t.id,type:t.type,owner:t.type,priority:t.priority,startedAt:t.startedAt||null,enqueuedAt:t.enqueuedAt}:null;
-  function snapshot(){
+  function snapshot(timedActivity){
    const s=scope(),updatedAt=now();
-   return {accountId:s?.accountId||null,documentId:s?.documentId||null,active:active?.type||null,queued:waiting.map(t=>t.type),running:info(active),waiting:waiting.map(info),lease:active?{owner:active.type,id:active.id,acquiredAt:active.startedAt,expiresAt:active.expiresAt,expired:updatedAt>=active.expiresAt}:null,blocked:active?.fault||(blocked()?'game-busy':null),updatedAt};
+   return {accountId:s?.accountId||null,documentId:s?.documentId||null,active:active?.type||null,queued:waiting.map(t=>t.type),running:info(active),waiting:waiting.map(info),lease:active?{owner:active.type,id:active.id,acquiredAt:active.startedAt,expiresAt:active.expiresAt,expired:updatedAt>=active.expiresAt}:null,blocked:active?.fault||((timedActivity??blocked())?'game-busy':null),updatedAt};
   }
   const changed=()=>{try{onChange(snapshot());}catch{}};
   function release(task){
@@ -27,6 +27,10 @@
    const context=Object.freeze({id:task.id,valid:()=>active===task&&valid(task),finish:()=>finish(task.type,task.id),renew:()=>renew(task.id),onRelease:fn=>{if(active===task)task.onRelease=fn;},fail:code=>{if(active===task){task.fault=code||'operation-failed';changed();}}});
    try{const promise=task.run(context);if(promise?.then)promise.catch(()=>{if(context.valid())context.fail('operation-failed');});}catch{context.fail('operation-failed');}
   }
+  function nextPumpDelay(){
+   if(active)return active.fault?null:Math.max(0,active.expiresAt-now());
+   return waiting.length?1000:null;
+  }
   function enqueue(type,run,priority=priorities[type]??(type.startsWith("manual-market:")?45:25)){
    const s=scope();if(!allowed()||!s?.accountId||!s.documentId)return 'master-paused';
    if(active?.type===type)return 'already-running';if(waiting.some(x=>x.type===type))return 'already-queued';
@@ -37,7 +41,7 @@
   function renew(id){if(!active||active.id!==id||!valid(active)||active.fault||now()>=active.expiresAt)return false;const at=now();active.expiresAt=at+ttlMs;if(at-(active.lastLeaseNoticeAt??active.startedAt)>=ttlMs/2){active.lastLeaseNoticeAt=at;changed();}return true;}
   function keepWaiting(types){waiting=waiting.filter(t=>types.includes(t.type));changed();}
   function cancelQueued(type,id){const at=waiting.findIndex(t=>t.type===type&&t.id===id&&valid(t));if(at<0)return false;waiting.splice(at,1);log('queue.cancelled','取消排队操作',{owner:type});changed();pump();return true;}
-  return Object.freeze({enqueue,finish,renew,cancel,cancelQueued,pump,snapshot,keepWaiting,current:()=>active?{...info(active)}:null});
+  return Object.freeze({enqueue,finish,renew,cancel,cancelQueued,pump,nextPumpDelay,snapshot,keepWaiting,current:()=>active?{...info(active)}:null});
  }
  root.Cor3NetworkCoordinator=Object.freeze({create,priorities});
 })(globalThis);

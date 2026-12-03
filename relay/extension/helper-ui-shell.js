@@ -63,7 +63,7 @@
    box-shadow:0 5px 10px #070e1759
   }
   header{
-   min-height:57px;display:flex;align-items:center;justify-content:space-between;gap:7px;
+   min-height:57px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px;
    padding:8px 11px 7px 13px;touch-action:none;cursor:move;
    background:linear-gradient(124deg,#162e3b,#0d1c27 58%,#14242f)
   }
@@ -73,7 +73,7 @@
    background-size:auto,auto,max(100%,355px) auto;background-position:center,center,center 52%;
    background-repeat:no-repeat;
   }
-  #brand{display:flex;align-items:center;min-width:0;gap:7px}
+  #brand{display:flex;flex-wrap:wrap;align-items:center;min-width:0;gap:3px 7px}
   #brand::before{
    content:'';flex:0 0 18px;height:18px;border-radius:6px;border:1px solid #577d8c;
    background:radial-gradient(circle,#b6e7eb 0 2px,#488190 2.4px 3.3px,transparent 3.8px),
@@ -82,7 +82,7 @@
   }
   #brand strong{
    font:680 15px/1.2 system-ui,sans-serif;color:#f4fbff;letter-spacing:-.025em;
-   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+   min-width:0;overflow-wrap:anywhere;
    text-shadow:0 1px 6px #051018;
   }
   #version{
@@ -127,7 +127,7 @@
   #window[data-narrow=true] #tabOperationsShort{display:inline}
   #window[data-narrow=true] nav{margin-inline:6px}
   #window[data-narrow=true] header{padding-inline:7px;gap:4px}
-  #window[data-narrow=true] #brand{gap:4px}
+  #window[data-narrow=true] #brand{column-gap:4px}
   #window[data-narrow=true] #brand::before{display:none}
   #window[data-short=true]{scroll-padding-block-start:71px}
   #window[data-short=true] #panelChrome{padding-bottom:4px}
@@ -157,11 +157,13 @@
     <button type="button" role="tab" id="tabStatus" data-tab="status" data-i18n-key="c3.tabs.status" data-i18n-title-key="c3.tabs.status" data-i18n-aria-label-key="c3.tabs.status" aria-controls="status">状态</button>
    </nav>
   </div><div class="body" id="controls" role="tabpanel" aria-labelledby="tabTasks"><slot name="controls"></slot></div><div class="body" id="status" role="tabpanel" aria-labelledby="tabStatus"><slot name="status"></slot></div></section>`;
-  doc.body.append(host);const panel=shadow.getElementById('window'),launcher=shadow.getElementById('launcher'),opened=new Set(),closed=new Set();launcher.setAttribute('data-language-raw','');launcher.style.padding='0 3px';launcher.style.whiteSpace='nowrap';launcher.style.overflow='hidden';launcher.style.textOverflow='ellipsis';
+  doc.body.append(host);const panel=shadow.getElementById('window'),launcher=shadow.getElementById('launcher'),opened=new Set(),closed=new Set();
+  const mounted=new Set();
+  launcher.setAttribute('data-language-raw','');launcher.style.padding='0 3px';launcher.style.whiteSpace='nowrap';launcher.style.overflow='hidden';launcher.style.textOverflow='ellipsis';
   let selected='tasks',anchor=restorePosition(null,viewport(win)),point=anchorPoint(anchor,viewport(win)),drag=null,suppressClick=false,savedTimer,wasBusy=false,positionTouched=false,layoutFrame=null,busyFrame=null;
   root.Cor3UiLanguage?.observe?.(shadow);
   const manifest=runtime?.getManifest?.();
-  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.4.0';
+  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.4.3';
   function styles(node,values){for(const [key,value]of Object.entries(values))if(node.style[key]!==value)node.style[key]=value;}
   function place(){
    const view=viewport(win),desired=drag?point:anchorPoint(anchor,view),bounds=layout({...view,...desired});
@@ -204,7 +206,14 @@
    for(const button of tabs){const active=button.dataset.tab===next;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}
    for(const fn of opened)fn(next);
    if(previous!==next)panel.scrollTop=0;
-   if(!wasOpen){if(!panel.hidden)gameObserver?.observe(doc.body,{childList:true,subtree:true});place();return;}
+   if(!wasOpen){
+    if(!panel.hidden){
+     gameObserver?.observe(doc.body,{childList:true,subtree:true});
+     observer?.observe(panel);
+     for(const node of mounted)observer?.observe(node);
+    }
+    place();return;
+   }
    const content=next==='status'?status:controls;
    if(pageMotion?.matches)pageTransition=content.animate?.(
     [{opacity:.65,transform:'translateY(3px)'},{opacity:1,transform:'none'}],
@@ -216,6 +225,9 @@
    if(panel.hidden)return;
    stopPageTransition();
    gameObserver?.disconnect();
+   observer?.disconnect();
+   if(layoutFrame!==null)win.cancelAnimationFrame?.(layoutFrame);
+   layoutFrame=null;
    if(busyFrame!==null)win.cancelAnimationFrame?.(busyFrame);
    busyFrame=null;
    panel.inert=true;
@@ -282,7 +294,7 @@
   const outside=e=>{if(!panel.hidden&&!e.composedPath().includes(host))close();};const key=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!panel.hidden&&e.composedPath().includes(host)){e.preventDefault?.();closeAndRestoreFocus();}};
   const resized=()=>{drag=null;place();};
   doc.addEventListener('pointerdown',outside,true);doc.addEventListener('click',outside,true);doc.addEventListener('keydown',key);win.addEventListener('resize',resized);win.addEventListener('pageshow',resized);win.visualViewport?.addEventListener('resize',resized);win.visualViewport?.addEventListener('scroll',resized);
-  const observer=typeof root.ResizeObserver==='function'?new root.ResizeObserver(schedulePlace):null;observer?.observe(panel);
+  const observer=typeof root.ResizeObserver==='function'?new root.ResizeObserver(()=>{if(!panel.hidden)schedulePlace();}):null;
   function checkGameBusy(){
    busyFrame=null;
    if(panel.hidden)return;
@@ -308,9 +320,9 @@
   function setTaskStatus(batch,known=false){lastBatch=batch||null;lastTaskStatusKnown=known;const phases={queued:'排队','waiting-minigame':'等待',refreshing:'读取',starting:'准备','waiting-ack':'确认',running:'执行',finishing:'核对',reconnecting:'核对',cancelling:'停止',complete:'结束',cancelled:'停止',blocked:'待查',unconfirmed:'待查'},english={queued:'Wait','waiting-minigame':'Wait',refreshing:'Read',starting:'Prep','waiting-ack':'Sync',running:'Run',finishing:'Sync',reconnecting:'Sync',cancelling:'Stop',complete:'Done',cancelled:'Stop',blocked:'Info',unconfirmed:'Info'},full={queued:'Queued','waiting-minigame':'Waiting for puzzle',refreshing:'Reading',starting:'Preparing','waiting-ack':'Waiting for confirmation',running:'Running',finishing:'Verifying',reconnecting:'Reconnecting',cancelling:'Stopping',complete:'Complete',cancelled:'Stopped',blocked:'Needs review',unconfirmed:'Unconfirmed'};
    const language=root.Cor3UiLanguage;
    const chinese=(language?.locale?.()?.id||language?.get?.())==='zh';
-   const phase=Object.hasOwn(phases,batch?.phase)?batch.phase:'unconfirmed';
+    const phase=batch?.executorActive?'running':Object.hasOwn(phases,batch?.phase)?batch.phase:'unconfirmed';
    const short=copy('c3.launcher.phase.'+phase,(chinese?phases:english)[phase]);
-   const progress=batch?.phase==='running'&&batch.total;
+    const progress=phase==='running'&&batch?.total;
    const processed=batch?.processed??batch?.done??0;
    const text=progress?processed+'/'+batch.total:batch?short||'C3':'C3';
    const caption=progress?'progress':text==='C3'?'brand':'phase';
@@ -326,7 +338,7 @@
     ?copy('c3.launcher.status-progress',chinese?'COR3 Relay：'+phaseName+'，已处理 '+processed+' / '+batch.total:'COR3 Relay: '+phaseName+', processed '+processed+' / '+batch.total,{phase:phaseName,processed,total:batch.total})
     :copy('c3.launcher.status',chinese?'COR3 Relay：'+phaseName:'COR3 Relay: '+phaseName,{phase:phaseName});
    if(launcher.getAttribute('aria-label')!==label)launcher.setAttribute('aria-label',label);if(launcher.title!==label)launcher.title=label;
-   for(const [key,value]of Object.entries({phase:batch?.phase||(known?'idle':'unconfirmed'),processed:batch?.processed??0,total:batch?.total??0,observedAt:batch?.observedAt||''}))if(launcher.dataset[key]!==String(value))launcher.dataset[key]=String(value);
+    for(const [key,value]of Object.entries({phase:batch?.executorActive?'running':batch?.phase||(known?'idle':'unconfirmed'),processed:batch?.processed??0,total:batch?.total??0,observedAt:batch?.observedAt||''}))if(launcher.dataset[key]!==String(value))launcher.dataset[key]=String(value);
   }
   function setQueueStatus(status){
    const queue=status?.queue;
@@ -337,7 +349,12 @@
   relabel();
   setTaskStatus(null);
   setQueueStatus(null);
-  return Object.freeze({setTaskStatus,setQueueStatus,host,mount(name,node){node.slot=name;host.append(node);root.Cor3UiLanguage?.observe?.(node.shadowRoot||node);observer?.observe(node);place();},onOpen:fn=>{opened.add(fn);if(!panel.hidden)fn(selected);},onClose:fn=>closed.add(fn),show,close,tab:()=>selected,isOpen:()=>!panel.hidden});
+  return Object.freeze({setTaskStatus,setQueueStatus,host,mount(name,node){
+   node.slot=name;
+   host.append(node);mounted.add(node);
+   root.Cor3UiLanguage?.observe?.(node.shadowRoot||node);
+   if(!panel.hidden){observer?.observe(node);schedulePlace();}
+  },onOpen:fn=>{opened.add(fn);if(!panel.hidden)fn(selected);},onClose:fn=>closed.add(fn),show,close,tab:()=>selected,isOpen:()=>!panel.hidden});
  }
  root.Cor3HelperUiFactory=Object.freeze({create,layout,viewport,anchorPoint,anchorFor,restorePosition});if(root.window?.top===root.window&&!root.Cor3HelperUi)root.Cor3HelperUi=create();
 })(globalThis);

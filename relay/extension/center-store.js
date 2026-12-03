@@ -332,17 +332,36 @@
   else{++revision;reads.clear();p=invoke(op,value);}
   p.catch(()=>{});if(typeof callback==='function')p.then(callback,()=>callback(op==='get'?{}:undefined)).catch(()=>{});return p;
  }
- // Most subscribers only inspect settings. Clone the large rolling log only for readers.
- function subscriberChanges(mapped){
-  if(!Object.hasOwn(mapped,'cor3_console_logs'))return copy(mapped);
-  const {cor3_console_logs:history,...other}=mapped;
-  const view=copy(other);
-  Object.defineProperty(view,'cor3_console_logs',{enumerable:true,configurable:true,get(){
-   const value={oldValue:redactConsoleRows(history?.oldValue),newValue:redactConsoleRows(history?.newValue)};
-   Object.defineProperty(view,'cor3_console_logs',{enumerable:true,configurable:true,writable:true,value});
-   return value;
-  },set(value){Object.defineProperty(view,'cor3_console_logs',{enumerable:true,configurable:true,writable:true,value});}});
-  return view;
+ function changeViews(mapped){
+  const immediate={},deferred=[];
+  for(const [key,change] of Object.entries(mapped)){
+   if(!marketKeys.includes(key)&&key!==consoleKey&&key!==errorKey){
+    immediate[key]=solverStatusKeys.has(key)
+     ?Object.fromEntries(Object.entries(change).map(([name,value])=>[name,scrubStored(key,value)])):change;
+    continue;
+   }
+   // Retain the key's order without cloning its large value for listeners that ignore it.
+   immediate[key]=null;
+   let clean;
+   deferred.push([key,()=>{
+    if(key===consoleKey){
+     clean??={oldValue:redactConsoleRows(change?.oldValue),newValue:redactConsoleRows(change?.newValue)};
+     return {oldValue:copy(clean.oldValue),newValue:copy(clean.newValue)};
+    }
+    if(key===errorKey)clean??=Object.fromEntries(Object.entries(change).map(([name,value])=>[name,scrubStored(key,value)]));
+    return copy(key===errorKey?clean:change);
+   }]);
+  }
+  return ()=>{
+   const view=copy(immediate);
+   for(const [key,read] of deferred){
+    const replace=value=>Object.defineProperty(view,key,{enumerable:true,configurable:true,writable:true,value});
+    Object.defineProperty(view,key,{enumerable:true,configurable:true,get(){
+     const value=read();replace(value);return value;
+    },set:replace});
+   }
+   return view;
+  };
  }
  // Share only an outstanding event proof for this context. Never cache an authorization result.
  let eventProof=null;
@@ -362,10 +381,9 @@
   const stamp=context();let mapped={};
   try{const scope=await proveEventScope(stamp);if(stamp!==context())return;const prefix='center:'+scope.accountId+':';for(const[k,v]of Object.entries(changes))if(k.startsWith(prefix)){const localKey=k.slice(prefix.length);if(!scope.child||childReadable.has(localKey))mapped[localKey]=v;}else if(k===helper&&!scope.child)mapped[k]=v;}
   catch{if(stamp!==context())return;if(changes[helper])mapped[helper]=changes[helper];}
-  for(const [key,change] of Object.entries(mapped)){
-   if(key===errorKey||solverStatusKeys.has(key))mapped[key]=Object.fromEntries(Object.entries(change).map(([k,v])=>[k,scrubStored(key,v)]));
-  }
-  if(!Object.keys(mapped).length)return;for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(mapped),'local');}catch{}
+  if(!Object.keys(mapped).length)return;
+  const subscriberChanges=changeViews(mapped);
+  for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(),'local');}catch{}
  });
  root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:()=>call('reconcileJobs'),onChanged:events});
 })(globalThis);

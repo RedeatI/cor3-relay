@@ -270,10 +270,13 @@ function create({
             messages: prior?.messages ?? new Set(),
         });
         completeSources();
-        if (
-            !watches.get(sourceId)?.complete &&
-            !mail?.messages.some((m) => sourceOf(m)?.sourceId === sourceId && m.status === 'PENDING')
-        )
+        const hasAvailableMail = mail?.messages.some((message) => {
+            if (message.status !== 'PENDING' || blocked.has(message.id) || claimed.has(message.id)) return false;
+            const info = sourceOf(message);
+            return info?.source === source && info.sourceId === sourceId;
+        });
+        // A blocked PENDING snapshot must not suppress the read that verifies a later native claim.
+        if (!watches.get(sourceId)?.complete && !hasAvailableMail)
             requestMail();
         wake();
     }

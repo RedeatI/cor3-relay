@@ -68,7 +68,22 @@
  }
  function create({scope=()=>null,now=()=>Date.now(),sink=()=>{}}={}){
   let key=null,entries=[],pending=null,flight=null;const stats={accepted:0,persisted:0,coalesced:0,discarded:0};
-  function drain(){if(flight)return flight;const run=async()=>{while(pending){const payload=pending;pending=null;const s=scope();if(s?.accountId!==payload.accountId||s.documentId!==payload.documentId){++stats.discarded;continue;}try{await sink(payload);++stats.persisted;}catch{++stats.discarded;}}};flight=Promise.resolve().then(run).finally(()=>{flight=null;if(pending)void drain();});flight.catch(()=>{});return flight;}
+  const copyRows=rows=>rows.map(row=>({...row}));
+  function drain(){
+   if(flight)return flight;
+   const run=async()=>{
+    while(pending){
+     const batch=pending;pending=null;
+     const current=scope();
+     if(current?.accountId!==batch.accountId||current.documentId!==batch.documentId){++stats.discarded;continue;}
+     try{await sink({...batch,entries:copyRows(batch.entries)});++stats.persisted;}
+     catch{++stats.discarded;}
+    }
+   };
+   flight=Promise.resolve().then(run).finally(()=>{flight=null;if(pending)void drain();});
+   flight.catch(()=>{});
+   return flight;
+  }
   function log(code,message='',data=null,level='info'){
    const current=scope();if(!current?.documentId||!current?.accountId)return;
    const nextKey=current.accountId+':'+current.documentId;if(nextKey!==key){key=nextKey;entries=[];}
@@ -77,12 +92,19 @@
    const encoded=JSON.stringify(scrubbed);
    const safeData=encoded?.length>8192?'[Truncated]':scrubbed;
    if(previous?.code===code&&previous.level===safeLevel&&previous.message===safeMessage&&at>=previous.at&&at-previous.at<1000&&JSON.stringify(previous.data)===JSON.stringify(safeData))return;
-   entries=entries.filter(x=>x.at<=at&&x.at>at-8*3600000).slice(-119);
+   // Timestamps are ordered. Remove any future suffix first in case the system clock moved back.
+   while(entries.length&&!(entries.at(-1).at<=at))entries.pop();
+   const cutoff=at-8*3600000;
+   let expired=0;
+   while(expired<entries.length&&entries[expired].at<=cutoff)expired++;
+   const trim=Math.max(expired,entries.length-119);
+   if(trim>0)entries.splice(0,trim);
    entries.push({at,code,level:safeLevel,message:safeMessage,data:safeData});++stats.accepted;
-   const payload={accountId:current.accountId,documentId:current.documentId,entries:entries.map(x=>({...x}))};
-   if(pending)++stats.coalesced;pending=payload;void drain();
+   if(pending)++stats.coalesced;
+   // Capture this document's list by reference. Only a publication needs its own snapshot.
+   pending={accountId:current.accountId,documentId:current.documentId,entries};void drain();
   }
-  function snapshot(){const current=scope();return current?.accountId&&current?.documentId&&current.accountId+':'+current.documentId===key?entries.map(x=>({...x})):[];}
+  function snapshot(){const current=scope();return current?.accountId&&current?.documentId&&current.accountId+':'+current.documentId===key?copyRows(entries):[];}
   return Object.freeze({log,flush:async()=>{while(flight||pending){if(!flight)drain();await flight;}},snapshot,stats:()=>({...stats})});
  }
  root.Cor3RunLog=Object.freeze({text,redact,diagnosticMessage,diagnosticRows,errorRows,create});

@@ -78,6 +78,26 @@ test('preserves explicit claim off and drone pause',async()=>{
     }
 });
 
+test('an old pending snapshot cannot block a later read that verifies a native drone claim',async()=>{
+    const h=harness(),message=pending();
+    h.mailbox.watch('DRONE_MISSION','mission');
+    h.mail(message);
+    await h.flush(60000);
+    assert.equal(h.of('COR3_MAIL_CLAIM_ALL').length,1);
+    const reads=h.of('COR3_REQUEST_EXPEDITION_MAIL').length;
+    h.mailbox.watch('DRONE_MISSION','mission');
+    assert.equal(h.of('COR3_REQUEST_EXPEDITION_MAIL').length,reads+1);
+    h.mail(message);
+    await h.flush(1000);
+    assert.equal(h.of('COR3_MAIL_CLAIM_ALL').length,1);
+    assert.equal(h.of('COR3_MAIL_CLAIMED').length,0);
+    h.mail({...message,status:'CLAIMED'});
+    await h.flush(1000);
+    assert.equal(h.of('COR3_MAIL_CLAIMED').length,1);
+    assert.equal(h.of('COR3_MAIL_CLAIMED')[0].sourceId,'mission');
+    assert.equal(h.of('COR3_SELL_ITEM').length,0);
+});
+
 test('capacity waits with sale disabled, then claims when the user frees a slot',async()=>{
     const h=harness();
     h.stash([stock]);h.mail(pending());await h.flush(700);

@@ -64,6 +64,21 @@ boundary. A configure or endpoint timeout with explicit proof that dispatch
 was never sent can schedule one earlier complete-list check per normal
 interval. Recovery keeps the spending hold until the current list is verified.
 
+## Background page recovery
+
+The service worker also watches the already bound background game document
+through an adaptive alarm. A verified hidden, idle reading arms a port to the
+same browser document. Where native document metadata is unavailable, the
+port targets the verified tab's top frame and requires the existing Relay
+account and document proof on that connection. Two separated messaging
+timeouts can trigger one tab
+reload with fresh idle evidence, unchanged binding, and a final check of
+browser activity, account settings, and recorded operations. Browser tab
+discarding, active work, and document unload invalidate the evidence. The
+worker uses browser metadata for its own keepalive; it does not send game
+requests. A reload attempt is recorded before it is issued to avoid repeating
+it after an uncertain result.
+
 ## Daily run ownership
 
 The account store serializes Daily lock acquisition, release and schedule

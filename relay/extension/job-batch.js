@@ -4,6 +4,7 @@
  const markets=Object.freeze({home:{id:'019d3ea4-85bd-7389-904d-8f7c85841134',key:'marketData',at:'marketDataUpdatedAt'},dark:{id:'019d3ea4-85bd-7389-904d-908ba9194aa0',key:'darkMarketData',at:'darkMarketDataUpdatedAt'},soyuz:{id:'019da731-2db5-7d76-9447-1ea3b9b78001',key:'soyuzMarketData',at:'soyuzMarketDataUpdatedAt'},usol:{id:'019e4065-6ae8-760d-8724-58ab4f2cf7d7',key:'usolMarketData',at:'usolMarketDataUpdatedAt'}});
  const keys=Object.freeze([...Object.values(markets).flatMap(m=>[m.key,m.at]),'marketReadProofs','_allMarketsRefreshed','autoJobsRunning','autoJobsTracker','autoJobsCompletedResults','autoFinishAllJobsEnabled','autoFinishAllJobTypes','autoJobsLockedJobs','autoRunMarketJobsEnabled']);
  const monitorKeys=Object.freeze(['autoJobsRunning','autoJobsTracker','autoJobsTrackerUpdatedAt']);
+ const readTimeoutDelays=[1000,2000,4000];
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
  const error=code=>Object.assign(Error(code),{code});
  const resolveTypes=value=>Array.isArray(value)?types.filter(x=>value.includes(x)):[...types];
@@ -56,17 +57,42 @@
   jobs.sort((a,b)=>(a.serverName==='None'?0:1)-(b.serverName==='None'?0:1)||types.indexOf(a.type)-types.indexOf(b.type));
   return {jobs,freshMarkets};
  }
- function create({check,read,send,queue,receipt=()=>root.Cor3NetworkRuntime?.batchReceipt(),busy=()=>false,now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),refreshMs=90000,startMs=30000}={}){
+ function create({check,read,send,queue,receipt=()=>root.Cor3NetworkRuntime?.batchReceipt(),canObserve=()=>false,busy=()=>false,now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),refreshMs=90000,startMs=30000}={}){
   let active=null,serial=0,state=null,admitting=false;const listeners=new Set();
   const update=(ctx,patch)=>{if(active===ctx&&state?.id===ctx.id){state={...state,...patch,observedAt:now()};publish();}};
   const net=scope=>{const q=queue();if(!q||!same(q,scope))throw error('PAGE_QUEUE_UNREAD');return q;};
   const proof=ctx=>{const r=receipt();return r?.id===ctx.id&&same(r.scope,ctx.scope)?r:null;};
   const idle=scope=>{const q=net(scope);return !q.active&&!q.queued?.length&&!q.blocked&&!busy();};
-  const snapshot=scope=>same(state?.scope,scope)?{...state,scope:{...state.scope},ready:['complete','cancelled'].includes(state.phase)&&idle(scope),...(state.summary?{summary:{...state.summary}}:{})}:null;
+  function snapshot(scope){
+   if(!same(state?.scope,scope))return null;
+   const view={...state,scope:{...state.scope},ready:['complete','cancelled'].includes(state.phase)&&idle(scope),...(state.summary?{summary:{...state.summary}}:{})};
+   if(!['reconnecting','blocked','unconfirmed'].includes(state.phase))return view;
+   const live=queue(),current=receipt();
+   if(same(live,scope)&&same(current?.scope,scope)&&current.id===state.id&&live.active==='auto-jobs'&&
+    Number.isFinite(current.execution?.acceptedAt)&&current.execution.ticket===live.running?.id)view.executorActive=true;
+   return view;
+  }
   function publish(){if(!state)return;let payload;try{payload={scope:{...state.scope},batch:snapshot(state.scope),queue:queue()};}catch{payload={scope:{...state.scope},batch:{...state,ready:false},queue:null};}for(const fn of listeners)try{fn(JSON.parse(JSON.stringify(payload)));}catch{}}
   const transient=e=>['PAGE_BINDING_UNAVAILABLE','PAGE_ACCOUNT_UNAVAILABLE','CENTER_STORE_UNAVAILABLE'].includes(e.code||e.message);
   async function confirmed(ctx){let phase=null;while(active===ctx){try{await check(ctx.scope);if(phase)update(ctx,{phase,code:null});return;}catch(e){if(!transient(e))throw e;if(!phase)phase=state.phase;update(ctx,{phase:'reconnecting',code:e.code||e.message});await sleep(750);}}throw error('PAGE_CHANGED');}
-  async function dataFor(ctx,readKeys=keys){while(active===ctx){await confirmed(ctx);try{const data=await read(readKeys);await confirmed(ctx);return data;}catch(e){if(!transient(e))throw e;update(ctx,{phase:'reconnecting',code:e.code||e.message});await sleep(750);}}throw error('PAGE_CHANGED');}
+  async function dataFor(ctx,readKeys=keys){
+   let timeouts=0;
+   while(active===ctx){
+    await confirmed(ctx);
+    try{
+     const data=await read(readKeys);
+     await confirmed(ctx);
+     return data;
+    }catch(e){
+     const code=e.code||e.message;
+     const delay=code==='CENTER_STORE_TIMEOUT'?readTimeoutDelays[timeouts++]:transient(e)?750:undefined;
+     if(delay===undefined)throw e;
+     update(ctx,{phase:'reconnecting',code});
+     await sleep(delay);
+    }
+   }
+   throw error('PAGE_CHANGED');
+  }
   function finish(ctx,phase,patch={}){update(ctx,{phase,finishedAt:now(),waitingFor:null,...patch});if(active===ctx)active=null;}
   function waiting(ctx,q){update(ctx,{phase:ctx.cancel?'cancelling':'queued',waitingFor:q.blocked||q.active||'queue'});}
   async function once(ctx,action,extra){await confirmed(ctx);if(ctx.cancel&&action!=='cancelJobBatch')return {cancelled:true};try{return await send(action,ctx.scope,{...extra,batchId:ctx.id});}catch(e){
@@ -111,14 +137,26 @@
    // Stop can arrive during command acknowledgement; cancel only this batch's ticket.
    if(ctx.cancel)await once(ctx,'cancelJobBatch',{});
    const ids=new Set(selected.jobs.map(x=>x.jobId));let observed=false,settlingAt=null;
-   while(active===ctx){data=await dataFor(ctx,monitorKeys);const q=net(scope),r=proof(ctx),execution=r?.execution;
+   while(active===ctx){
+    let q=queue(),execution=proof(ctx)?.execution;
+    // The current executor's tracker is received in this document before persistence.
+    // Only its accepted, still-owned ticket can replace a status read.
+    const liveTracker=same(q,scope)&&q.active==='auto-jobs'&&q.running?.id===accepted.networkTicket&&
+     execution?.ticket===accepted.networkTicket&&execution.acceptedAt&&Array.isArray(execution.tracker)&&canObserve(scope);
+    if(liveTracker)data=null;
+    else{
+     data=await dataFor(ctx,monitorKeys);
+     q=net(scope);
+     execution=proof(ctx)?.execution;
+    }
     if(!execution||execution.ticket!==accepted.networkTicket)throw error('PAGE_JOB_START_UNCONFIRMED');
-    const rows=[...new Map((execution.tracker||data.autoJobsTracker||[]).filter(x=>ids.has(x?.jobId)).map(x=>[x.jobId,x])).values()],done=rows.filter(x=>x.status==='done').length,processed=rows.filter(x=>finalResults.has(x.status)).length;
+    const rows=[...new Map((execution.tracker||data?.autoJobsTracker||[]).filter(x=>ids.has(x?.jobId)).map(x=>[x.jobId,x])).values()],done=rows.filter(x=>x.status==='done').length,processed=rows.filter(x=>finalResults.has(x.status)).length;
     if(execution.startedAt||execution.finishedAt)observed=true;
     if(!observed&&!execution.cancelled&&!q.waiting?.some(t=>t.id===execution.ticket&&t.type==='auto-jobs'))throw error('PAGE_JOB_START_UNCONFIRMED');
     const ownActive=q.running?.id===execution.ticket&&q.active==='auto-jobs';
-    const slowAck=ownActive&&!execution.acceptedAt&&!data.autoJobsRunning&&now()-(execution.dispatchedAt||execution.startedAt)>startMs;
-    update(ctx,{phase:ctx.cancel?'cancelling':execution.waitingFor==='minigame'?'waiting-minigame':!observed?'queued':slowAck?'waiting-ack':data.autoJobsRunning||ownActive?'running':'finishing',leaseExpired:ownActive&&q.blocked==='lease-expired',done,processed,results:rows.map(x=>({jobId:x.jobId,name:x.name||x.type||'',serverName:x.serverName||'',status:x.status,error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''})),current:observed?rows.find(x=>x.status==='running')?.name||null:null,waitingFor:observed?null:q.blocked||q.active||'queue'});
+    const running=!!data?.autoJobsRunning;
+    const slowAck=ownActive&&!execution.acceptedAt&&!running&&now()-(execution.dispatchedAt||execution.startedAt)>startMs;
+    update(ctx,{phase:ctx.cancel?'cancelling':execution.waitingFor==='minigame'?'waiting-minigame':!observed?'queued':slowAck?'waiting-ack':running||ownActive?'running':'finishing',leaseExpired:ownActive&&q.blocked==='lease-expired',done,processed,results:rows.map(x=>({jobId:x.jobId,name:x.name||x.type||'',serverName:x.serverName||'',status:x.status,error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''})),current:observed?rows.find(x=>x.status==='running')?.name||null:null,waitingFor:observed?null:q.blocked||q.active||'queue'});
     if(execution.error){update(ctx,{reason:execution.reason});throw error(execution.error);}
     if(execution.cancelled||execution.finishedAt){
      if(ownActive){await sleep(500);continue;}
@@ -126,7 +164,7 @@
      if(!ctx.cancel&&terminal.length!==ids.size){if(settlingAt===null)settlingAt=now();if(now()-settlingAt<5000){update(ctx,{phase:'finishing'});await sleep(500);continue;}}
      finish(ctx,ctx.cancel?'cancelled':terminal.length===ids.size?'complete':'unconfirmed',{summary:{done,failed:rows.filter(x=>x.status==='failed').length,skipped:rows.filter(x=>['skipped','bugged'].includes(x.status)).length}});return;
     }
-    if(execution.startedAt&&!data.autoJobsRunning&&!ownActive&&now()-execution.startedAt>startMs)throw error('PAGE_JOB_START_UNCONFIRMED');
+    if(execution.startedAt&&!running&&!ownActive&&now()-execution.startedAt>startMs)throw error('PAGE_JOB_START_UNCONFIRMED');
     await sleep(1000);
    }
   }

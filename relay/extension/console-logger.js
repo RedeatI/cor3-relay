@@ -251,14 +251,15 @@
     function intercept(level, origFn) {
         return function () {
             try { origFn.apply(console, arguments); } catch (e) { /* DOMException from invalidated context */ }
+            var scope = logScope();
+            if (scope !== _scope) { _writeQueue.length = 0; _scope = scope; }
+            if (!scope && source !== 'content') return;
             var entry = {
                 timestamp: new Date().toISOString(),
                 level: level,
                 source: source,
                 args: stringifyArgs(arguments)
             };
-            var scope = logScope();
-            if (scope !== _scope) { _writeQueue.length = 0; _scope = scope; }
             if (scope) { addPending(_writeQueue, entry); scheduleFlush(); }
             // Also persist to IndexedDB for DevTools panel / copy
             // Only content scripts run on cor3.gg origin (same IndexedDB as the page)

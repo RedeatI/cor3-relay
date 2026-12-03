@@ -30,7 +30,8 @@
   const amount=Number(value);
   return Number.isFinite(amount)&&amount>=0?amount:null;
  }
- function mercList(raw){if(!Array.isArray(raw)&&!Array.isArray(raw?.mercenaries))return null;const list=Array.isArray(raw)?raw:raw.mercenaries;return [...new Map([...list,...(Array.isArray(raw?.eliteSlots)?raw.eliteSlots.map(x=>x?.mercenary):[])].filter(x=>x?.id).map(x=>[x.id,x])).values()];}
+ const hasMercList=raw=>Array.isArray(raw)||Array.isArray(raw?.mercenaries);
+ function mercList(raw){if(!hasMercList(raw))return null;const list=Array.isArray(raw)?raw:raw.mercenaries;return [...new Map([...list,...(Array.isArray(raw?.eliteSlots)?raw.eliteSlots.map(x=>x?.mercenary):[])].filter(x=>x?.id).map(x=>[x.id,x])).values()];}
  function items(data,kind){
   if(kind==='hardware'){const installed=Object.entries(data?.equippedHardware||{}).filter(([,item])=>item?.id).map(([slot,item])=>({...item,category:item.category||slot.toUpperCase()})),all=[...installed,...(Array.isArray(data?.ownedHardware)?data.ownedHardware:[])],unique=new Map();for(const item of all)if(item?.id&&!unique.has(item.id))unique.set(item.id,item);return [...unique.values()];}
   const installed=identifiedRows(data?.equippedSoftware),owned=identifiedRows(data?.ownedSoftware),ids=new Set(installed.map(x=>x.id));
@@ -57,7 +58,7 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.0',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.3',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
   let cachedScope=null,equipmentView=null,cacheReadSequence=0;
   const heavyFields=Object.freeze({
@@ -71,7 +72,12 @@
    dailyOpsData:'dailyOpsUpdatedAt',
    expeditionsData:'expeditionsDataUpdatedAt',
   });
-  const heavyKeys=Object.keys(heavyFields),lightKeys=KEYS.filter(k=>!Object.hasOwn(heavyFields,k));
+  const freshnessKeys={loadout:['loadoutUpdatedAt'],expeditions:['expeditionsDataUpdatedAt'],drone:['droneDataUpdatedAt'],daily:['dailyOpsUpdatedAt'],markets:['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt']};
+  const autoKeys=['loadoutData','loadoutError','expeditionsData','mercenariesData','usolMercenariesData','expeditionConfigData',
+   'mercenariesUpdatedAt','usolMercenariesUpdatedAt','droneData','dailyOpsData',...Object.values(freshnessKeys).flat(),
+   ...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')];
+  const fieldGroups=keys=>({keys,heavy:keys.filter(k=>Object.hasOwn(heavyFields,k)),light:keys.filter(k=>!Object.hasOwn(heavyFields,k))});
+  const panelFields=fieldGroups(KEYS),freshnessFields=fieldGroups(autoKeys);
   const cachedFields=new Map(),revisions=new Map();
   const loadoutObservation=Symbol('loadout-observation');
   const revision=key=>revisions.get(key)||0;
@@ -83,24 +89,25 @@
     cachedFields.delete(key);
    }
   });
-  async function viewData(scope,serial){
+  async function viewData(scope,serial,fields=panelFields){
+   const {keys,heavy,light}=fields;
    const get=async keys=>{
     const data=await store.get(keys);
     if(!same(identity.snapshot(),scope))throw error('PAGE_CHANGED');
     if(serial!==undefined&&serial!==readSequence)throw error('PAGE_READ_SUPERSEDED');
     return data;
    };
-   if(!canObserve)return get(KEYS);
+   if(!canObserve)return get(keys);
    if(!same(cachedScope,scope)){
     cachedScope=scope;
     cachedFields.clear();
     equipmentView=null;
    }
    const cacheSerial=++cacheReadSequence,initial=new Map(cachedFields);
-   const observed=new Map(heavyKeys.map(key=>[key,revision(key)]));
-   const missing=new Set(heavyKeys.filter(key=>!initial.has(key)));
-   const data=await get([...lightKeys,...missing]);
-   const reread=new Set(heavyKeys.filter(key=>{
+   const observed=new Map(heavy.map(key=>[key,revision(key)]));
+   const missing=new Set(heavy.filter(key=>!initial.has(key)));
+   const data=await get([...light,...missing]);
+   const reread=new Set(heavy.filter(key=>{
     if(revision(key)!==observed.get(key))return true;
     if(missing.has(key))return false;
     const stamp=heavyFields[key];
@@ -115,7 +122,7 @@
      if(Object.hasOwn(values,key))data[key]=values[key];
     }
    }
-   for(const key of heavyKeys){
+   for(const key of heavy){
     const stamp=heavyFields[key]?data[heavyFields[key]]:undefined;
     const cached=initial.get(key);
     if(!missing.has(key)&&!reread.has(key)&&cached&&observed.get(key)===revision(key)){
@@ -131,18 +138,19 @@
    return data;
   }
   const autoAttempts=new Map(),autoKinds=['loadout','expeditions','drone','daily','markets'];
-  const jobBatch=root.Cor3JobBatchFactory?.create({check:s=>check(s,true),read:k=>store.get(k),send,queue,now,sleep,busy:()=>root.Cor3PageBusy?.()===true});
+  const jobBatch=root.Cor3JobBatchFactory?.create({check:s=>check(s,true),read:k=>store.get(k),send,queue,now,sleep,
+   canObserve:scope=>same(identity?.snapshot(),scope)&&identity?.status?.().code==='CENTER_CONNECTED'&&allowed(),
+   busy:()=>root.Cor3PageBusy?.()===true});
   const autoMarket=root.Cor3AutoMarketFactory?.create({scope:()=>identity?.snapshot(),check:s=>check(s,true),read:k=>store.get(k),claim:async(p,s)=>{await check(s,true);await store.update('autoMarketJobsSeenV1',p);await check(s,true);},begin:(s,f)=>jobBatch.beginAfterRefresh(s,f),batch:s=>jobBatch.status(s),queue,allowed,busy:()=>root.Cor3PageBusy?.()===true,now,log:(code,_phase,info)=>root.Cor3RuntimeLog?.log(code,root.Cor3UiLanguage?.logText?.(code,'Automatic market tasks','en')||'Automatic market tasks',info)});
   const autoMarketWatchKeys=new Set([...(root.Cor3JobBatchFactory?.keys||[]),'autoRunMarketJobsEnabled']);
   store.onChanged?.addListener(changes=>{if(Object.keys(changes).some(k=>autoMarketWatchKeys.has(k)))autoMarket?.wake();});
   jobBatch?.subscribe(()=>autoMarket?.wake());
   async function saveAutoMarket(enabled,selection,expected){const scope=await check(expected,true);if(typeof enabled!=='boolean'||!Array.isArray(selection)||selection.some(x=>!root.Cor3JobBatchFactory.types.includes(x)))throw error('PAGE_SETTING_INVALID');const types=root.Cor3JobBatchFactory.resolveTypes(selection);if(enabled&&!types.length)throw error('PAGE_JOB_TYPES_EMPTY');await store.set({autoRunMarketJobsEnabled:enabled,autoFinishAllJobTypes:types});await check(scope,true);const data=await store.get(['autoRunMarketJobsEnabled','autoFinishAllJobTypes']);await check(scope,true);if(data.autoRunMarketJobsEnabled!==enabled||JSON.stringify(data.autoFinishAllJobTypes)!==JSON.stringify(types))throw error('PAGE_SAVE_UNCONFIRMED');autoMarket?.wake();return {phase:'saved'};}
   const freshAt=(value,at,maxAge)=>Number.isFinite(value)&&value>0&&value<=at+1000&&at-value<maxAge;
-  const freshnessKeys={loadout:['loadoutUpdatedAt'],expeditions:['expeditionsDataUpdatedAt'],drone:['droneDataUpdatedAt'],daily:['dailyOpsUpdatedAt'],markets:['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt']};
   function freshData(kind,data,at){
    const fresh=value=>freshAt(value,at,CACHE_POLICY[kind]);
    if(kind==='loadout')return !!data.loadoutData&&!data.loadoutError&&fresh(data.loadoutUpdatedAt);
-   if(kind==='expeditions')return Array.isArray(data.expeditionsData)&&mercList(data.mercenariesData)!==null&&mercList(data.usolMercenariesData)!==null&&!!data.expeditionConfigData&&fresh(data.expeditionsDataUpdatedAt);
+   if(kind==='expeditions')return Array.isArray(data.expeditionsData)&&hasMercList(data.mercenariesData)&&hasMercList(data.usolMercenariesData)&&!!data.expeditionConfigData&&fresh(data.expeditionsDataUpdatedAt);
    if(kind==='drone')return droneStatus(data.droneData)!=='unread'&&fresh(data.droneDataUpdatedAt);
    if(kind==='daily')return data.dailyOpsData!=null&&fresh(data.dailyOpsUpdatedAt);
    return ['marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt'].every(k=>fresh(data[k]))&&Object.values(root.Cor3JobBatchFactory?.markets||{}).every(m=>{const reset=Date.parse((data[m.key+'SummaryV1']||data[m.key])?.nextJobsResetAt);return !Number.isFinite(reset)||reset>at;});
@@ -153,7 +161,7 @@
    const scope=await check(expected,true);
    if(!autoBatch||autoBatch.session!==session||!same(autoBatch.scope,scope))autoBatch={scope,session,remaining:Array.isArray(retryKinds)?autoKinds.filter(k=>retryKinds.includes(k)):[...autoKinds],failed:[]};
    const live=queue();if(live&&!same(live,scope))throw error('PAGE_CHANGED');if(live&&(live.active||live.queued?.length||live.blocked)){for(const item of autoAttempts.values())if(same(item.scope,scope)&&!item.done)item.waitAt=now();return {phase:'waiting',owner:clean(live.blocked||live.active||'queue')};}
-   const batch=autoBatch,data=await viewData(scope);await check(scope,true);const at=now();batch.failed=batch.failed.filter(kind=>!freshData(kind,data,at));
+   const batch=autoBatch,data=await viewData(scope,undefined,freshnessFields);await check(scope,true);const at=now();batch.failed=batch.failed.filter(kind=>!freshData(kind,data,at));
    batch.remaining=batch.remaining.filter(kind=>{if(!freshData(kind,data,at))return true;const previous=autoAttempts.get(kind);if(previous&&same(previous.scope,scope)){previous.done=true;previous.succeeded=true;}return false;});
    while(batch.remaining.length){const kind=batch.remaining[0],previous=autoAttempts.get(kind);
     const net=queue();if(net&&!same(net,scope))throw error('PAGE_CHANGED');

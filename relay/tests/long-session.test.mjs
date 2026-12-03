@@ -5,6 +5,46 @@ import {readFileSync} from 'node:fs';
 
 const source = name => readFileSync(new URL('../extension/' + name, import.meta.url), 'utf8');
 const at = 1800000000000;
+test('market polling keeps just one timer when configured and cancels it while paused or disabled', () => {
+    const content=source('content.js');
+    const timers=new Map(), calls=[];
+    let serial=0, allowed=true;
+    const c=vm.createContext({
+        pinnedMarketKeys:{home:'marketDataSummaryV1',usol:'usolMarketDataSummaryV1'}, autoRefreshSettings:{}, _autoUpdateMarkets:false,
+        cor3AutomationAllowed:()=>allowed,
+        setInterval:(fn,ms)=>{assert.equal(ms,30000);timers.set(++serial,fn);return serial;},
+        clearInterval:id=>timers.delete(id),
+        checkMarketRefreshClock:()=>calls.push('all'),checkAutoRefresh:()=>calls.push('pinned'),
+    });
+    const start=content.indexOf('  var autoRefreshIntervalId = null');
+    const end=content.indexOf('  // src/content/solvers.js',start);
+    vm.runInContext(content.slice(start,end),c);
+    c.syncMarketPolling();
+    assert.equal(timers.size,0);
+    c.autoRefreshSettings.home_jobs=true;
+    c.syncMarketPolling();
+    c.syncMarketPolling();
+    const old=[...timers.values()][0];
+    old();
+    assert.equal(timers.size,1);
+    c._autoUpdateMarkets=true;
+    c.syncMarketPolling();
+    assert.equal(timers.size,1);
+    old();
+    [...timers.values()][0]();
+    assert.deepEqual(calls,['pinned','all']);
+    allowed=false;
+    c.syncMarketPolling();
+    assert.equal(timers.size,0);
+    allowed=true;
+    c.syncMarketPolling();
+    assert.equal(timers.size,1);
+    c._autoUpdateMarkets=false;
+    c.autoRefreshSettings={};
+    c.syncMarketPolling();
+    assert.equal(timers.size,0);
+});
+
 function pinnedFixture({deadline = new Date(at - 2000).toISOString()} = {}) {
     let time = at, generation = 1;
     let scope = {accountId:'FREEL_FF000001-0001', documentId:'fixture-doc'};

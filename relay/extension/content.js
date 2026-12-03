@@ -55,11 +55,28 @@
   globalThis.Cor3RuntimeLog=runtimeLog;
   function timedWindows(){return globalThis.Cor3PageLifetime.timedWindows();}
   function timedActivityRunning(){return timedWindows().length>0;}
-  let networkCoordinator,jobBatchReceipt=null;const networkObservers=new Set();
+  let networkCoordinator,jobBatchReceipt=null,networkPumpTimer=null,networkPumpAt=null;
+  const networkObservers=new Set();
+  function scheduleNetworkPump() {
+    const delay=networkCoordinator.nextPumpDelay();
+    const at=delay===null?null:Date.now()+delay;
+    if(networkPumpTimer!==null){
+      if(at!==null&&networkPumpAt<=at)return;
+      clearTimeout(networkPumpTimer);
+    }
+    networkPumpAt=at;
+    networkPumpTimer=at===null?null:setTimeout(()=>{
+      networkPumpTimer=null;networkPumpAt=null;
+      networkCoordinator.pump();
+      scheduleNetworkPump();
+    },delay);
+  }
   function network() {
     if(!networkCoordinator)networkCoordinator=Cor3NetworkCoordinator.create({scope:networkScope,allowed:cor3AutomationAllowed,
       blocked:()=>timedActivityRunning(),
       log:(...args)=>runtimeLog?.log(...args),onChange:status=>{
+        scheduleNetworkPump();
+        if(status.active||status.queued.length||status.blocked)disarmBackgroundRecovery();
         _automationActive=status.running;_automationQueue=status.waiting;
         if(cor3AutomationAllowed())Cor3CenterStore.set({automationQueueStatus:status,networkRuntimeStatus:status}).catch(()=>{});
         _postAutomationStatus(status);
@@ -70,18 +87,32 @@
   globalThis.Cor3PageBusy=()=>timedActivityRunning();
   globalThis.Cor3RequestBootstrap=()=>queueMarketRefresh({type:'COR3_INITIAL_FETCH_RUN'},'initial-fetch');
   globalThis.Cor3NetworkRuntime=Object.freeze({snapshot:()=>network().snapshot(),recheckMarkets:()=>checkMarketRefreshClock(),batchReceipt:()=>jobBatchReceipt?structuredClone(jobBatchReceipt):null,subscribe:fn=>{networkObservers.add(fn);return()=>networkObservers.delete(fn);}});
-  setInterval(()=>{if(cor3AutomationAllowed())network().pump();},1000);
   const pageOpenedAt=dailyRetryClock(), recoveryMonitor=globalThis.Cor3PageLifetime?.monitor();
   let hiddenSince=globalThis.document?.hidden?pageOpenedAt:null;
-  window.addEventListener('visibilitychange',()=>{hiddenSince=document.hidden?dailyRetryClock():null;},{capture:true});
+  window.addEventListener('visibilitychange',()=>{
+    hiddenSince=document.hidden?dailyRetryClock():null;
+    disarmBackgroundRecovery();
+  },{capture:true});
   let lastInputAt=pageOpenedAt, recoveryChecking=false, disabledRecoveryScope=null;
+  let recoveryPort=null, recoveryIdleArmed=false;
   const sameRecoveryScope=(a,b)=>!!a && !!b && a.accountId===b.accountId && a.documentId===b.documentId;
-  for(const name of ['pointerdown','keydown','input','wheel'])window.addEventListener(name,e=>{if(e.isTrusted)lastInputAt=dailyRetryClock();},{capture:true,passive:true});
-  window.addEventListener('offline',()=>{lastPageWait=null;recoveryMonitor?.reset();});
+  function disarmBackgroundRecovery(){
+    if(!recoveryIdleArmed)return;
+    recoveryIdleArmed=false;
+    try{recoveryPort?.postMessage({type:'unsafe'});}catch{}
+  }
+  for(const name of ['pointerdown','keydown','input','wheel'])window.addEventListener(name,e=>{
+    if(!e.isTrusted)return;
+    lastInputAt=dailyRetryClock();
+    disarmBackgroundRecovery();
+  },{capture:true,passive:true});
+  window.addEventListener('pagehide',disarmBackgroundRecovery);
+  window.addEventListener('offline',()=>{lastPageWait=null;recoveryMonitor?.reset();disarmBackgroundRecovery();});
   Cor3CenterStore.onChanged?.addListener(changes=>{
     if(changes.pageAutoReloadEnabled){
       disabledRecoveryScope=changes.pageAutoReloadEnabled.newValue===false?networkScope():null;
       recoveryMonitor?.reset();
+      disarmBackgroundRecovery();
     }
   });
   let lastPageWait=null;
@@ -90,8 +121,39 @@
         dailyRetryClock()-lastPageWait.at>95000)return null;
     return lastPageWait.code;
   };
+  if(window.top===window&&globalThis.chrome?.runtime){
+    chrome.runtime.onConnect?.addListener(port=>{
+      if(port.name!=='cor3-background-page-recovery'||port.sender?.id!==chrome.runtime.id||port.sender.tab)return;
+      const scope=networkScope();
+      if(!scope)return;
+      disarmBackgroundRecovery();
+      recoveryPort=port;
+      port.onDisconnect.addListener(()=>{
+        if(recoveryPort!==port)return;
+        recoveryPort=null;recoveryIdleArmed=false;
+      });
+      try{port.postMessage({type:'ready',...scope});}catch{recoveryPort=null;}
+    });
+    chrome.runtime.onMessage.addListener((request,sender,respond)=>{
+      if(request?.type!=='cor3-background-page-recovery-probe'||sender.id!==chrome.runtime.id||sender.tab)return;
+      const scope=networkScope(), hidden=document.hidden===true;
+      if(!scope||scope.documentId!==request.documentId)return;
+      let idle=false;
+      if(hidden&&recoveryPort&&navigator.onLine&&dailyRetryClock()-lastInputAt>=120000){
+        const status=globalThis.Cor3InPageControls?.readStatus();
+        const queue=status?.queue,batch=status?.batch;
+        const formOpen=document.activeElement?.matches?.('textarea,input:not([type]),input[type=text],[contenteditable=true]')||
+          [...document.querySelectorAll('dialog[open],[aria-modal="true"],[data-component-name*="Captcha"]')].some(node=>node.getClientRects().length>0);
+        idle=!!(status?.allowed&&sameRecoveryScope(scope,status.scope)&&queue&&!queue.active&&!queue.owner&&
+          !queue.queued.length&&!queue.blocked&&(!batch||['complete','cancelled'].includes(batch.phase)&&batch.ready)&&
+          !globalThis.Cor3ControlDraftOpen?.()&&!formOpen);
+      }
+      recoveryIdleArmed=idle;
+      respond({...scope,hidden,idle});
+    });
+  }
   function recoveryObservation(){
-    const scope=networkScope(), q=network().snapshot(), windows=timedWindows();
+    const scope=networkScope(),windows=timedWindows(),q=network().snapshot(windows.length>0);
     const emptyIce=windows.length===1 && globalThis.Cor3PageLifetime.emptyIce(windows[0]) ? (windows[0].closest?.('[data-component-name="ApplicationWindow"]') || windows[0]) : null;
     const terminal=windows.length===1 && !emptyIce ? globalThis.Cor3PageLifetime.terminalWait(windows[0]) : null;
     const partition=windows.length===1 && !emptyIce && !terminal ? globalThis.Cor3PageLifetime.partitionWait?.(windows[0]) : null;
@@ -942,6 +1004,7 @@
   }
   function setAutoUpdateMarkets(v) {
     _autoUpdateMarkets = v;
+    syncMarketPolling();
   }
   let marketRefreshClock=null;
   function checkMarketRefreshClock(){
@@ -949,7 +1012,11 @@
     if(!marketRefreshClock)marketRefreshClock=Cor3MarketClockFactory.create({
       read:keys=>Cor3CenterStore.get(keys),scope:networkScope,allowed:()=>_autoUpdateMarkets&&cor3AutomationAllowed(),
       write:async(state,scope)=>{const current=networkScope();if(current?.accountId!==scope.accountId||current?.documentId!==scope.documentId||!cor3AutomationAllowed())return;await Cor3CenterStore.set({marketRefreshClockV1:state});},
-      busy:()=>{const q=network().snapshot();return !_initialFetchDone||_marketRefreshInProgress||_seqRefreshRunning||_autoJobsActive||globalThis.Cor3PageBusy()||!!q.active||!!q.blocked||q.queued?.length>0;},
+      busy:()=>{
+        if(!_initialFetchDone||_marketRefreshInProgress||_seqRefreshRunning||_autoJobsActive)return true;
+        const q=network().snapshot();
+        return !!q.active||!!q.blocked||q.queued?.length>0;
+      },
       enqueue:({markets})=>queueMarketRefresh({type:'COR3_REFRESH_ALL_MARKETS_SEQ',order:markets},'auto-update-markets'),
       log:(...args)=>runtimeLog?.log(...args)
     });
@@ -970,12 +1037,11 @@
       _AUTO_UPDATE_MARKETS_INTERVAL = 10 * 60 * 1e3;
       try {
         Cor3CenterStore.get("autoUpdateMarkets", (data) => {
-          if (data.autoUpdateMarkets !== void 0) _autoUpdateMarkets = data.autoUpdateMarkets;
+          if (data.autoUpdateMarkets !== void 0) setAutoUpdateMarkets(data.autoUpdateMarkets);
           if (_autoUpdateMarkets) _initAutoUpdateMarketsTimer();
         });
       } catch (e) {
       }
-      setInterval(() => {void checkMarketRefreshClock();}, 3e4);
     }
   });
 
@@ -1137,6 +1203,7 @@
   init_helpers();
   var autoDroneInProgress = false;
   var autoDroneClaim = null;
+  var autoDroneClaimTimer = null;
   var autoDroneOptionsScope = null;
   var autoDroneResolvedEvents = /* @__PURE__ */ new Set();
   var _dronePendingAction = null;
@@ -1199,6 +1266,7 @@
     if (sameDroneScope(scope, autoDroneOptionsScope)) return;
     autoDroneOptionsScope = scope;
     autoDroneClaim = null;
+    stopDroneClaimCheck();
     autoDroneResolvedEvents.clear();
     recentDroneFlights.clear();
     _droneRateLimit = null;
@@ -1319,36 +1387,55 @@
       pollDroneOptions(true);
     }, Math.max(delayMs, remaining));
   }
-  function checkAutoDrone() {
+  function stopDroneClaimCheck() {
+    if (autoDroneClaimTimer !== null) clearTimeout(autoDroneClaimTimer);
+    autoDroneClaimTimer = null;
+  }
+  function scheduleDroneClaimCheck(scope) {
+    if (autoDroneClaimTimer !== null) return;
+    autoDroneClaimTimer = setTimeout(() => {
+      autoDroneClaimTimer = null;
+      if (isContextValid() && currentDroneScope(scope)) checkAutoDrone(true);
+    }, 60000);
+  }
+  function checkAutoDrone(rewardOnly = false) {
     const scope = networkScope();
     if (!currentDroneScope(scope)) return;
     setDroneScope(scope);
-    if (sameDroneScope(autoDroneInProgress, scope)) return;
+    if (sameDroneScope(autoDroneInProgress, scope)) {
+      if (rewardOnly) autoDroneInProgress.checkRewardAgain = true;
+      return;
+    }
     const check = { ...scope };
     const optionsRead = lastDroneOptionsRead;
     autoDroneInProgress = check;
     const finish = () => {
-      if (autoDroneInProgress === check) autoDroneInProgress = false;
+      if (autoDroneInProgress !== check) return;
+      autoDroneInProgress = false;
+      if (check.checkRewardAgain && currentDroneScope(scope)) checkAutoDrone(true);
     };
     Cor3CenterStore.get(["autoDrone", "droneCompleted", "droneWarning"], (local) => {
       try {
         if (!currentDroneScope(scope) || autoDroneInProgress !== check) return;
         const cfg = local?.autoDrone || {};
-        if (cfg.paused) return;
-        const completed = local.droneCompleted;
+        if (cfg.paused) { stopDroneClaimCheck(); return; }
+        const completed = local?.droneCompleted;
         const unclaimed = typeof completed?.missionId === "string" && completed.missionId &&
           (!Array.isArray(completed.loot) || completed.loot.some((item) => item && item.claimed !== true));
         const sameClaim = unclaimed && autoDroneClaim?.id === completed.missionId;
         // Confirmed mail beats a stale local completion row. A different mission still needs its own receipt.
         if (unclaimed && !(sameClaim && autoDroneClaim.claimed)) {
           const now = Date.now();
-          if (cfg.autoClaim !== false && (!sameClaim || now < autoDroneClaim.checkedAt || now - autoDroneClaim.checkedAt >= 60000)) {
+          if (cfg.autoClaim === false) { stopDroneClaimCheck(); return; }
+          if (!sameClaim || now < autoDroneClaim.checkedAt || now - autoDroneClaim.checkedAt >= 60000) {
             autoDroneClaim = { id: completed.missionId, checkedAt: now, claimed: false };
-            window.postMessage({ type: "COR3_CHECK_MAIL", source: "DRONE_MISSION", sourceId: completed.missionId }, "*");
+            window.postMessage({ type: "COR3_CHECK_MAIL", source: "DRONE_MISSION", sourceId: completed.missionId }, location.origin);
           }
+          scheduleDroneClaimCheck(scope);
           return;
         }
-        if (!cfg.enabled || _dronePendingAction || (sameDroneScope(_droneRateLimit?.scope, scope) && Date.now() < _droneRateLimit.until)) return;
+        stopDroneClaimCheck();
+        if (rewardOnly || !cfg.enabled || _dronePendingAction || (sameDroneScope(_droneRateLimit?.scope, scope) && Date.now() < _droneRateLimit.until)) return;
         const optionsAge = Date.now() - (optionsRead?.at ?? 0);
         if (optionsRead !== lastDroneOptionsRead || !optionsRead?.stored ||
             !sameDroneScope(optionsRead, scope) || optionsAge < 0 || optionsAge >= 60000) return;
@@ -1564,7 +1651,9 @@
       if (autoDroneClaim?.id === data.missionId && autoDroneClaim.claimed) return;
       lastDroneOptionsRead = null;
       Cor3CenterStore.set({ droneCompleted: data, droneCompletedUpdatedAt: now,
-        ...(confirmed ? { droneWarning: "" } : {}) }).then(checkAutoDrone, () => {});
+        ...(confirmed ? { droneWarning: "" } : {}) }).then(() => {
+        if (currentDroneScope(scope)) checkAutoDrone(true);
+      }, () => {});
       scheduleDroneOptionsRefresh(1500);
     } else if (type === "COR3_MAIL_CLAIMED") {
       const sourceId = event.data.sourceId;
@@ -1572,6 +1661,7 @@
       Cor3CenterStore.get("droneCompleted", (local) => {
         if (!currentDroneScope(scope) || local.droneCompleted?.missionId !== sourceId) return;
         autoDroneClaim = { id: sourceId, claimed: true };
+        stopDroneClaimCheck();
         Cor3CenterStore.remove("droneCompleted").catch(() => {});
         scheduleDroneOptionsRefresh(1500);
       });
@@ -1659,12 +1749,16 @@
     if (area !== "local" || !changes.autoDrone) return;
     const { oldValue, newValue } = changes.autoDrone;
     autoDroneInProgress = false;
+    if (newValue?.paused || newValue?.autoClaim === false) stopDroneClaimCheck();
     const pending = _dronePendingAction;
     if (pending && !pending.confirmed && currentDroneScope(pending.scope)) {
       // The transport, not the settings listener, can prove that a queued action never left.
       window.postMessage({ type: "COR3_CANCEL_UNSENT_DRONE_MUTATION", requestId: pending.requestId }, location.origin);
     }
-    if (!newValue?.enabled || newValue.paused) return;
+    if (!newValue?.enabled || newValue.paused) {
+      if (!newValue?.paused && newValue?.autoClaim !== false && (oldValue?.autoClaim === false || oldValue?.paused)) checkAutoDrone(true);
+      return;
+    }
     if (!oldValue?.enabled || oldValue.paused) pollDroneOptions(true);
     else checkAutoDrone();
   });
@@ -2162,18 +2256,19 @@
   var autoRefreshSettings = { home_jobs: false, dark_jobs: false, soyuz_jobs: false, usol_jobs: false };
   var autoRefreshExpiredRetryAt = { home_jobs: 0, dark_jobs: 0, soyuz_jobs: 0, usol_jobs: 0 };
   function setAutoRefreshSettings(v) {
-    autoRefreshSettings = v;
+    autoRefreshSettings = v || {};
+    syncMarketPolling();
   }
   try {
     Cor3CenterStore.get("autoRefresh", (data) => {
-      if (data.autoRefresh) autoRefreshSettings = data.autoRefresh;
+      if (data.autoRefresh) setAutoRefreshSettings(data.autoRefresh);
     });
   } catch (e) {
   }
   try {
     Cor3CenterStore.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.autoRefresh && changes.autoRefresh.newValue) {
-        autoRefreshSettings = changes.autoRefresh.newValue;
+      if (area === "local" && changes.autoRefresh) {
+        setAutoRefreshSettings(changes.autoRefresh.newValue);
       }
       if (area === "local" && changes.autoUpdateMarkets !== void 0) {
         const wasOff = !_autoUpdateMarkets;
@@ -2255,7 +2350,23 @@
       // The failed or revoked read leaves existing data and queue state untouched.
     } finally { pinnedMarketChecking = false; }
   }
-  var autoRefreshIntervalId = setInterval(() => void checkAutoRefresh(), 30000);
+  var autoRefreshIntervalId = null;
+  let marketPollMode = null;
+  function syncMarketPolling() {
+    const pinned = Object.keys(pinnedMarketKeys).some(name => autoRefreshSettings[name + '_jobs'] === true);
+    const mode = cor3AutomationAllowed() ? (_autoUpdateMarkets ? 'all' : pinned ? 'pinned' : null) : null;
+    if (mode === marketPollMode) return;
+    if (autoRefreshIntervalId !== null) clearInterval(autoRefreshIntervalId);
+    marketPollMode = mode;
+    autoRefreshIntervalId = null;
+    if (!mode) return;
+    const interval = setInterval(() => {
+      if (autoRefreshIntervalId !== interval) return;
+      if (mode === 'all') void checkMarketRefreshClock();
+      else void checkAutoRefresh();
+    }, 30000);
+    autoRefreshIntervalId = interval;
+  }
 
   // src/content/solvers.js
   var decryptSolverInjected = false;
@@ -4065,6 +4176,7 @@
   });
   Cor3CenterStore.remove("initialFetchDoneAt");
   Cor3Automation.onStop(() => {
+    syncMarketPolling();
     dailySession = null;
     globalThis.Cor3InPageControls?.stopAutoMarket();
     network().cancel();dailyNetworkTask=null;
@@ -4085,6 +4197,7 @@
     autoDroneInProgress = false;
     autoDroneOptionsScope = null;
     autoDroneClaim = null;
+    stopDroneClaimCheck();
     autoDroneResolvedEvents.clear();
     recentDroneFlights.clear();
     _droneRateLimit = null;
@@ -4125,6 +4238,7 @@
       if(data.autoUpdateMarkets===true)_initAutoUpdateMarketsTimer();
       if(data.autoDailyHackEnabled===true){lifecycleScheduler.enable('daily');autoStartDailyHackOnLoad();}
     });
+    checkAutoDrone(true);
   });
   Cor3ThreeAutomation.onStop(()=>{stopDecryptSolver();stopIceWallSolver();stopSimpleDecryptSolver();});
   Cor3ThreeAutomation.onReady((runToken,data)=>{

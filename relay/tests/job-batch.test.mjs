@@ -1,12 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
 const src=n=>readFileSync(new URL('../extension/'+n,import.meta.url),'utf8');
 async function flush(){for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));}
-function fixture(){let at=10000,valid=true,busy=false,scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},receipt=null,denied=false,refreshHeld=false;const sleepers=[],calls=[],reads=[],data={autoFinishAllJobsEnabled:false,autoJobsRunning:false,autoJobsCompletedResults:[],autoJobsLockedJobs:[],autoJobsTracker:[]};let q={...scope,active:null,queued:[],waiting:[],running:null,blocked:null};const c=vm.createContext({setTimeout,clearTimeout});vm.runInContext(src('run-log.js'),c);vm.runInContext(src('job-batch.js'),c);const factory=c.Cor3JobBatchFactory;
+function fixture({canObserve=false}={}){let at=10000,valid=true,busy=false,scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},receipt=null,denied=false,refreshHeld=false,monitorTimeouts=0;const sleepers=[],calls=[],reads=[],data={autoFinishAllJobsEnabled:false,autoJobsRunning:false,autoJobsCompletedResults:[],autoJobsLockedJobs:[],autoJobsTracker:[]};let q={...scope,active:null,queued:[],waiting:[],running:null,blocked:null};const c=vm.createContext({setTimeout,clearTimeout});vm.runInContext(src('run-log.js'),c);vm.runInContext(src('job-batch.js'),c);const factory=c.Cor3JobBatchFactory;
  for(const m of Object.values(factory.markets)){data[m.key]={jobs:[],recentJobs:[]};data[m.at]=9000;}
  data.marketData.jobs=[{id:'job1',name:'File Decryption',conditions:{items:[{details:{fileExtension:'eb52x'}}]}}];
  const refresh=()=>{at++;receipt.refresh.startedAt=at;data._allMarketsRefreshed=at;data.marketReadProofs={};for(const [key,m]of Object.entries(factory.markets)){data[m.at]=at;data.marketReadProofs[key]={status:'ok',at,documentId:scope.documentId};}if(!refreshHeld)receipt.refresh.finishedAt=at;};
- const manager=factory.create({check:async expected=>{if(!valid||expected.accountId!==scope.accountId||expected.documentId!==scope.documentId)throw Object.assign(Error('PAGE_CHANGED'),{code:'PAGE_CHANGED'});if(denied)throw Object.assign(Error('PAGE_BINDING_UNAVAILABLE'),{code:'PAGE_BINDING_UNAVAILABLE'});return {...scope};},read:async keys=>{reads.push([...keys]);return structuredClone(data);},queue:()=>q,receipt:()=>structuredClone(receipt),busy:()=>busy,now:()=>at,sleep:ms=>new Promise(r=>sleepers.push({r,ms})),send:async(action,_scope,extra)=>{calls.push({action,extra});if(action==='refreshAllMarketsSeq'){receipt={id:extra.batchId,scope:{...scope},refresh:{ticket:'refresh-'+extra.batchId}};if(!q.active&&!busy)refresh();else q.waiting.push({type:'job-batch-refresh',id:receipt.refresh.ticket});return {queued:receipt.refresh.startedAt?'started':'queued',networkTicket:receipt.refresh.ticket};}if(action==='startAutoJobs'){if(extra.freshMarketRead)receipt={id:extra.batchId,scope:{...scope},refresh:{startedAt:extra.freshMarketRead.after,finishedAt:at}};receipt.execution={ticket:'jobs-'+extra.batchId,startedAt:at};q.active='auto-jobs';q.running={id:receipt.execution.ticket};data.autoJobsRunning=true;data.autoJobsTracker=extra.jobs.map((x,i)=>({...x,status:i===0?'running':'pending'}));return {queueResult:'started',networkTicket:receipt.execution.ticket};}if(action==='cancelJobBatch'){const step=receipt.execution||receipt.refresh;if(!step.startedAt)step.cancelled=true;return {success:true};}}});
- return {factory,manager,data,calls,reads,sleepers,scope:()=>scope,queue:q,refresh,receipt:()=>receipt,holdRefresh:x=>refreshHeld=x,deny:x=>denied=x,busy:x=>busy=x,revoke:()=>valid=false,next:async(ms,fn)=>{if(fn)fn();const p=sleepers.shift();if(!p)throw Error('no sleep pending');at+=ms??p.ms;p.r();await flush();},now:()=>at};
+ const manager=factory.create({check:async expected=>{if(!valid||expected.accountId!==scope.accountId||expected.documentId!==scope.documentId)throw Object.assign(Error('PAGE_CHANGED'),{code:'PAGE_CHANGED'});if(denied)throw Object.assign(Error('PAGE_BINDING_UNAVAILABLE'),{code:'PAGE_BINDING_UNAVAILABLE'});return {...scope};},read:async keys=>{reads.push([...keys]);if(keys.length===3&&keys.includes('autoJobsTracker')&&monitorTimeouts>0){monitorTimeouts--;throw Error('CENTER_STORE_TIMEOUT');}return structuredClone(data);},queue:()=>q,receipt:()=>structuredClone(receipt),canObserve:()=>canObserve&&valid&&!denied,busy:()=>busy,now:()=>at,sleep:ms=>new Promise(r=>sleepers.push({r,ms})),send:async(action,_scope,extra)=>{calls.push({action,extra});if(action==='refreshAllMarketsSeq'){receipt={id:extra.batchId,scope:{...scope},refresh:{ticket:'refresh-'+extra.batchId}};if(!q.active&&!busy)refresh();else q.waiting.push({type:'job-batch-refresh',id:receipt.refresh.ticket});return {queued:receipt.refresh.startedAt?'started':'queued',networkTicket:receipt.refresh.ticket};}if(action==='startAutoJobs'){if(extra.freshMarketRead)receipt={id:extra.batchId,scope:{...scope},refresh:{startedAt:extra.freshMarketRead.after,finishedAt:at}};receipt.execution={ticket:'jobs-'+extra.batchId,startedAt:at};q.active='auto-jobs';q.running={id:receipt.execution.ticket};data.autoJobsRunning=true;data.autoJobsTracker=extra.jobs.map((x,i)=>({...x,status:i===0?'running':'pending'}));return {queueResult:'started',networkTicket:receipt.execution.ticket};}if(action==='cancelJobBatch'){const step=receipt.execution||receipt.refresh;if(!step.startedAt)step.cancelled=true;return {success:true};}}});
+ return {factory,manager,data,calls,reads,sleepers,scope:()=>scope,queue:q,refresh,receipt:()=>receipt,holdRefresh:x=>refreshHeld=x,timeoutReads:x=>monitorTimeouts=x,deny:x=>denied=x,busy:x=>busy=x,revoke:()=>valid=false,next:async(ms,fn)=>{if(fn)fn();const p=sleepers.shift();if(!p)throw Error('no sleep pending');at+=ms??p.ms;p.r();await flush();},now:()=>at};
 }
 test('one click refreshes, starts one batch, reports completion and never schedules another run',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq','startAutoJobs']);assert.equal(f.calls[1].extra.settings.skipFinalRefresh,true);assert.equal(f.manager.status(f.scope()).phase,'running');await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;f.data.autoJobsTracker[0].status='done';});assert.equal(f.manager.status(f.scope()).phase,'complete');assert.equal(f.manager.status(f.scope()).ready,true);assert.equal(f.calls.length,2);});
 test('busy operations and minigames queue a single batch without consuming refresh timeout',async()=>{for(const mode of ['queue','mini']){const f=fixture();if(mode==='queue')f.queue.active='auto-daily';else f.busy(true);await f.manager.begin(f.scope());await flush();assert.equal(f.manager.status(f.scope()).phase,'queued');assert.equal(f.calls.length,1);await f.next(180000);assert.equal(f.manager.status(f.scope()).phase,'queued');await assert.rejects(f.manager.begin(f.scope()),/RUNNING/);f.queue.active=null;f.busy(false);f.refresh();await f.next();assert.equal(f.manager.status(f.scope()).phase,'running');assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);}});
@@ -172,6 +172,74 @@ test('fresh-market admission reuses the completed read and sends no refresh comm
 test('fresh-market scope never includes unrelated markets or jobs outside the claimed pool',async()=>{const f=fixture();f.data.marketDataUpdatedAt=f.now();f.data.darkMarketDataUpdatedAt=f.now();f.data.darkMarketData.jobs=[{id:'foreign',name:'File Decryption'}];f.data.marketData.jobs.push({id:'unclaimed',name:'File Decryption'});f.data.marketReadProofs={home:{status:'ok',at:f.now(),documentId:'doc'},dark:{status:'ok',at:f.now(),documentId:'doc'}};await f.manager.beginAfterRefresh(f.scope(),{markets:['home'],after:f.now(),jobIds:['job1']});await flush();assert.deepEqual(Array.from(f.calls[0].extra.jobs,x=>x.jobId),['job1']);f.revoke();await f.next();});
 test('stale or foreign-document fresh-market evidence cannot dispatch an executor',async()=>{const f=fixture();await f.manager.beginAfterRefresh(f.scope(),{markets:['home'],after:f.now(),jobIds:['job1']});await flush();assert.equal(f.calls.length,0);assert.equal(f.manager.status(f.scope()).phase,'blocked');});
 test('a minigame racing admission refuses before queueing any action',async()=>{const f=fixture();f.busy(true);await assert.rejects(f.manager.beginAfterRefresh(f.scope(),{markets:['home'],after:f.now(),jobIds:['job1']}),/ALREADY_RUNNING/);assert.equal(f.calls.length,0);});
+
+test('a lost read during an accepted batch resumes observation of the same ticket',async()=>{
+ const f=fixture();
+ await f.manager.begin(f.scope());await flush();
+ const ticket=f.receipt().execution.ticket;
+ f.timeoutReads(2);
+ await f.next();
+ assert.equal(f.manager.status(f.scope()).phase,'reconnecting');
+ assert.equal(f.sleepers[0].ms,1000);
+ await f.next();
+ assert.equal(f.sleepers[0].ms,2000);
+ await f.next(undefined,()=>{
+  f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;
+  f.queue.active=null;f.data.autoJobsTracker[0].status='done';
+ });
+ assert.equal(f.manager.status(f.scope()).phase,'complete');
+ assert.equal(f.receipt().execution.ticket,ticket);
+ assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq','startAutoJobs']);
+});
+
+test('persistent status failures end as unconfirmed without replaying the execution',async()=>{
+ const f=fixture();
+ await f.manager.begin(f.scope());await flush();
+ f.receipt().execution.acceptedAt=f.now();
+ f.timeoutReads(4);
+ await f.next();
+ for(const delay of [1000,2000,4000]){
+  assert.equal(f.sleepers[0].ms,delay);
+  await f.next();
+ }
+ assert.equal(f.manager.status(f.scope()).phase,'blocked');
+ assert.equal(f.manager.status(f.scope()).code,'CENTER_STORE_TIMEOUT');
+ assert.equal(f.manager.status(f.scope()).executorActive,true);
+ f.queue.running={id:'different-ticket'};
+ assert.equal(f.manager.status(f.scope()).executorActive,undefined);
+ assert.equal(f.sleepers.length,0);
+ assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
+});
+
+test('accepted same-page tracker avoids repeated storage reads while the executor owns its ticket',async()=>{
+ const f=fixture({canObserve:true});
+ await f.manager.begin(f.scope());await flush();
+ const execution=f.receipt().execution;
+ execution.acceptedAt=f.now();
+ execution.tracker=structuredClone(f.data.autoJobsTracker);
+ const startingReads=f.reads.length;
+ for(let i=0;i<12;i++)await f.next(1000);
+ assert.equal(f.reads.length,startingReads);
+ assert.equal(f.manager.status(f.scope()).phase,'running');
+ assert.equal(f.manager.status(f.scope()).results[0].status,'running');
+ await f.next(1000,()=>{
+  execution.finishedAt=f.now();execution.tracker[0].status='done';
+  f.data.autoJobsRunning=false;f.queue.active=null;
+ });
+ assert.equal(f.reads.length,startingReads+1);
+ assert.equal(f.manager.status(f.scope()).phase,'complete');
+});
+
+test('old local progress cannot hide revalidation when page permission is lost',async()=>{
+ const f=fixture({canObserve:true});
+ await f.manager.begin(f.scope());await flush();
+ const execution=f.receipt().execution;
+ execution.acceptedAt=f.now();execution.tracker=structuredClone(f.data.autoJobsTracker);
+ f.revoke();
+ await f.next(1000);
+ assert.equal(f.manager.status(f.scope()).phase,'cancelled');
+ assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
+});
 
 test('execution monitoring reads only progress keys after the one-time market selection',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();const before=f.reads.length;for(let i=0;i<3;i++)await f.next(1000);const monitored=f.reads.slice(before);assert.ok(monitored.length>=3);assert.ok(monitored.every(keys=>!keys.includes('marketData')&&!keys.includes('darkMarketData')&&!keys.includes('autoJobsCompletedResults')));assert.ok(monitored.every(keys=>keys.includes('autoJobsTracker')));f.revoke();await f.next();});
 
