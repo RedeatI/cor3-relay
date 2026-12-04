@@ -161,6 +161,22 @@
     if(keys===null){for(const [k,v]of Object.entries(data))if(k.startsWith(prefix))result[k.slice(prefix.length)]=scrubStored(k.slice(prefix.length),v);for(const k of enabledDefaults)if(!Object.hasOwn(result,k))result[k]=true;}
     else for(const k of keys){const pk=k===helper?helper:prefix+k;if(Object.hasOwn(data,pk))result[k]=scrubStored(k,data[pk]);else if(enabledDefaults.includes(k))result[k]=true;else if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,k))result[k]=value[k];}return result;
    }
+   if(op==='reconcileStashSort'){
+    if(internal||ui||child||!value||!Number.isSafeInteger(value.pageStartedAt)||!Number.isSafeInteger(value.proofAt))
+     throw Error('CENTER_STASH_SORT_SCOPE');
+    const flag=prefix+'stashSorting',progressKey=prefix+'stashSortProgress';
+    const state=await raw.get([flag,progressKey,helper]);
+    if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+    const progress=state[progressKey],now=Date.now();
+    const at=progress?.updatedAt??progress?.startedAt;
+    const freshProof=value.pageStartedAt>0&&value.pageStartedAt<=value.proofAt&&
+     value.proofAt<=now&&now-value.proofAt<=5000;
+    const interrupted=Number.isFinite(at)&&at>0&&at<value.pageStartedAt&&
+     ['planning','moving'].includes(progress?.phase)&&progress.documentId!==b.documentId;
+    if(state[helper]===true||state[flag]!==true||!freshProof||!interrupted)return {cleared:false};
+    await raw.set({[flag]:false,[progressKey]:null,[prefix+'stashSortNotice']:null});
+    return {cleared:true};
+   }
    if(op==='rewardSaleIntent'){
     if(internal||ui||child||!value||!['reserve','release'].includes(value.action)||
        typeof value.messageId!=='string'||!/^[a-z0-9_-]{1,100}$/i.test(value.messageId)||
@@ -385,7 +401,7 @@
   const subscriberChanges=changeViews(mapped);
   for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(),'local');}catch{}
  });
- root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:()=>call('reconcileJobs'),onChanged:events});
+ root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:()=>call('reconcileJobs'),onChanged:events});
 })(globalThis);
 
 

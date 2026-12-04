@@ -1159,18 +1159,124 @@
   init_auto_send();
 
   // Reward mail is account-scoped and separate from paid expedition dispatch.
+  const EXPEDITION_MAIL_READ_RETRY_MS = 20000;
+  const EXPEDITION_MAIL_READ_ATTEMPTS = 3;
+  let expeditionMailRead = null;
+  let observedExpeditionMail = null;
+  let interruptedSortCheck = null;
+  function requestInterruptedSortProof() {
+    if (interruptedSortCheck && !interruptedSortCheck.finished &&
+        sameRecoveryScope(interruptedSortCheck.scope, networkScope()) && !_sorting2)
+      window.postMessage({type:'COR3_REQUEST_EXPEDITION_STASH_PROOF'},location.origin);
+  }
+  function reconcileInterruptedSort(data) {
+    const check=interruptedSortCheck;
+    if (!check || check.finished || check.pending || _sorting2 || timedActivityRunning() ||
+        !sameRecoveryScope(check.scope,networkScope()) ||
+        data.stashRevision<1 || !Array.isArray(data.stash?.items) || !['get.state','update.state'].includes(data.action) ||
+        !Array.isArray(data.stash?.sortingTable?.items) || data.stash.sortingTable.items.length ||
+        data.stash.items.some(item=>item?.location==='sorting_table')) return;
+    check.pending=true;
+    const proofAt=Date.now();
+    void Cor3CenterStore.reconcileStashSort({pageStartedAt:Math.trunc(performance.timeOrigin),proofAt}).then(({cleared})=>{
+      if (interruptedSortCheck!==check || !sameRecoveryScope(check.scope,networkScope())) return;
+      check.finished=true;
+      if (cleared) {
+        runtimeLog?.log('expedition-mail.sort-recovered');
+        expeditionMailbox.wake();
+      }
+    }).catch(()=>{}).finally(()=>{check.pending=false;});
+  }
+  const expeditionMailTransportCodes = {
+    'sent':'expedition-mail.claim-sent',
+    'not-sent':'expedition-mail.claim-not-sent',
+    'unknown':'expedition-mail.claim-send-unconfirmed'
+  };
+  function stopExpeditionMailRead() {
+    if (expeditionMailRead !== null) clearTimeout(expeditionMailRead.timer);
+    expeditionMailRead = null;
+  }
+  function sendExpeditionMailRead(read) {
+    if (expeditionMailRead !== read) return;
+    if (!isContextValid() || !Cor3Automation.validRun(read.generation) ||
+        !sameRecoveryScope(read.scope, networkScope()) || navigator.onLine === false) {
+      stopExpeditionMailRead();
+      return;
+    }
+    if (read.attempts >= EXPEDITION_MAIL_READ_ATTEMPTS) {
+      runtimeLog?.log('expedition-mail.read-unconfirmed','',null,'warn');
+      stopExpeditionMailRead();
+      return;
+    }
+    read.refreshAfterCurrent = false;
+    read.attempts++;
+    const later = read.attempts > 1;
+    const viaStash = later && !read.usedStash && !_sorting2 && !timedActivityRunning();
+    if (viaStash) {
+      read.usedStash = true;
+      runtimeLog?.log('expedition-mail.stash-fallback');
+    } else if (!later) {
+      runtimeLog?.log('expedition-mail.read-started');
+    }
+    read.timer = setTimeout(() => sendExpeditionMailRead(read), EXPEDITION_MAIL_READ_RETRY_MS);
+    window.postMessage({type:'COR3_REQUEST_EXPEDITION_MAIL',...(viaStash?{viaStash:true}:{})}, location.origin);
+  }
+  function sendExpeditionMailboxMessage(type,data) {
+    if (type !== 'COR3_REQUEST_EXPEDITION_MAIL') {
+      window.postMessage({type,...data},location.origin);
+      return;
+    }
+    const scope = networkScope();
+    if (!scope || !isContextValid() || !cor3AutomationAllowed()) return;
+    const generation = Cor3Automation.snapshot().generation;
+    if (sameRecoveryScope(expeditionMailRead?.scope, scope) && expeditionMailRead.generation === generation) {
+      if (data?.afterCurrent === true) expeditionMailRead.refreshAfterCurrent = true;
+      return;
+    }
+    stopExpeditionMailRead();
+    const read = {scope,generation,attempts:0,usedStash:false,refreshAfterCurrent:false,timer:null};
+    expeditionMailRead = read;
+    sendExpeditionMailRead(read);
+  }
   const expeditionMailbox=globalThis.Cor3ExpeditionMailbox?.create({
     scope:networkScope,allowed:cor3AutomationAllowed,store:Cor3CenterStore,
-    send:(type,data)=>window.postMessage({type,...data},location.origin),
-    owner:()=>network().current()?.type||null,busy:timedActivityRunning,
-    log:code=>runtimeLog?.log(code,'',null,code==='expedition-mail.space-cleared'?'info':'warn')
+    send:sendExpeditionMailboxMessage,
+    owner:()=>network().current()?.type||null,busy:timedActivityRunning,localSorting:()=>_sorting2===true,
+    log:code=>runtimeLog?.log(code,'',null,code==='expedition-mail.space-cleared'||code==='expedition-mail.claim-confirmed'?'info':'warn')
   });
   if(expeditionMailbox){
     window.addEventListener('message',event=>{
       if(event.source!==window||event.origin!==location.origin||!isContextValid())return;
       const data=event.data;
-      if(data?.type==='COR3_WS_MAIL')expeditionMailbox.onMail(data);
-      if(data?.type==='COR3_WS_STASH')expeditionMailbox.receiveStash(data);
+      if(data?.type==='COR3_WS_MAIL'){
+        if (expeditionMailbox.onMail(data)===true) {
+          const scope = networkScope();
+          const {pending,queue}=expeditionMailbox.debug();
+          const expected = sameRecoveryScope(expeditionMailRead?.scope,scope);
+          if (expected || !sameRecoveryScope(observedExpeditionMail?.scope,scope) ||
+              observedExpeditionMail.pending!==pending || observedExpeditionMail.queue!==queue) {
+            runtimeLog?.log('expedition-mail.state','',{pending,eligible:queue});
+            observedExpeditionMail = {scope,pending,queue};
+          }
+          const refresh = expected && expeditionMailRead.refreshAfterCurrent;
+          stopExpeditionMailRead();
+          if (refresh) sendExpeditionMailboxMessage('COR3_REQUEST_EXPEDITION_MAIL');
+        }
+        if ((data.action==='claim.all'||data.action==='claim.item') &&
+            Object.hasOwn(expeditionMailTransportCodes,data.transport)) {
+          runtimeLog?.log(expeditionMailTransportCodes[data.transport],'',null,data.transport==='sent'?'info':'warn');
+        }
+      }
+      if(data?.type==='COR3_EXPEDITION_MAIL_TRANSPORT_READY'){
+        expeditionMailbox.onTransport();
+        expeditionMailbox.requestMail();
+        requestInterruptedSortProof();
+      }
+      if(data?.type==='COR3_WS_GAMEPLAY' && typeof data.sorting === 'boolean')expeditionMailbox.onGameplay(data.sorting);
+      if(data?.type==='COR3_WS_STASH' && Number.isSafeInteger(data.stashRevision)){
+        expeditionMailbox.receiveStash(data);
+        reconcileInterruptedSort(data);
+      }
       if(data?.type==='COR3_REWARD_SALE_TRANSPORT')expeditionMailbox.onSaleTransport(data.requestId,data.outcome);
       if(data?.type==='COR3_CHECK_MAIL')expeditionMailbox.watch(data.source,data.sourceId,data.forceManual===true);
     });
@@ -1190,11 +1296,14 @@
       if ((changes.autoSellForExpeditionRewards && changes.autoSellForExpeditionRewards.newValue!==true) ||
           changes.stashSorting?.newValue===true ||
           Object.hasOwn(changes,'expeditionRewardKeepRules') ||
+          Object.hasOwn(changes,'expeditionRewardSaleTiers') ||
+          Object.hasOwn(changes,'expeditionRewardSalePriceLimits') ||
           stopMerc || stopDrone) {
         window.postMessage({type:'COR3_INVALIDATE_REWARD_SALES',stopMerc,stopDrone},location.origin);
       }
       expeditionMailbox.settingsChanged(changes);
     });
+    window.addEventListener('online',()=>expeditionMailbox.requestMail());
     networkObservers.add(()=>expeditionMailbox.wake());
     window.__cor3MailDebug=expeditionMailbox.debug;
   }
@@ -1778,17 +1887,23 @@
   var MOVE_GAP_MS = 220;
   var PROGRESS_KEY = "stashSortProgress";
   var _sorting2 = false;
+  function setStashSortRunning(active) {
+    if (_sorting2 === active) return;
+    _sorting2 = active;
+    window.postMessage({type:'COR3_REWARD_LOCAL_SORTING',active},location.origin);
+    if (!active) expeditionMailbox?.wake();
+  }
   function log2() {
     var args = Array.prototype.slice.call(arguments);
     args.unshift("[COR3 Helper] StashSort:");
     console.log.apply(console, args);
   }
   function setProgress(p) {
-    Cor3CenterStore.set({ [PROGRESS_KEY]: p });
+    Cor3CenterStore.set({ [PROGRESS_KEY]: {...p,documentId:networkScope()?.documentId,updatedAt:Date.now()} });
   }
   function finishProgress(p) {
-    p.finishedAt = Date.now();
-    Cor3CenterStore.set({ [PROGRESS_KEY]: p, stashSorting: false });
+    const finishedAt=Date.now();
+    Cor3CenterStore.set({ [PROGRESS_KEY]: {...p,documentId:networkScope()?.documentId,updatedAt:finishedAt,finishedAt}, stashSorting: false });
   }
   function rarityRank(tier) {
     return RARITY_ORDER[String(tier || "COMMON").toUpperCase()] ?? 6;
@@ -2128,7 +2243,7 @@
     const requestedMode = mode === "smart" ? "smart" : "compact";
     if (_sorting2) return { ok: false, error: "A sort is already running." };
     const local = await new Promise((r) => Cor3CenterStore.get(["stashData", "stashSorting"], r));
-    if (local && local.stashSorting) return { ok: false, error: "A sort is already running." };
+    if (_sorting2 || local?.stashSorting) return { ok: false, error: "A sort is already running." };
     const stash = local ? local.stashData : null;
     if (!stash || !Array.isArray(stash.items)) {
       return { ok: false, error: "No stash data yet \u2014 refresh the inventory first." };
@@ -2140,7 +2255,7 @@
     const gh = Number(stash.usableRows) || 60;
     const items = stash.items.filter((it) => it && it.id && (!it.location || it.location === "stash"));
     if (items.length === 0) return { ok: false, error: "No items to sort." };
-    _sorting2 = true;
+    setStashSortRunning(true);
     Cor3CenterStore.set({ stashSorting: true });
     Cor3CenterStore.remove("stashSortNotice");
     setProgress({ mode: requestedMode, phase: "planning", done: 0, total: 0, text: "Planning layout\u2026", startedAt: Date.now() });
@@ -2163,7 +2278,7 @@
             const msg = smartRows ? "Smart layout needs at least " + smartRows + " rows (max " + gh + "), and the compact fallback also does not fit." : smartReason + " The compact fallback also does not fit.";
             log2("layout rejected:", msg);
             finishProgress({ mode: requestedMode, phase: "error", done: 0, total: 0, text: msg, error: msg, startedAt: Date.now() });
-            _sorting2 = false;
+            setStashSortRunning(false);
             return { ok: false, error: msg };
           }
         }
@@ -2172,7 +2287,7 @@
         if (!layout.ok) {
           log2("layout rejected:", layout.reason);
           finishProgress({ mode: requestedMode, phase: "error", done: 0, total: 0, text: layout.reason, error: layout.reason, startedAt: Date.now() });
-          _sorting2 = false;
+          setStashSortRunning(false);
           return layout;
         }
       }
@@ -2182,19 +2297,19 @@
       const plan = computeMoves(stash, layout.items);
       if (!plan.ok) {
         finishProgress({ mode: requestedMode, phase: "error", done: 0, total: 0, text: plan.reason, error: plan.reason, startedAt: Date.now() });
-        _sorting2 = false;
+        setStashSortRunning(false);
         return plan;
       }
       const fallbackSuffix = fallback ? " (Compact fallback)" : "";
       if (plan.moves.length === 0) {
         finishProgress({ mode: requestedMode, phase: "done", done: 0, total: 0, text: "Warehouse is already sorted." + fallbackSuffix, startedAt: Date.now() });
-        _sorting2 = false;
+        setStashSortRunning(false);
         window.postMessage({ type: "COR3_REQUEST_STASH" }, "*");
         return { ok: true, moves: 0, fallback, notice };
       }
       log2("plans", plan.moves.length, "move(s) for", requestedMode, "layout", fallback ? "(compact fallback)" : "");
       executeMoves(requestedMode, plan.moves, plan.stagedEver).then((result) => {
-        _sorting2 = false;
+        setStashSortRunning(false);
         if (!result.ok) {
           finishProgress({ mode: requestedMode, phase: "error", done: 0, total: plan.moves.length, text: "Sorting failed: " + result.error + fallbackSuffix, error: result.error, startedAt: Date.now() });
           log2("sort failed:", result.error);
@@ -2204,7 +2319,7 @@
         }
         window.postMessage({ type: "COR3_REQUEST_STASH" }, "*");
       }).catch((e) => {
-        _sorting2 = false;
+        setStashSortRunning(false);
         const msg = e && e.message ? e.message : String(e);
         finishProgress({ mode: requestedMode, phase: "error", done: 0, total: plan.moves.length, text: "Sorting failed: " + msg + fallbackSuffix, error: msg, startedAt: Date.now() });
         log2("sort exception:", msg);
@@ -2212,7 +2327,7 @@
       });
       return { ok: true, moves: plan.moves.length, fallback, notice };
     } catch (e) {
-      _sorting2 = false;
+      setStashSortRunning(false);
       const msg = e && e.message ? e.message : String(e);
       finishProgress({ mode: requestedMode, phase: "error", done: 0, total: 0, text: "Sorting failed: " + msg, error: msg, startedAt: Date.now() });
       log2("sort exception:", msg);
@@ -4205,6 +4320,8 @@
     if (_droneOptionsRefreshTimer) clearTimeout(_droneOptionsRefreshTimer);
     _droneOptionsRefreshTimer = null;
     lastDroneOptionsRead = null;
+    stopExpeditionMailRead();
+    interruptedSortCheck=null;
     expeditionMailbox?.reset();
     clearDailyHackTimer();
     releaseDailyHackLock();
@@ -4232,8 +4349,12 @@
     globalThis.Cor3RequestBootstrap?.();
     expeditionMailbox?.requestMail();
     window.postMessage({type:'COR3_SESSION_REPLAY_REQUEST'},location.origin);
-    Cor3CenterStore.get(['autoUpdateMarkets','autoDailyHackEnabled'],data=>{
+    Cor3CenterStore.get(['autoUpdateMarkets','autoDailyHackEnabled','stashSorting'],data=>{
       if(!Cor3Automation.validRun(runToken))return;
+      if (data.stashSorting===true) {
+        interruptedSortCheck={scope:networkScope(),finished:false,pending:false};
+        requestInterruptedSortProof();
+      }
       setAutoUpdateMarkets(data.autoUpdateMarkets===true);
       if(data.autoUpdateMarkets===true)_initAutoUpdateMarketsTimer();
       if(data.autoDailyHackEnabled===true){lifecycleScheduler.enable('daily');autoStartDailyHackOnLoad();}

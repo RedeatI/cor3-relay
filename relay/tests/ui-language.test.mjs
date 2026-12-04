@@ -64,6 +64,29 @@ test('empty market messages use complete sentences in both languages',()=>{
  language.useGameLanguage('en');
  assert.deepEqual(labels.map(id=>language.message(id)),['No market data available.','Make sure you have the cor3.gg tab open.']);
 });
+test('reward-mail diagnostics localize all states and render only valid counts when supplied',()=>{
+ const fixed=['read-started','stash-fallback','sorting','read-unconfirmed','claim-sent',
+  'claim-not-sent','claim-send-unconfirmed','claim-confirmed','claim-unconfirmed','capacity',
+  'claim-rejected','claim-reply-unmatched','sale-no-candidate'];
+ for(const locale of ['en','zh','de','es','fr','ja','ru']){
+  const {language}=fixture(locale);
+  const labels=fixed.map(step=>language.logText('expedition-mail.'+step,''));
+  assert.equal(new Set(labels).size,fixed.length);
+  for(const label of labels)assert.doesNotMatch(label,/^$|^(?:runtime\.event|expedition-mail)\./);
+  const text=language.logText('expedition-mail.state','',undefined,{pending:28,eligible:0});
+  assert.match(text,/28/);
+  assert.match(text,/0/);
+  const base=language.logText('expedition-mail.state','');
+  assert.equal(language.logText('expedition-mail.state','',undefined,{pending:'99',eligible:-5,other:'masked'}),base);
+  assert.match(language.logText('expedition-mail.state','',undefined,{eligible:3}),/3/);
+  assert.doesNotMatch(language.logText('expedition-mail.state','',undefined,{pending:1.2,eligible:3}),/1\.2/);
+ }
+ const {language}=fixture('en');
+ assert.equal(language.logText('event.unknown',''),'event.unknown');
+ assert.equal(language.logText('event.unknown','Original message'),'Original message');
+ assert.equal(language.logText('invalid free text',''),'');
+});
+
 test('inventory, resource and expedition hints use explicit Chinese labels',()=>{
  const {language}=fixture('zh');
  for(const [id,zh] of [

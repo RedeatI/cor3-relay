@@ -4,16 +4,17 @@ type Scope = { accountId: string; documentId: string };
 type Info = { source: string; sourceId: string };
 type Attachment = {
     id: string | number;
-    source?: string;
-    sourceId?: string;
+    source: string | undefined;
+    sourceId: string | undefined;
     claimedAt?: unknown;
     width?: number;
     height?: number;
 };
-type Message = { id: string; status: string; attachments?: Attachment[] };
+type Message = { id: string; status: string; attachments: Attachment[] | undefined };
 type Mail = { messages: Message[]; pendingCount?: number };
 type Stock = {
     id?: string;
+    location?: string;
 };
 type Stash = {
     items: Stock[];
@@ -26,21 +27,24 @@ type Stash = {
 type StashView = { data: Stash; at: number; key: string; revision: number | undefined };
 type Placement = { attachmentId: string | number; x: number; y: number; rotated: boolean };
 type GameError = string | { code?: string; message?: string };
-type MailEvent = { action: string; data: unknown; requestId?: string; error?: GameError; transport?: string };
+type MailEvent = { action?: string | null; data: unknown; requestId?: string; error?: GameError | null; transport?: string };
 type ReceiptData = {
-    messageId?: string;
+    messageId?: string | number;
     attachmentId?: string | number;
     status?: string;
-    results?: { attachmentId: string | number; status?: string; message?: string }[];
+    results?: { attachmentId: string | number; status?: string; message?: string; code?: string; reason?: string; error?: GameError }[];
 };
-type Status = 'unknown' | 'not-sent' | 'claimed' | 'capacity' | 'rejected' | 'partial' | 'deferred' | 'sale-unknown';
-type Outcome = { status: Status; whole?: boolean };
+type Status = 'unknown' | 'not-sent' | 'claimed' | 'capacity' | 'rejected' | 'partial' | 'deferred' | 'sale-unknown' | 'sale-no-candidate';
+type Outcome = { status: Status; whole?: boolean; automaticReceipt?: boolean };
 type Wait = {
     action: string;
     requestId: string;
+    automatic: boolean;
+    sent: boolean;
+    unmatchedReplyLogged?: boolean;
     messageId: string;
-    attachmentId: string | number | undefined;
-    attachments: Set<string | number>;
+    attachmentId: string | undefined;
+    attachments: Set<string>;
     finish: (result: Outcome) => void;
 };
 type Work = { scope: Scope; epoch: number; message: Message; info: Info; wait: Wait | null };
@@ -49,6 +53,8 @@ type Settings = {
     autoDrone?: { autoClaim?: boolean; paused?: boolean };
     autoSellForExpeditionRewards?: boolean;
     expeditionRewardKeepRules?: unknown;
+    expeditionRewardSaleTiers?: unknown;
+    expeditionRewardSalePriceLimits?: unknown;
     stashSorting?: boolean;
     gameplayData?: { gameplayBlockReason?: string };
     [key: string]: unknown;
@@ -60,11 +66,14 @@ type SaleIntent = { messageId: string; token: string } & (
 type Space = {
     isCapacityError: (error: unknown) => boolean;
     planPlacements: (stash: unknown, attachments: unknown) => Placement[] | null;
+    placementBlocked?: (stash: unknown, attachments: unknown) => boolean;
     capacityFingerprint: (stash: unknown) => string;
     selectSale: (
         stash: unknown,
         attachments: unknown,
         keepRules?: unknown,
+        tiers?: unknown,
+        priceLimits?: unknown,
     ) => { itemId: string; quantity: number; totalCredits: number } | null;
 };
 type Options = {
@@ -78,6 +87,7 @@ type Options = {
     send: (type: string, data?: Record<string, unknown>) => void;
     owner?: () => string | null;
     busy?: () => boolean;
+    localSorting?: () => boolean;
     now?: () => number;
     delay?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
     cancel?: (timer: ReturnType<typeof setTimeout>) => void;
@@ -86,20 +96,30 @@ type Options = {
 };
 
 const sourceTypes = new Set(['EXPEDITION', 'DRONE_MISSION']);
+const nativeMailReceiptId = /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const sortProofLifetime = 30_000;
+const sortProofReadCooldown = 15_000;
+const confirmedSourceLimit = 128;
 const settingsKeys = [
     'autoSendMerc',
     'autoDrone',
     'autoSellForExpeditionRewards',
     'expeditionRewardKeepRules',
+    'expeditionRewardSaleTiers',
+    'expeditionRewardSalePriceLimits',
     'stashSorting',
     'gameplayData',
 ];
 const id = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9_-]{1,100}$/i.test(value);
+const wireId = (value: unknown): value is string | number =>
+    id(value) || (typeof value === 'number' && Number.isSafeInteger(value) && value > 0);
+const normalizedId = (value: unknown) => wireId(value) ? String(value) : null;
 const same = (a: Scope | null, b: Scope | null) =>
     !!a && !!b && a.accountId === b.accountId && a.documentId === b.documentId;
 const atts = (message: Message) => (Array.isArray(message?.attachments) ? message.attachments : []);
 const pendingItems = (message: Message) => atts(message).filter((item) => item && !item.claimedAt);
-const attachmentKey = (message: Message) => JSON.stringify(pendingItems(message).map((item) => item.id));
+const attachmentKeys = (items: Attachment[]) => JSON.stringify(items.map((item) => String(item.id)));
+const attachmentKey = (message: Message) => attachmentKeys(pendingItems(message));
 function sourceOf(message: Message): Info | null {
     const items = atts(message),
         first = items[0];
@@ -112,16 +132,76 @@ function sourceOf(message: Message): Info | null {
         return null;
     return { source: first.source, sourceId: first.sourceId };
 }
+function fields(value: unknown): Record<string, unknown> | null {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value as Record<string, unknown> : null;
+}
+
+function rows(value: unknown): unknown[] | null {
+    if (Array.isArray(value)) return value;
+    const record = fields(value);
+    return record ? Object.values(record) : null;
+}
+
+function readAttachment(value: unknown): Attachment | null {
+    const record = fields(value);
+    const attachmentId = record?.id ?? record?.attachmentId;
+    if (!record || !wireId(attachmentId)) return null;
+    return {
+        ...record,
+        id: attachmentId,
+        source: typeof record.source === 'string' ? record.source : undefined,
+        sourceId: normalizedId(record.sourceId) ?? undefined,
+    };
+}
+
+function readMessage(value: unknown): Message | null {
+    const record = fields(value);
+    const messageId = normalizedId(record?.id ?? record?.messageId ?? record?.mailId);
+    if (!record || !messageId) return null;
+    const attachments = rows(record.attachments)?.map(readAttachment);
+    return {
+        ...record,
+        id: messageId,
+        status: typeof record.status === 'string' ? record.status.toUpperCase() : '',
+        // A malformed attachment leaves the provenance of the entire mail unverified.
+        attachments: attachments?.every((item) => item !== null) ? attachments : undefined,
+    };
+}
+
 function mailState(value: unknown): Mail | null {
-    const envelope = value as { mail?: Mail; data?: Mail } | null;
-    const data = (envelope?.mail ?? envelope?.data ?? value) as Mail | null;
-    if (Array.isArray(data)) return { messages: data.filter((m) => m && id(m.id)) };
-    return Array.isArray(data?.messages) ? { ...data, messages: data.messages.filter((m) => m && id(m.id)) } : null;
+    const pending = [value];
+    const seen = new Set<object>();
+    while (pending.length) {
+        const candidate = pending.pop();
+        const record = fields(candidate);
+        if (record) {
+            if (seen.has(record)) continue;
+            seen.add(record);
+            pending.push(record.data, record.mail);
+        }
+        const raw = Array.isArray(candidate) ? candidate : rows(record?.messages);
+        if (!raw) continue;
+        const messages = raw.map(readMessage).filter((message) => message !== null);
+        if (raw.length && !messages.length) continue;
+        const count = record?.pendingCount;
+        const pendingCount = typeof count === 'number' || (typeof count === 'string' && count.trim())
+            ? Number(count) : NaN;
+        return {
+            ...record,
+            messages,
+            pendingCount: Number.isSafeInteger(pendingCount) && pendingCount >= 0
+                ? pendingCount : messages.filter((message) => message.status === 'PENDING').length,
+        };
+    }
+    return null;
 }
 const busyStash = (settings: Settings, stash: Stash | undefined) =>
     settings.stashSorting === true ||
     settings.gameplayData?.gameplayBlockReason === 'stash-sorting' ||
     !!stash?.sortingTable?.items?.length;
+const stagedStock = (stash: Stash) =>
+    !!stash.sortingTable?.items?.length || stash.items.some((item) => item?.location === 'sorting_table');
 const canClaim = (info: Info, settings: Settings) =>
     info.source === 'EXPEDITION'
         ? settings.autoSendMerc?.autoClaim !== false
@@ -133,6 +213,7 @@ function create({
     send,
     owner = () => null,
     busy = () => false,
+    localSorting = () => false,
     now = Date.now,
     delay = setTimeout,
     cancel = clearTimeout,
@@ -152,6 +233,9 @@ function create({
         checking: object | null = null;
     let mailRevision = 0;
     let rewardSettingsRevision = 0, settingsRetryAt = 0, settingsRetryDelay = 0;
+    let sortingStash: { staged: boolean; at: number } | null = null;
+    let gameplaySortingAt: number | null = null, sortProofReadAt: number | null = null;
+    let sortingUnconfirmedAfterReconnect = false;
     let saleTransport: { requestId: string; work: Work; notSent: boolean } | null = null;
     const blocked = new Map<
         string,
@@ -160,9 +244,18 @@ function create({
     const claimRetries = new Set<string>();
     const freshSaleProofRetries = new Set<string>();
     const claimed = new Set<string>();
+    const confirmedSources = new Map<string, Info>();
+    const preferredSource = new Map<string, string>();
     const watches = new Map<string, { source: string; manual: boolean; complete: boolean; messages: Set<string> }>();
     function valid(bound: Scope | null, epoch = generation) {
         return epoch === generation && allowed() && same(bound, scope());
+    }
+    function clearWarehouseProof() {
+        stash = null;
+        sortingStash = null;
+        gameplaySortingAt = null;
+        sortProofReadAt = null;
+        sortingUnconfirmedAfterReconnect = false;
     }
     function reset() {
         generation++;
@@ -174,7 +267,7 @@ function create({
         checking = null;
         read = null;
         mail = null;
-        stash = null;
+        clearWarehouseProof();
         saleTransport = null;
         settingsRetryAt = 0;
         settingsRetryDelay = 0;
@@ -185,6 +278,8 @@ function create({
         claimRetries.clear();
         freshSaleProofRetries.clear();
         claimed.clear();
+        confirmedSources.clear();
+        preferredSource.clear();
         watches.clear();
     }
     function current() {
@@ -228,6 +323,30 @@ function create({
         const endpoint = owner();
         return !busy() && (!endpoint || endpoint === (info.source === 'EXPEDITION' ? 'auto-send' : 'auto-drone'));
     }
+    function recentSortObservation(at: number, lifetime = sortProofLifetime) {
+        const age = now() - at;
+        return age >= 0 && age < lifetime;
+    }
+    function liveSortingHold() {
+        return localSorting() || gameplaySortingAt !== null || sortingStash?.staged === true ||
+            sortingUnconfirmedAfterReconnect;
+    }
+    function strictSortingHold(settings: Settings, warehouse = stash?.data) {
+        return liveSortingHold() || busyStash(settings, warehouse);
+    }
+    function claimSortingHold(settings: Settings) {
+        if (liveSortingHold()) return true;
+        const hasRelease = sortingStash?.staged === false && recentSortObservation(sortingStash.at);
+        return !hasRelease && busyStash(settings, stash?.data);
+    }
+    function requestSortProof() {
+        if (localSorting() ||
+            (gameplaySortingAt !== null && recentSortObservation(gameplaySortingAt)) ||
+            (sortingStash?.staged === true && recentSortObservation(sortingStash.at)) ||
+            (sortProofReadAt !== null && recentSortObservation(sortProofReadAt, sortProofReadCooldown))) return;
+        sortProofReadAt = now();
+        send('COR3_REQUEST_EXPEDITION_STASH_PROOF');
+    }
     function manualClaim(info: Info): boolean {
         const watch = watches.get(info.sourceId);
         return watch?.source === info.source && watch.manual;
@@ -238,11 +357,11 @@ function create({
         void store.set({ expeditionMailNotice: code }).catch(() => {});
         if (code) log(code);
     }
-    function requestMail(force = false) {
+    function requestMail(force = false, afterCurrent = false) {
         const at = now();
         if (!current() || (!force && lastMailRead !== null && at >= lastMailRead && at - lastMailRead < 15000)) return;
         lastMailRead = at;
-        send('COR3_REQUEST_EXPEDITION_MAIL');
+        send('COR3_REQUEST_EXPEDITION_MAIL', afterCurrent ? { afterCurrent: true } : undefined);
     }
     function completeSources(proven?: Message) {
         if (!mail) return;
@@ -262,22 +381,33 @@ function create({
     }
     function watch(source: string, sourceId: string, manual = false) {
         if (!current() || !sourceTypes.has(source) || !id(sourceId)) return;
-        const prior = watches.get(sourceId);
+        const existing = watches.get(sourceId);
+        const prior = existing?.source === source ? existing : undefined;
+        const messages = prior?.messages ?? new Set<string>();
+        if (!prior) {
+            for (const [messageId, info] of confirmedSources) {
+                if (info.source === source && info.sourceId === sourceId) messages.add(messageId);
+            }
+        }
+        preferredSource.set(source, sourceId);
         watches.set(sourceId, {
             source,
             manual: manual || prior?.manual === true,
             complete: prior?.complete === true,
-            messages: prior?.messages ?? new Set(),
+            messages,
         });
         completeSources();
-        const hasAvailableMail = mail?.messages.some((message) => {
-            if (message.status !== 'PENDING' || blocked.has(message.id) || claimed.has(message.id)) return false;
+        const pending = mail?.messages.filter((message) => {
+            if (message.status !== 'PENDING') return false;
             const info = sourceOf(message);
             return info?.source === source && info.sourceId === sourceId;
         });
+        const available = pending?.some(message => !blocked.has(message.id) && !claimed.has(message.id));
         // A blocked PENDING snapshot must not suppress the read that verifies a later native claim.
-        if (!watches.get(sourceId)?.complete && !hasAvailableMail)
-            requestMail();
+        if (!watches.get(sourceId)?.complete && !available) {
+            const newSourceWithoutMail = !prior && !pending?.length;
+            requestMail(newSourceWithoutMail, newSourceWithoutMail);
+        }
         wake();
     }
     function nextStash(work: Work, request: () => void, timeout = 12000) {
@@ -307,6 +437,14 @@ function create({
         const warehouse = data.stash;
         const revision = Number.isSafeInteger(data.stashRevision) && (data.stashRevision ?? 0) > 0
             ? data.stashRevision : undefined;
+        if (stagedStock(warehouse)) {
+            sortingStash = { staged: true, at: now() };
+        } else if (revision !== undefined && ['get.state', 'update.state'].includes(data.action) &&
+            Array.isArray(warehouse.sortingTable?.items)) {
+            sortingStash = { staged: false, at: now() };
+            gameplaySortingAt = null;
+            sortingUnconfirmedAfterReconnect = false;
+        }
         let layoutKey: string | undefined;
         stash = {
             data: warehouse,
@@ -320,43 +458,70 @@ function create({
         if (read && stashVersion > read.version && valid(read.work.scope, read.work.epoch)) read.finish(stash);
         wake();
     }
+    function onGameplay(sorting: boolean) {
+        if (!current()) return;
+        if (sorting) {
+            gameplaySortingAt = now();
+            if (sortingStash?.staged === false) sortingStash = null;
+        } else {
+            if (gameplaySortingAt === null) return;
+            gameplaySortingAt = null;
+        }
+        wake();
+    }
+    function onTransport() {
+        if (!current()) return;
+        const needsProof = sortingUnconfirmedAfterReconnect || gameplaySortingAt !== null || sortingStash?.staged === true;
+        clearWarehouseProof();
+        sortingUnconfirmedAfterReconnect = needsProof;
+        wake();
+    }
+    function isCapacityFailure(error: GameError | undefined) {
+        if (typeof error === 'string') return space?.isCapacityError(error) === true;
+        return !!error && (space?.isCapacityError(error.code) === true || space?.isCapacityError(error.message) === true);
+    }
     function outcome(wait: Wait, event: MailEvent): Outcome | null {
         if (event.action !== wait.action) return null;
         const data = event.data as ReceiptData | null;
         const requestMatches = event.requestId === wait.requestId;
-        if (event.requestId && !requestMatches) return null;
-        if (event.transport) return requestMatches && event.transport === 'not-sent' ? { status: 'not-sent' } : null;
-        if (data?.messageId != null && data.messageId !== wait.messageId) return null;
-        if (data?.attachmentId != null && !wait.attachments.has(data.attachmentId)) return null;
+        if (event.transport) {
+            if (requestMatches && event.transport === 'sent') wait.sent = true;
+            return requestMatches && event.transport === 'not-sent' ? { status: 'not-sent' } : null;
+        }
+        // Native replies assign their own UUIDv7 even when the command omits an ID.
+        // For such replies require a sent command and exact message or attachment evidence.
+        if (event.requestId && !requestMatches &&
+            (!wait.sent || typeof event.requestId !== 'string' || !nativeMailReceiptId.test(event.requestId))) return null;
+        const messageId = normalizedId(data?.messageId);
+        const attachmentId = normalizedId(data?.attachmentId);
+        if (data?.messageId != null && messageId !== wait.messageId) return null;
+        if (data?.attachmentId != null && (attachmentId === null || !wait.attachments.has(attachmentId))) return null;
         const matches =
             requestMatches ||
             (wait.attachmentId === undefined
-                ? data?.messageId === wait.messageId
-                : data?.attachmentId === wait.attachmentId);
+                ? messageId === wait.messageId
+                : attachmentId === wait.attachmentId);
         const rows = data?.results;
         const relevant =
-            Array.isArray(rows) && rows.length > 0 && rows.every((x) => wait.attachments.has(x?.attachmentId));
+            Array.isArray(rows) && rows.length > 0 && rows.every((row) => {
+                const key = normalizedId(row?.attachmentId);
+                return key !== null && wait.attachments.has(key);
+            });
         if ((!matches && !relevant) || (Array.isArray(rows) && rows.length > 0 && !relevant)) return null;
         if (event.error)
-            return {
-                status: (
-                    typeof event.error === 'string'
-                        ? space?.isCapacityError(event.error)
-                        : space?.isCapacityError(event.error.code) || space?.isCapacityError(event.error.message)
-                )
-                    ? 'capacity'
-                    : 'rejected',
-            };
+            return { status: isCapacityFailure(event.error) ? 'capacity' : 'rejected' };
+        const confirmed: Outcome = { status: 'claimed', automaticReceipt: wait.automatic && (requestMatches || wait.sent) };
         if (relevant) {
             const successful = rows.filter((row) => String(row.status).toLowerCase() === 'claimed');
-            if (new Set(successful.map((row) => row.attachmentId)).size === wait.attachments.size)
-                return { status: 'claimed' };
+            if (new Set(successful.map((row) => normalizedId(row.attachmentId))).size === wait.attachments.size)
+                return confirmed;
             if (successful.length) return { status: 'partial' };
             return {
-                status: rows.some((row) => space?.isCapacityError(row.message ?? row.status)) ? 'capacity' : 'rejected',
+                status: rows.some(row => isCapacityFailure(row.error) ||
+                    [row.code, row.status, row.message, row.reason].some(isCapacityFailure)) ? 'capacity' : 'rejected',
             };
         }
-        if (String(data?.status).toLowerCase() === 'claimed') return { status: 'claimed' };
+        if (String(data?.status).toLowerCase() === 'claimed') return confirmed;
         return null;
     }
     function claim(work: Work, placement: Placement | null = null) {
@@ -365,13 +530,18 @@ function create({
                 resolve({ status: 'deferred' });
                 return;
             }
+            const items = remaining(work);
             const attachmentId = placement?.attachmentId;
-            const ids = attachmentId !== undefined ? [attachmentId] : remaining(work).map((a) => a.id);
-            const attachments = new Set(ids);
+            if (!items.length || (placement && !items.some(item => String(item.id) === String(attachmentId)))) {
+                resolve({ status: 'deferred' });
+                return;
+            }
+            const ids = attachmentId !== undefined ? [attachmentId] : items.map((a) => a.id);
+            const attachments = new Set(ids.map(String));
             if (
                 !ids.length ||
                 attachments.size !== ids.length ||
-                !ids.every((value) => id(value) || (Number.isSafeInteger(value) && Number(value) > 0))
+                !ids.every(wireId)
             ) {
                 resolve({ status: 'unknown' });
                 return;
@@ -383,25 +553,29 @@ function create({
                 resolve(value);
             };
             const deadline = delay(() => finish({ status: 'unknown' }), 15000);
+            const automatic = !manualClaim(work.info);
             work.wait = {
                 requestId,
+                automatic,
+                sent: false,
                 attachments,
                 messageId: work.message.id,
-                attachmentId,
+                attachmentId: attachmentId === undefined ? undefined : String(attachmentId),
                 action: placement ? 'claim.item' : 'claim.all',
                 finish,
             };
             send(
                 placement ? 'COR3_MAIL_CLAIM_ITEM' : 'COR3_MAIL_CLAIM_ALL',
                 { ...(placement ?? { messageId: work.message.id }), requestId,
-                    ...(manualClaim(work.info) ? {} : { automaticSource: work.info.source }) },
+                    ...(automatic ? { automaticSource: work.info.source } : {}) },
             );
         });
     }
     function onMail(event: MailEvent) {
         const bound = current();
         if (!bound) return;
-        if (event.action === 'update.state' || event.action === 'get.state') {
+        const stateAction = event.action == null || event.action === 'update.state' || event.action === 'get.state';
+        if (stateAction && event.error == null && event.transport == null) {
             const next = mailState(event.data);
             if (!next) return;
             mail = next;
@@ -417,14 +591,22 @@ function create({
             }
             completeSources();
             wake();
-            return;
+            return true;
         }
         const work = active,
             wait = work?.wait;
         if (!work || !wait || !valid(work.scope, work.epoch)) return;
         const result = outcome(wait, event);
-        if (result) wait.finish(result);
-        else if (!event.transport && event.action === wait.action) requestMail();
+        if (result) {
+            wait.finish(result);
+            if (result.automaticReceipt) log('expedition-mail.claim-confirmed');
+        } else if (!event.transport && event.action === wait.action) {
+            if (!wait.unmatchedReplyLogged) {
+                wait.unmatchedReplyLogged = true;
+                log('expedition-mail.claim-reply-unmatched');
+            }
+            requestMail();
+        }
     }
     function onSaleTransport(requestId: string, outcome: string) {
         if (outcome !== 'not-sent' || saleTransport?.requestId !== requestId) return;
@@ -433,7 +615,9 @@ function create({
     }
     function remaining(work: Work) {
         const latest = mail?.messages.find((m) => m.id === work.message.id && m.status === 'PENDING');
-        return latest ? pendingItems(latest) : [];
+        if (!latest) return [];
+        const info = sourceOf(latest);
+        return info?.source === work.info.source && info.sourceId === work.info.sourceId ? pendingItems(latest) : [];
     }
     function retryWithFreshSaleProof(work: Work): Status {
         if (freshSaleProofRetries.has(work.message.id)) return 'capacity';
@@ -457,7 +641,7 @@ function create({
         const items = remaining(work);
         if (!items.length) return 'unknown';
         const placements =
-            latest && !busyStash(settings, latest.data) ? space?.planPlacements?.(latest.data, items) : null;
+            latest && !strictSortingHold(settings, latest.data) ? space?.planPlacements?.(latest.data, items) : null;
         if (placements?.length) {
             let claimedPlacement = false;
             for (const placement of placements) {
@@ -465,7 +649,7 @@ function create({
                 if (
                     !latestRules ||
                     !valid(work.scope, work.epoch) ||
-                    busyStash(latestRules, stash?.data) ||
+                    strictSortingHold(latestRules) ||
                     (!canClaim(work.info, latestRules) && !manualClaim(work.info))
                 )
                     return claimedPlacement ? 'partial' : 'deferred';
@@ -480,13 +664,16 @@ function create({
             settings.autoSellForExpeditionRewards !== true ||
             !canClaim(work.info, settings) ||
             !latest ||
-            busyStash(settings, latest.data) ||
+            strictSortingHold(settings, latest.data) ||
             !permits(work.info)
         )
             return 'capacity';
         const attachmentSnapshot = JSON.stringify(items);
-        const sale = space?.selectSale(latest.data, items, settings.expeditionRewardKeepRules);
-        if (!sale) return 'capacity';
+        const sale = space?.selectSale(
+            latest.data, items, settings.expeditionRewardKeepRules, settings.expeditionRewardSaleTiers,
+            settings.expeditionRewardSalePriceLimits,
+        );
+        if (!sale) return space?.placementBlocked?.(latest.data, items) ? 'sale-no-candidate' : 'capacity';
         const token = 'relay-sale-' + globalThis.crypto.randomUUID();
         const identity = { messageId: work.message.id, token };
         // Reserve before send. Legacy reservations still block a repeat after an unknown result.
@@ -510,7 +697,7 @@ function create({
                 !valid(work.scope, work.epoch) ||
                 confirmed.autoSellForExpeditionRewards !== true ||
                 !canClaim(work.info, confirmed) ||
-                busyStash(confirmed, stash?.data) ||
+                strictSortingHold(confirmed) ||
                 !permits(work.info) ||
                 !currentStash ||
                 currentStash.revision === undefined
@@ -519,7 +706,10 @@ function create({
             if (!freshStash(currentStash)) return retryWithFreshSaleProof(work);
             const currentItems = remaining(work);
             if (JSON.stringify(currentItems) !== attachmentSnapshot) return 'deferred';
-            const freshCandidate = space?.selectSale(currentStash.data, currentItems, confirmed.expeditionRewardKeepRules);
+            const freshCandidate = space?.selectSale(
+                currentStash.data, currentItems, confirmed.expeditionRewardKeepRules, confirmed.expeditionRewardSaleTiers,
+                confirmed.expeditionRewardSalePriceLimits,
+            );
             if (freshCandidate?.itemId !== sale.itemId || freshCandidate.quantity !== sale.quantity) return 'deferred';
             const expectedStashRevision = currentStash.revision;
             saleTransport = transport;
@@ -551,7 +741,7 @@ function create({
                 !latestRules ||
                 !valid(work.scope, work.epoch) ||
                 !canClaim(work.info, latestRules) ||
-                busyStash(latestRules, stash?.data)
+                strictSortingHold(latestRules)
             )
                 return 'deferred';
             return (await claim(work)).status;
@@ -576,7 +766,7 @@ function create({
             return (
                 permits(info) &&
                 (!previous ||
-                    (['capacity', 'sale-unknown'].includes(previous.reason) && previous.stash !== stash?.key) ||
+                    (['capacity', 'sale-unknown', 'sale-no-candidate'].includes(previous.reason) && previous.stash !== stash?.key) ||
                     (previous.reason === 'not-sent' &&
                         previous.mailRevision < mailRevision &&
                         !claimRetries.has(message.id)))
@@ -597,31 +787,38 @@ function create({
             if (checking === ticket) checking = null;
         }
         const settings = currentSettings(observation);
-        if (!settings || active || !valid(bound, epoch) || busyStash(settings, stash?.data)) return;
-        const chosen = available.find(
-            ({ message, info }) =>
-                info &&
-                (canClaim(info, settings) || manualClaim(info)) &&
-                mail?.messages.some((m) => m.id === message.id && m.status === 'PENDING'),
-        );
+        if (!settings || active || !valid(bound, epoch)) return;
+        const ready = ({ message, info }: (typeof available)[number]) =>
+            (canClaim(info, settings) || manualClaim(info)) &&
+            mail?.messages.some((m) => m.id === message.id && m.status === 'PENDING');
+        const chosen = available.find(entry =>
+            preferredSource.get(entry.info.source) === entry.info.sourceId && ready(entry)) ??
+            available.find(ready);
         if (!chosen?.info || !permits(chosen.info)) return;
+        if (claimSortingHold(settings)) {
+            notice(bound, 'expedition-mail.sorting');
+            requestSortProof();
+            return;
+        }
+        if (noted === 'expedition-mail.sorting') notice(bound, null);
         const work: Work = { scope: bound, epoch, message: chosen.message, info: chosen.info, wait: null };
         if (blocked.get(work.message.id)?.reason === 'not-sent') claimRetries.add(work.message.id);
         active = work;
         try {
-            const needsWarehouse = settings.autoSellForExpeditionRewards === true && !freshStash(stash);
+            const needsWarehouse = settings.autoSellForExpeditionRewards === true && !freshStash(stash) &&
+                !strictSortingHold(settings);
             if (needsWarehouse) await nextStash(work, () => send('COR3_REQUEST_STASH'));
             if (!valid(bound, epoch) || !permits(work.info)) return;
             const rules = needsWarehouse ? currentSettings(await readSettings(bound, epoch)) : settings;
             if (
                 !rules ||
                 !valid(bound, epoch) ||
-                busyStash(rules, stash?.data) ||
+                claimSortingHold(rules) ||
                 !permits(work.info) ||
                 (!canClaim(work.info, rules) && !manualClaim(work.info))
             )
                 return;
-            const warehouse = stash?.data;
+            const warehouse = freshStash(stash) ? stash.data : undefined;
             const items = remaining(work);
             if (!items.length) return;
             const cells = items.reduce((sum, a) => sum + (Number(a.width) || 1) * (Number(a.height) || 1), 0);
@@ -629,13 +826,21 @@ function create({
                 typeof warehouse?.maxCapacity === 'number' &&
                 typeof warehouse.currentUsage === 'number' &&
                 warehouse.maxCapacity - warehouse.currentUsage < cells;
-            let result = lacksSpace ? 'capacity' : (await claim(work)).status;
-            if (result === 'capacity' && valid(bound, work.epoch)) result = await makeSpace(work, rules);
+            const blockedByLayout = stash?.revision !== undefined && warehouse &&
+                space?.placementBlocked?.(warehouse,items);
+            let result = lacksSpace || blockedByLayout ? 'capacity' : (await claim(work)).status;
+            if (result === 'capacity' && valid(bound, work.epoch) && !strictSortingHold(rules))
+                result = await makeSpace(work, rules);
             if (!valid(bound, work.epoch) || result === 'deferred') return;
             settingsRetryAt = 0;
             settingsRetryDelay = 0;
             if (result === 'claimed') {
                 claimed.add(work.message.id);
+                confirmedSources.set(work.message.id, work.info);
+                if (confirmedSources.size > confirmedSourceLimit) {
+                    const oldest = confirmedSources.keys().next().value;
+                    if (oldest !== undefined) confirmedSources.delete(oldest);
+                }
                 blocked.delete(work.message.id);
                 claimRetries.delete(work.message.id);
                 freshSaleProofRetries.delete(work.message.id);
@@ -652,17 +857,19 @@ function create({
                     bound,
                     result === 'capacity'
                         ? 'expedition-mail.capacity'
-                        : result === 'sale-unknown'
-                          ? 'expedition-mail.sale-unknown'
-                          : 'expedition-mail.claim-unconfirmed',
+                        : ['sale-unknown', 'sale-no-candidate'].includes(result)
+                          ? 'expedition-mail.' + result
+                          : result === 'rejected'
+                            ? 'expedition-mail.claim-rejected'
+                            : 'expedition-mail.claim-unconfirmed',
                 );
                 if (
                     result === 'partial' &&
-                    attachmentKey(work.message) !== JSON.stringify(remaining(work).map((a) => a.id))
+                    attachmentKey(work.message) !== attachmentKeys(remaining(work))
                 )
                     blocked.delete(work.message.id);
                 if (result === 'not-sent' && !claimRetries.has(work.message.id)) requestMail(true);
-                else if (result !== 'capacity' && result !== 'sale-unknown') requestMail();
+                else if (!['capacity', 'sale-unknown', 'sale-no-candidate'].includes(result)) requestMail();
             }
         } catch {
             if (valid(bound, work.epoch) && work.message) {
@@ -682,13 +889,16 @@ function create({
         }
     }
     function settingsChanged(changes: Partial<{ [Key in keyof Settings]: { oldValue?: Settings[Key]; newValue?: Settings[Key] } }>) {
-        const changedRules = Object.hasOwn(changes, 'expeditionRewardKeepRules');
+        const changedRules = ['expeditionRewardKeepRules', 'expeditionRewardSaleTiers', 'expeditionRewardSalePriceLimits']
+            .some(key => Object.hasOwn(changes, key));
         const merc = changes.autoSendMerc, drone = changes.autoDrone, gameplay = changes.gameplayData;
         const mercClaimChanged = merc?.oldValue?.autoClaim !== merc?.newValue?.autoClaim;
         const droneClaimChanged = drone?.oldValue?.autoClaim !== drone?.newValue?.autoClaim ||
             drone?.oldValue?.paused !== drone?.newValue?.paused;
         const sortingChanged = gameplay?.oldValue?.gameplayBlockReason !== gameplay?.newValue?.gameplayBlockReason &&
             (gameplay?.oldValue?.gameplayBlockReason === 'stash-sorting' || gameplay?.newValue?.gameplayBlockReason === 'stash-sorting');
+        if (changes.stashSorting?.newValue === true && changes.stashSorting.oldValue !== true && sortingStash?.staged === false)
+            sortingStash = null;
         if (changedRules || changes.autoSellForExpeditionRewards || changes.stashSorting || mercClaimChanged || droneClaimChanged || sortingChanged)
             rewardSettingsRevision++;
         if (changes.autoSellForExpeditionRewards?.newValue === true || changedRules ||
@@ -696,12 +906,14 @@ function create({
             (droneClaimChanged && drone?.newValue?.autoClaim !== false && drone?.newValue?.paused !== true) ||
             (changes.stashSorting && changes.stashSorting.newValue !== true) ||
             (sortingChanged && gameplay?.newValue?.gameplayBlockReason !== 'stash-sorting')) {
-            for (const [key, value] of blocked) if (value.reason === 'capacity') blocked.delete(key);
+            for (const [key, value] of blocked) if (value.reason === 'capacity' || value.reason === 'sale-no-candidate') blocked.delete(key);
         }
         if (settingsKeys.some((key) => Object.hasOwn(changes, key))) wake();
     }
     return Object.freeze({
         onMail,
+        onGameplay,
+        onTransport,
         receiveStash,
         onSaleTransport,
         watch,

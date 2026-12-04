@@ -4,12 +4,18 @@
   var OrigWebSocket = window.WebSocket;
   var trackedSockets = [];
   var socketLastActivity = /* @__PURE__ */ new Map();
+  let expeditionMailReadySocket = null;
   var _activeSocket = null;
   function getActiveSocket() {
     return _activeSocket;
   }
   function setActiveSocket(ws) {
+    if (_activeSocket === ws) return;
     _activeSocket = ws;
+    expeditionMailReadySocket = null;
+    rewardStashProof = null;
+    rewardStashSorting = false;
+    rewardStashStaged = false;
   }
   var _capturedBearerToken = null;
   function getCapturedBearerToken() {
@@ -269,6 +275,10 @@
                   setActiveSocket(ws);
                 }
                 socketLastActivity.set(ws, Date.now());
+                if (expeditionMailReadySocket !== ws && cor3AutomationAllowed()) {
+                  expeditionMailReadySocket = ws;
+                  window.postMessage({type:'COR3_EXPEDITION_MAIL_TRANSPORT_READY'},location.origin);
+                }
               }
               var raw = event.data;
               if (raw instanceof ArrayBuffer || raw instanceof Blob || typeof Uint8Array !== "undefined" && ArrayBuffer.isView(raw) && !(raw instanceof DataView)) {
@@ -339,7 +349,7 @@
     return elapsed < 0 ? WS_THROTTLE_MS : elapsed;
   }
   function transportState(code) { window.postMessage({type:'COR3_TRANSPORT_STATE',code},location.origin); }
-  function wsSendRaw(msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend) {
+  function wsSendRaw(msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend,onSent) {
     stamp=stamp||packetStamp();
     if(!packetValid(stamp,msg)){transportState('PACKET_EXPIRED');onNotSent?.();return false;}
     if(!window.__cor3MasterGate.permitsPacket(msg)){onNotSent?.();return false;}
@@ -359,6 +369,7 @@
         // Keep the original request identity even when the wire format is MessagePack.
         noteMarketReadRequest(activeSocket,msg,marketObserver);
         wsSendLastTime=Date.now();
+        onSent?.();
         return true;
       }catch{
         transportState('SEND_UNCONFIRMED');
@@ -376,15 +387,15 @@
     wsSendFlushTimer=null;if(!wsSendQueue.length)return;
     var elapsed=elapsedSinceSend();
     if(elapsed<WS_THROTTLE_MS){scheduleFlush(WS_THROTTLE_MS-elapsed);return;}
-    const entry=wsSendQueue.shift();wsSendRaw(entry.msg,entry.stamp,entry.onNotSent,entry.onUnconfirmed,entry.marketObserver,entry.beforeSend);
+    const entry=wsSendQueue.shift();wsSendRaw(entry.msg,entry.stamp,entry.onNotSent,entry.onUnconfirmed,entry.marketObserver,entry.beforeSend,entry.onSent);
     if(wsSendQueue.length)scheduleFlush(WS_THROTTLE_MS);
   }
-  function wsSend(msg,onNotSent,onUnconfirmed,marketObserver,beforeSend) {
+  function wsSend(msg,onNotSent,onUnconfirmed,marketObserver,beforeSend,onSent) {
     if(!window.__cor3MasterGate||!window.__cor3MasterGate.permitsPacket(msg))return false;
     const stamp=packetStamp(),elapsed=elapsedSinceSend();
-    if(elapsed>=WS_THROTTLE_MS&&!wsSendQueue.length)return wsSendRaw(msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend);
+    if(elapsed>=WS_THROTTLE_MS&&!wsSendQueue.length)return wsSendRaw(msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend,onSent);
     if(wsSendQueue.length>=WS_QUEUE_MAX){transportState('QUEUE_FULL');return false;}
-    wsSendQueue.push({msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend});if(!wsSendFlushTimer)scheduleFlush(Math.max(0,WS_THROTTLE_MS-elapsed));return true;
+    wsSendQueue.push({msg,stamp,onNotSent,onUnconfirmed,marketObserver,beforeSend,onSent});if(!wsSendFlushTimer)scheduleFlush(Math.max(0,WS_THROTTLE_MS-elapsed));return true;
   }
   function queueRetryOp(opName) {
     if (!cor3AutomationAllowed()) return;
@@ -399,13 +410,13 @@
   function delay(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
-  function leaveRoom(room) {
-    if (!joinedRooms.has(room)) return false;
-    if (!wsSend('42["leave-room",{"room":"' + room + '"}]')) return false;
+  function leaveRoom(room, beforeSend, force = false) {
+    if (!force && !joinedRooms.has(room)) return false;
+    if (!wsSend('42["leave-room",{"room":"' + room + '"}]', undefined, undefined, undefined, beforeSend)) return false;
     joinedRooms.delete(room);
     return true;
   }
-  function sendJoin(room) {
+  function sendJoin(room, beforeSend) {
     var joinData = { room };
     var capturedBearerToken = getCapturedBearerToken();
     if (capturedBearerToken) {
@@ -416,21 +427,22 @@
     if (window.__cor3WebVersion) {
       joinData.clientVersion = window.__cor3WebVersion;
     }
-    if (!wsSend('42["join-room",' + JSON.stringify(joinData) + "]")) return false;
+    if (!wsSend('42["join-room",' + JSON.stringify(joinData) + "]", undefined, undefined, undefined, beforeSend)) return false;
     joinedRooms.add(room);
   }
 
-  async function enterRooms(rooms) {
+  async function enterRooms(rooms, beforeSend, forceLeave = false) {
     const stamp = packetStamp();
     const valid = () => stamp.generation === window.__cor3MasterGate.snapshot().generation &&
-      stamp.abort === getMarketRefreshAbortId() && cor3AutomationAllowed();
+      stamp.abort === getMarketRefreshAbortId() && cor3AutomationAllowed() && (!beforeSend || beforeSend());
     for (const room of rooms.slice().reverse()) {
       if (!valid()) return false;
-      if (leaveRoom(room)) await delay(humanDelay());
+      if (leaveRoom(room, beforeSend, forceLeave)) await delay(humanDelay());
+      else if (forceLeave) return false;
     }
     for (const room of rooms) {
       if (!valid()) return false;
-      sendJoin(room);
+      if (sendJoin(room, beforeSend) === false && beforeSend) return false;
       await delay(humanDelay());
     }
     return valid();
@@ -743,14 +755,23 @@
     return false;
   }
   let marketJobsReadSerial = 0;
-  let rewardStashSerial = 0, rewardStashProof = null, rewardSaleEpoch = 0, rewardStashSorting = false;
+  let rewardStashSerial = 0, rewardStashProof = null, rewardSaleEpoch = 0;
+  let rewardStashSorting = false, rewardStashStaged = false, rewardLocalSorting = false;
   const rewardStashActions = new Set(['update.state','get.state','sell.item','move.item']);
   function observeRewardStash(payload,socket) {
-    if (!rewardStashActions.has(payload.event?.action)) return null;
+    const action = payload.event?.action;
+    if (!rewardStashActions.has(action) || !socket || socket !== getActiveSocket() || socket.__cor3IsMinigame) return null;
     rewardStashProof = null;
-    if (!socket || socket.__cor3IsMinigame || payload.error || !Array.isArray(payload.data?.items)) return null;
-    const stamp = packetStamp();
-    rewardStashProof = {revision:++rewardStashSerial,stamp,socket,busy:!!payload.data.sortingTable?.items?.length};
+    if (payload.error || !Array.isArray(payload.data?.items)) return null;
+    const table = payload.data.sortingTable?.items;
+    if (table?.length || payload.data.items.some(item => item?.location === 'sorting_table')) {
+      rewardStashStaged = true;
+    } else if ((action === 'get.state' || action === 'update.state') && Array.isArray(table)) {
+      // A full empty table supersedes an older gameplay sort reason.
+      rewardStashStaged = false;
+      rewardStashSorting = false;
+    }
+    rewardStashProof = {revision:++rewardStashSerial,stamp:packetStamp(),socket,busy:rewardStashStaged};
     return rewardStashProof.revision;
   }
   function handleMercConfigureReceipt(payload,socket) {
@@ -855,13 +876,16 @@
       return;
     }
     if (eventName === "gameplay" && payload && payload.event && payload.event.action === "update.state") {
-      if (payload.data && typeof payload.data === 'object') {
-        rewardStashSorting = payload.data.gameplayBlockReason === 'stash-sorting';
-      }
+      const reason = payload.data?.gameplayBlockReason;
+      const currentSocket = socket && socket === getActiveSocket() && !socket.__cor3IsMinigame;
+      const sorting = currentSocket && !payload.error && (reason === null || typeof reason === 'string')
+        ? reason === 'stash-sorting' : undefined;
+      if (sorting !== undefined) rewardStashSorting = sorting;
       window.postMessage({
         type: "COR3_WS_GAMEPLAY",
-        data: payload.data || null
-      }, "*");
+        data: payload.data || null,
+        sorting
+      }, location.origin);
       return;
     }
     if (eventName === "loadout" && payload) {
@@ -1420,14 +1444,14 @@
       return;
     }
     const saleEpoch = rewardSaleEpoch;
-    const message = '42'+JSON.stringify(['event',{event:{name:'stash',action:'sell.item'},data:{itemId,quantity},requestId}]);
+    const message = '42'+JSON.stringify(['event',{event:{name:'stash',action:'sell.item'},data:{itemId,quantity}}]);
     const beforeSend = () => {
       const windows = globalThis.Cor3PageLifetime?.timedWindows?.();
       if (proof !== rewardStashProof || saleEpoch !== rewardSaleEpoch || proof.socket !== getActiveSocket() ||
-        rewardStashSorting || proof.busy || !Array.isArray(windows) || windows.length || !packetValid(proof.stamp,message)) return false;
+        rewardLocalSorting || rewardStashSorting || rewardStashStaged || proof.busy || !Array.isArray(windows) || windows.length || !packetValid(proof.stamp,message)) return false;
       setTimeout(() => {
         if (cor3AutomationAllowed() && proof.stamp.generation === window.__cor3MasterGate.snapshot().generation &&
-          proof.stamp.abort === getMarketRefreshAbortId() && !rewardStashSorting && !globalThis.Cor3PageLifetime?.timedWindows?.()?.length) window.__cor3RequestStash();
+          proof.stamp.abort === getMarketRefreshAbortId() && !rewardLocalSorting && !rewardStashSorting && !rewardStashStaged && !globalThis.Cor3PageLifetime?.timedWindows?.()?.length) window.__cor3RequestStash();
       },1500);
       return true;
     };
@@ -1458,18 +1482,49 @@
     wsSend('42["event",{"event":{"name":"stash","action":"move.item"},"data":' + JSON.stringify(data) + "}]");
     return true;
   };
-  function sendRewardMail(action,data,requestId,automaticSource) {
-    const msg='42'+JSON.stringify(['event',{event:{name:'mail',action},data,...(requestId?{requestId}:{})}]);
-    if(typeof requestId!=='string'||!requestId.startsWith('relay-mail-'))return wsSend(msg);
+  function requestExpeditionStashProof() {
+    const socket = getActiveSocket();
+    if (!cor3AutomationAllowed() || rewardLocalSorting || !socket || socket.__cor3IsMinigame ||
+        socket.readyState !== OrigWebSocket.OPEN) return;
+    const message = '42["event",{"event":{"name":"stash","action":"get.state"},"data":{}}]';
+    wsSend(message, undefined, undefined, undefined, active =>
+      active === socket && getActiveSocket() === socket && !rewardLocalSorting &&
+      !globalThis.Cor3PageLifetime?.timedWindows?.()?.length);
+  }
+  function requestExpeditionMailState(viaStash = false) {
+    const socket = getActiveSocket();
+    if (!socket || socket.__cor3IsMinigame || socket.readyState !== OrigWebSocket.OPEN) return;
+    const onSocket = (active = getActiveSocket()) =>
+      active === socket && getActiveSocket() === socket && socket.readyState === OrigWebSocket.OPEN;
+    // The native stash room also pushes mailbox state. Use it for one timed retry.
+    const stashEpoch = rewardSaleEpoch;
+    const stashAvailable = () => stashEpoch === rewardSaleEpoch && !rewardLocalSorting && !rewardStashSorting && !rewardStashStaged && !rewardStashProof?.busy;
+    if (viaStash && !stashAvailable()) return;
+    const room = viaStash ? 'stash' : 'mail';
+    const canUseRoom = (active) => onSocket(active) && (!viaStash || stashAvailable());
+    // The game can join these rooms outside Relay's local room tracker.
+    void enterRooms([room], canUseRoom, true).then(ready => {
+      if (ready && !viaStash && onSocket()) sendRewardMail('get.state', {}, undefined, undefined, onSocket);
+    });
+  }
+  function sendRewardMail(action,data,requestId,automaticSource,onSocket) {
+    // Keep Relay's transport nonce local. The game's native mail command takes
+    // only event and data; its receipts identify the message or attachments.
+    const msg='42'+JSON.stringify(['event',{event:{name:'mail',action},data}]);
+    if(typeof requestId!=='string'||!requestId.startsWith('relay-mail-'))
+      return wsSend(msg, undefined, undefined, undefined, onSocket);
     let reported=false;
-    const notSent=()=>{
+    const reportTransport=transport=>{
       if(reported)return;
       reported=true;
-      window.postMessage({type:'COR3_WS_MAIL',action,requestId,transport:'not-sent'},location.origin);
+      window.postMessage({type:'COR3_WS_MAIL',action,requestId,transport},location.origin);
     };
+    const notSent=()=>reportTransport('not-sent');
     const generation=Object.hasOwn(rewardClaimEpoch,automaticSource)?rewardClaimEpoch[automaticSource]:null;
-    const beforeSend=generation===null?undefined:()=>generation===rewardClaimEpoch[automaticSource];
-    const accepted=wsSend(msg,notSent,()=>{reported=true;},undefined,beforeSend);
+    const socket = getActiveSocket();
+    const beforeSend = active => active === socket && !rewardLocalSorting && !rewardStashSorting && !rewardStashStaged &&
+      (generation === null || generation === rewardClaimEpoch[automaticSource]);
+    const accepted=wsSend(msg,notSent,()=>reportTransport('unknown'),undefined,beforeSend,()=>reportTransport('sent'));
     if(!accepted)notSent();
     return accepted;
   }
@@ -3992,8 +4047,11 @@
           });
         })(event.data.serverId);
       }
-      if (event.data?.type === "COR3_REQUEST_EXPEDITION_MAIL") {
-        void enterRooms(['mail']).then(ready=>{if(ready)sendRewardMail('get.state',{});});
+      if (event.origin === location.origin && event.data?.type === "COR3_REQUEST_EXPEDITION_STASH_PROOF") {
+        requestExpeditionStashProof();
+      }
+      if (event.origin === location.origin && event.data?.type === "COR3_REQUEST_EXPEDITION_MAIL") {
+        requestExpeditionMailState(event.data.viaStash === true);
       }
       if (event.data && event.data.type === "COR3_REQUEST_STASH") {
         window.__cor3RequestStash();
@@ -4048,6 +4106,11 @@
       }
       if (event.data && event.data.type === "COR3_LEAVE_STASH") {
         leaveRoom("stash");
+      }
+      if (event.origin === location.origin && event.data?.type === "COR3_REWARD_LOCAL_SORTING") {
+        rewardLocalSorting = event.data.active === true;
+        if (rewardLocalSorting) rewardSaleEpoch++;
+        return;
       }
       if (event.origin === location.origin && event.data?.type === "COR3_INVALIDATE_REWARD_SALES") {
         rewardSaleEpoch++;
@@ -4229,6 +4292,7 @@
     pendingMercLaunch?.cancel();
     rewardStashProof = null;
     rewardStashSorting = false;
+    rewardStashStaged = false;
     rewardSaleEpoch++;
     window.__cor3ResetInitialFetch();
     pendingRetryOps = [];

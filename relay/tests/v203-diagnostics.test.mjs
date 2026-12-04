@@ -107,6 +107,28 @@ test('page status publishes as soon as its own reply arrives even if the account
  assert.doesNotMatch(f.output.textContent,/读取当前页/);
  assert.equal(f.timers(2500),1);
 });
+test('primary C3 Status shows recognized mailbox counts and localized retry outcome',async()=>{
+ const languageRuntime=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('../extension/ui-language.js',import.meta.url),'utf8'),languageRuntime);
+ const language=languageRuntime.Cor3UiLanguageFactory.create('zh');
+ const f=panelFixture(language);
+ f.open();await flush();
+ f.requests[0].resolve({ok:true,values:{}});
+ f.requests[1].resolve({...summary(null),operationEvents:[
+  {at:10,code:'expedition-mail.read-started',message:''},
+  {at:20,code:'expedition-mail.state',message:'',mailCounts:{pending:28,eligible:20}},
+  {at:30,code:'expedition-mail.read-unconfirmed',message:''},
+ ]});await flush();
+ const visible=f.filter('远征');
+ assert.match(visible,/正在读取远征信箱/);
+ assert.match(visible,/已读取远征信箱 · 待领取 28 · 已识别 20/);
+ assert.match(visible,/重试后仍未收到已确认的远征信箱状态/);
+ assert.doesNotMatch(visible,/expedition-mail\./);
+ language.useGameLanguage('en');
+ assert.match(f.output.textContent,/Expedition mailbox refreshed · Pending 28 · Recognized 20/);
+ assert.equal(f.requests.length,2);
+});
+
 test('Status filters recent events locally and leaves the request schedule untouched',async()=>{
  const f=panelFixture();f.open();await flush();
  f.requests[0].resolve({ok:true,values:{}});

@@ -138,8 +138,70 @@ test('same-URL navigation invalidates an in-flight frame reply and rereads the n
     await turn();
     finishPrevious({ language: 'zh' });
     await turn();
-    assert.deepEqual(f.reads, [11, 11]);
+    assert.deepEqual(f.reads, [11, 11, 11]);
+    assert.deepEqual(f.values, ['en', 'zh', 'en']);
+    view.dispose();
+});
+
+test('the toolbar popup reads C3 language while the committed game tab is still loading', async () => {
+    const f = fixture();
+    const loading = { ...f.game(11, 1, true), status: 'loading' };
+    f.tabs.set(11, loading);
+    // Edge can open the toolbar before the content listener finishes registering.
+    const waitForReceiver = f.hold();
+    const view = f.follow();
+    await turn();
+    assert.deepEqual(f.reads, [11]);
+    waitForReceiver(undefined);
+    await turn();
     assert.deepEqual(f.values, ['en']);
+    f.announce(11);
+    await turn();
+    assert.deepEqual(f.reads, [11, 11]);
+    assert.deepEqual(f.values, ['en', 'zh']);
+    view.dispose();
+});
+
+test('a late receiver in a complete game tab gets one retry without a tab event', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const f = fixture();
+    const send = f.api.tabs!.sendMessage!;
+    let rejected = false;
+    f.api.tabs!.sendMessage = async (...args) => {
+        const reply = await send(...args);
+        if (!rejected) {
+            rejected = true;
+            throw new Error('Receiving end does not exist');
+        }
+        return reply;
+    };
+    const view = f.follow();
+    await turn();
+    assert.deepEqual(f.reads, [11]);
+    t.mock.timers.tick(400);
+    await turn();
+    assert.deepEqual(f.reads, [11, 11]);
+    assert.deepEqual(f.values, ['en', 'zh']);
+    t.mock.timers.tick(6000);
+    await turn();
+    assert.deepEqual(f.reads, [11, 11]);
+    view.dispose();
+});
+
+test('a pending same-URL navigation cannot read the previous game document', async () => {
+    const f = fixture();
+    const old = { ...f.game(11, 1, true), status: 'loading', pendingUrl: f.gameUrl };
+    f.tabs.set(11, old);
+    const view = f.follow();
+    await turn();
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.values, ['en']);
+    const committed = { ...old, pendingUrl: '' };
+    f.tabs.set(11, committed);
+    f.announce(11);
+    await turn();
+    assert.deepEqual(f.reads, [11]);
+    assert.deepEqual(f.values, ['en', 'zh']);
     view.dispose();
 });
 
@@ -154,7 +216,7 @@ test('a validated late reply cannot republish after teardown', async () => {
     assert.deepEqual(f.values, ['en']);
 });
 
-test('every registered game locale crosses the popup bridge, with English on unknown replies', async () => {
+test('every registered game locale crosses the popup bridge and a transient unknown keeps the last verified locale', async () => {
     const f = fixture();
     const view = f.follow();
     await turn();
@@ -174,7 +236,7 @@ test('every registered game locale crosses the popup bridge, with English on unk
     await turn();
     respond({ language: 'it' });
     await turn();
-    assert.equal(f.values.at(-1), 'en');
+    assert.equal(f.values.at(-1), 'es');
     view.dispose();
 });
 

@@ -53,6 +53,7 @@ export type GameLanguageReply = { language: Language };
 export const viewReadType = 'cor3-relay-game-language-view-read';
 export const viewerReadType = 'cor3-relay-game-language-viewer-read';
 const readDeadlineMs = 2000;
+const popupReadyRetryMs = 400;
 
 export function isTabId(id: unknown): id is number {
     return typeof id === 'number' && Number.isSafeInteger(id) && id >= 0;
@@ -83,7 +84,11 @@ export function isMessageType(message: unknown, type: string): boolean {
 export async function readLanguageFromGameTab(
     tabs: GameLanguageTabs,
     tabId: number,
-    { ownerWindowId, waitForCompletion = false }: { ownerWindowId?: number | undefined; waitForCompletion?: boolean } = {},
+    { ownerWindowId, waitForCompletion = false, allowCommittedLoading = false }: {
+        ownerWindowId?: number | undefined;
+        waitForCompletion?: boolean;
+        allowCommittedLoading?: boolean;
+    } = {},
 ): Promise<GameLanguageReply | undefined> {
     if (!tabs.get || !tabs.sendMessage) return undefined;
     let changed = false;
@@ -97,6 +102,10 @@ export async function readLanguageFromGameTab(
         if (changed || change.status === 'complete') notifyCompletion?.();
     };
     const active = () => !changed && !finished;
+    // The popup may open as the committed game document is still loading.
+    // Its top-frame listener is already available once the C3 panel appears.
+    const canRead = (tab: Tab | undefined): tab is Tab =>
+        isGameTab(tab) && (tab.status !== 'loading' || (allowCommittedLoading && !tab.pendingUrl));
     async function read() {
         let before = await tabs.get?.(tabId);
         if (!active() || !isGameTab(before)) return undefined;
@@ -105,13 +114,13 @@ export async function readLanguageFromGameTab(
             if (!active()) return undefined;
             before = await tabs.get?.(tabId);
         }
-        if (!active() || !isGameTab(before) || before.status === 'loading' || before.id !== tabId ||
+        if (!active() || !canRead(before) || before.id !== tabId ||
             (ownerWindowId !== undefined && ownerWindowId !== before.windowId)) return undefined;
         const response = await tabs.sendMessage?.(tabId, { type: gameLanguageRead }, { frameId: 0 });
         const language = readGameLanguage(response);
         if (!language || !active()) return undefined;
         const after = await tabs.get?.(tabId);
-        if (active() && isGameTab(after) && after.status !== 'loading' && before.url === after.url &&
+        if (active() && canRead(after) && before.url === after.url &&
             before.id === after.id && before.windowId === after.windowId) return { language };
         return undefined;
     }
@@ -163,6 +172,7 @@ export function followGameLanguageInExtension(
     let language: Language | undefined;
     let revision = 0;
     let pending = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
 
     function report(next: Language) {
@@ -189,10 +199,11 @@ export function followGameLanguageInExtension(
         return candidates.find(tab => tab.active)?.id ?? (candidates.length === 1 ? candidates[0]?.id : undefined);
     }
 
-    async function update(issued: number) {
+    async function update(issued: number, retryOnce = true) {
         let result: unknown;
+        let tabId: number | undefined;
         try {
-            const tabId = await selectTab();
+            tabId = await selectTab();
             if (disposed || issued !== revision) return;
             if (tabId !== currentTabId) {
                 currentTabId = tabId;
@@ -201,18 +212,31 @@ export function followGameLanguageInExtension(
             if (tabId !== undefined) {
                 result = isDevtools || viewerTab !== undefined
                     ? await runtime?.sendMessage?.({ type: isDevtools ? viewReadType : viewerReadType, tabId }) :
-                    tabs && await readLanguageFromGameTab(tabs, tabId, { ownerWindowId });
+                    tabs && await readLanguageFromGameTab(tabs, tabId, { ownerWindowId, allowCommittedLoading: isPopup });
                 if (isDevtools && tabId !== inspectedTab() && issued === revision) {
                     refresh();
                     return;
                 }
             }
         } catch { /* Keep the fallback available when a browser context closes mid-read. */ }
-        if (!disposed && issued === revision) report(readGameLanguage(result) ?? localeRegistry.defaultId);
+        if (disposed || issued !== revision) return;
+        const locale = readGameLanguage(result);
+        if (locale) {
+            report(locale);
+        } else if (isPopup && tabId !== undefined && retryOnce) {
+            retryTimer = setTimeout(() => {
+                retryTimer = undefined;
+                if (!disposed && issued === revision) void update(issued, false);
+            }, popupReadyRetryMs);
+        } else if (!isPopup || tabId === undefined) {
+            report(localeRegistry.defaultId);
+        }
     }
 
     function refresh() {
         if (disposed) return;
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
         revision++;
         if (pending) return;
         pending = true;
@@ -225,6 +249,7 @@ export function followGameLanguageInExtension(
     function dispose() {
         if (disposed) return;
         disposed = true;
+        clearTimeout(retryTimer);
         for (const cleanup of unregister) cleanup();
     }
 
@@ -244,8 +269,9 @@ export function followGameLanguageInExtension(
         listen(tabs?.onUpdated, (id, change, tab) => {
             const ownerGameTab = ownerWindowId !== undefined && tab.windowId === ownerWindowId &&
                 (isGameUrl(tab.pendingUrl) || isGameUrl(tab.url));
-            if ((id === currentTabId || ownerGameTab) &&
-                (change.status === 'loading' || change.status === 'complete' || change.url !== undefined)) refresh();
+            const navigating = change.status === 'loading' || change.url !== undefined;
+            if (isPopup && id === currentTabId && navigating) report(localeRegistry.defaultId);
+            if ((id === currentTabId || ownerGameTab) && (navigating || change.status === 'complete')) refresh();
         });
         listen(tabs?.onActivated, event => { if (event.windowId === ownerWindowId) refresh(); });
         listen(tabs?.onCreated, tab => {

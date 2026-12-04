@@ -27,6 +27,10 @@ function fixture(){
    return new Promise(resolve=>receive({type:'cor3-center-store',op:'rewardSaleIntent',documentId,value},
     {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
   },
+  reconcileStashSort(value,documentId=b.documentId){
+   return new Promise(resolve=>receive({type:'cor3-center-store',op:'reconcileStashSort',documentId,value},
+    {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
+  },
   reconcile(documentId=b.documentId){
    return new Promise(resolve=>receive({type:'cor3-center-store',op:'reconcileJobs',documentId},
     {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
@@ -123,4 +127,27 @@ test('queued missions cannot follow a concurrently replaced destination or expir
  assert.deepEqual({...removed},{updated:false,reason:'mission-unavailable'});
  assert.deepEqual({...await f.store.updateDroneAtLocation({missionId:null},'site-b')},{updated:true});
  assert.deepEqual({...((await f.store.get('autoDrone')).autoDrone)},{locationConfigId:'site-b',missionId:null,autoClaim:false});
+});
+
+test('a verified empty table clears a prior page sort and preserves live or newer state',async()=>{
+ const f=fixture(),now=Date.now(),pageStartedAt=now-2000,proofAt=now;
+ const progress=f.key('stashSortProgress'),flag=f.key('stashSorting');
+ f.data[flag]=true;
+ f.data[progress]={phase:'moving',startedAt:now-10000,done:3,total:148};
+ assert.equal((await f.reconcileStashSort({pageStartedAt,proofAt:now-6000})).value.cleared,false);
+ assert.equal(f.data[flag],true);
+
+ f.data[progress]={phase:'moving',startedAt:now-10000,documentId:'doc-a'};
+ assert.equal((await f.reconcileStashSort({pageStartedAt,proofAt})).value.cleared,false);
+ f.data[progress]={phase:'moving',startedAt:now-10000,updatedAt:now-10,documentId:'old-doc'};
+ assert.equal((await f.reconcileStashSort({pageStartedAt,proofAt})).value.cleared,false);
+
+ f.data[progress]={phase:'moving',startedAt:now-10000,done:3,total:148};
+ f.data[f.key('autoSellForExpeditionRewards')]=true;
+ const result=await f.reconcileStashSort({pageStartedAt,proofAt});
+ assert.equal(result.value.cleared,true);
+ assert.equal(f.data[flag],false);
+ assert.equal(f.data[progress],null);
+ assert.equal(f.data[f.key('autoSellForExpeditionRewards')],true);
+ assert.equal((await f.reconcileStashSort({pageStartedAt,proofAt})).value.cleared,false);
 });

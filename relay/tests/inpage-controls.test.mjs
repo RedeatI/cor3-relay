@@ -108,6 +108,23 @@ test('malformed optional cache rows do not hide the rest of the bound panel',asy
  assert.deepEqual(Array.from(view.locations,x=>x.id),['loc-one']);
  assert.deepEqual(Array.from(view.logs,x=>x.message),['Known entry']);
 });
+test('C3 panel only carries explicit safe mailbox counts for a same-scope log',async()=>{
+ const f=fixture();
+ f.data.automationRunLogs={...f.scope(),entries:[
+  {at:1,code:'expedition-mail.state',message:'',data:{pending:28,eligible:0,private:'fixture-hidden'}},
+  {at:2,code:'expedition-mail.state',message:'',data:{pending:'28',eligible:2}},
+  {at:3,code:'expedition-mail.read-unconfirmed',message:'',data:{pending:28,eligible:8}},
+  {at:4,code:'expedition-mail.state',message:'',data:{pending:-1,eligible:2.4}},
+ ]};
+ const {logs}=await f.client.read();
+ assert.deepEqual(JSON.parse(JSON.stringify(logs)),[
+  {at:1,code:'expedition-mail.state',message:'',mailCounts:{pending:28,eligible:0}},
+  {at:2,code:'expedition-mail.state',message:'',mailCounts:{eligible:2}},
+  {at:3,code:'expedition-mail.read-unconfirmed',message:''},
+  {at:4,code:'expedition-mail.state',message:''},
+ ]);
+});
+
 test('full views prove admission twice and stop before heavy reads when the document changes',async()=>{
  const f=fixture();let admissions=0;const admit=async()=>{++admissions;return {allowed:true,snapshot:f.scope()};};
  const api=f.c.Cor3InPageControlsFactory.create({...f.deps,admit});await api.read(f.scope());assert.equal(admissions,2);
@@ -586,6 +603,37 @@ test('reward-space sales are off by default and only an admitted account can per
  f.changeScope();
  await assert.rejects(f.client.saveRewardSpaceSale(false,scope),/PAGE_CHANGED/);
  assert.equal(f.data.autoSellForExpeditionRewards,true);
+});
+
+test('C3 saves rarity per admitted account and preserves an explicit empty selection',async()=>{
+ const f=fixture(),scope=f.scope();
+ vm.runInContext(src('stash-space.js'),f.c);
+ assert.deepEqual([...(await f.client.read()).rewardSaleTiers],['COMMON','RARE']);
+ assert.equal((await f.client.saveRewardSaleTiers(['EPIC','COMMON'],scope)).phase,'saved');
+ assert.deepEqual([...(await f.client.read()).rewardSaleTiers],['COMMON','EPIC']);
+ await assert.rejects(f.client.saveRewardSaleTiers(['QUEST'],scope),/PAGE_SETTING_INVALID/);
+ await f.client.saveRewardSaleTiers([],scope);
+ assert.deepEqual([...(await f.client.read()).rewardSaleTiers],[]);
+ assert.equal(f.data.autoSellForExpeditionRewards,undefined);
+ f.changeScope();
+ await assert.rejects(f.client.saveRewardSaleTiers(['RARE'],scope),/PAGE_CHANGED/);
+});
+
+test('C3 persists manual sale limits with their enabled state and verifies the account',async()=>{
+ const f=fixture(),scope=f.scope();
+ vm.runInContext(src('stash-space.js'),f.c);
+ assert.deepEqual({...((await f.client.read()).rewardSalePriceLimits)},{
+  enabled:false,unitCredits:5000,stackCredits:20000,
+ });
+ const selected={enabled:true,unitCredits:7500,stackCredits:9000};
+ assert.equal((await f.client.saveRewardSalePriceLimits(selected,scope)).phase,'saved');
+ assert.deepEqual({...((await f.client.read()).rewardSalePriceLimits)},selected);
+ await assert.rejects(f.client.saveRewardSalePriceLimits({...selected,stackCredits:0},scope),/PAGE_SETTING_INVALID/);
+ await f.client.saveRewardSalePriceLimits({...selected,enabled:false},scope);
+ assert.deepEqual({...((await f.client.read()).rewardSalePriceLimits)},{...selected,enabled:false});
+ assert.equal(f.data.autoSellForExpeditionRewards,undefined);
+ f.changeScope();
+ await assert.rejects(f.client.saveRewardSalePriceLimits(selected,scope),/PAGE_CHANGED/);
 });
 
 test('C3 exposes all retained drone preferences and clean route choices',async()=>{

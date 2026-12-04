@@ -311,10 +311,10 @@ test('a day of background sampling reloads idle documents only at the six-hour d
 });
 test('awaiting a panel action does not mask a stuck connection; actual unsaved edits still count',()=>{
     const code=source('inpage-controls.js').split('\n').find(line=>line.includes('globalThis.Cor3ControlDraftOpen='));
-    const ctx=vm.createContext({busy:true,dirtyMerc:false,dirtyDrone:false,dirtyRewardKeep:false});
+    const ctx=vm.createContext({busy:true,dirtyMerc:false,dirtyDrone:false,dirtyRewardKeep:false,dirtyRewardSalePrice:false});
     vm.runInContext(code,ctx);
     assert.equal(ctx.Cor3ControlDraftOpen(true),false);assert.equal(ctx.Cor3ControlDraftOpen(),true);
-    for(const edit of ['dirtyMerc','dirtyDrone','dirtyRewardKeep']){
+    for(const edit of ['dirtyMerc','dirtyDrone','dirtyRewardKeep','dirtyRewardSalePrice']){
         ctx[edit]=true;assert.equal(ctx.Cor3ControlDraftOpen(true),true);ctx[edit]=false;
     }
 });

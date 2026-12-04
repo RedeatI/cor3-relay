@@ -46,7 +46,7 @@ test('automatic stock sale uses the exact fresh warehouse observation at transpo
     const f=fixture();
     f.begin(f.observe());
     f.flush();
-    assert.deepEqual(f.sent,[{event:{name:'stash',action:'sell.item'},data:{itemId:'stock',quantity:2},requestId}]);
+    assert.deepEqual(f.sent,[{event:{name:'stash',action:'sell.item'},data:{itemId:'stock',quantity:2}}]);
     assert.deepEqual(f.messages,[]);
     assert.equal(f.refresh(),1);
 });

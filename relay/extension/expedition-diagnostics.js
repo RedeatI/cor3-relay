@@ -590,7 +590,7 @@
     renderEvents([
       ...recentEvents(operations, 24, entry => {
         const message = label(entry.message);
-        const translated = globalThis.Cor3UiLanguage?.logText?.(entry.code, message);
+        const translated = globalThis.Cor3UiLanguage?.logText?.(entry.code, message, undefined, entry.mailCounts);
         return translated && translated !== message ? translated : [label(entry.code), message].filter(Boolean).join(" ");
       }, entry => eventCategory(entry.code), !cacheVerified),
       ...recentEvents(cached?.dailyEvents, 5, dailyDescription, () => "daily", !cacheVerified),

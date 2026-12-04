@@ -529,10 +529,15 @@ verification of the same document.
 
 Optional warehouse clearance defaults to off. One account-scoped intent for a
 pending message is recorded before sale. The selector requires a fresh,
-internally consistent stash snapshot, insufficient aggregate capacity, and a
-complete placement plan after removing one eligible common reward stack. The
-whole stack is limited to five items and 500 CR. Protected or ambiguous items
-and stock affected by sorting remain untouched. An uncertain sale leaves its
+internally consistent stash snapshot and a complete placement plan after
+removing one eligible reward stack. The default sale tiers are Common and Rare.
+Players can select Common, Rare, Superrare, or Epic for their account. A clearance considers
+aggregate space and whether an attachment fits the remaining cells. The
+price limits default to off. Players can manually set per-item and per-stack
+limits for their account. The suggested amounts are 5,000 CR and 20,000 CR.
+A sale can remove at most one stack of up to five items.
+Unselected tiers, protected or ambiguous items, and stock affected by sorting
+remain untouched. An uncertain sale leaves its
 intent in place to prevent repetition across reloads. Claiming can resume from a
 newly verified warehouse snapshot without another sale for that message.
 C3 can also save exact full-name minimum quantities per account. Sale planning
@@ -581,6 +586,66 @@ Disabling automatic claims cancels queued automatic packets for that source
 at transport. An explicit manual claim remains available.
 Only a confirmed unsent reward claim can receive one retry after a fresh
 mailbox state. Missing drone reward pushes trigger bounded read-only recovery.
+
+In Relay 2.4.4 the native inventory view can remove the account display. C3
+explains that reward processing requires the active game's identity and will
+check again after the desktop is restored. A verified account document
+coalesces overlapping mailbox reads and retries a missing reply twice at
+20-second intervals. A valid mailbox response, including an empty one, ends
+that retry sequence. Browser reconnection or a newly ready game socket can
+start another read. Mail reads stay with the original game socket through the
+room transition. Switching accounts or revoking page permission cancels the
+pending retries.
+
+Mailbox reads normalize supported nested and keyed payloads. A claim requires
+consistent expedition provenance on the current message and correlated
+receipts. An expired full-warehouse snapshot cannot block an ordinary claim
+attempt. A confirmed space error still requires fresh warehouse evidence for
+placement or any separately authorized sale.
+
+Relay 2.4.5 accepts valid mailbox state pushes with an omitted action. Such
+frames must parse as mailbox state and cannot confirm a claim merely because
+they have no action. The dedicated mailbox read leaves and rejoins the mail
+room on the same game connection even if the native game joined independently.
+A completed read records only pending and eligible mail counts. Exhausted
+reads record a diagnostic event. Neither diagnostic includes message contents
+or item identifiers.
+
+Relay 2.4.6 can use the native warehouse room to receive mailbox state on one
+of the existing spaced retries. The recovery remains bound to the same game
+connection and checks sorting and timed activity before using the warehouse
+route. A game or plugin sorting hold continues to stop reward claims. The
+Status view reports the read, its recognized counts, the fallback, exhaustion,
+and any sorting hold without exposing message contents or arbitrary log data.
+
+Relay 2.4.7 verifies a stale sorting hold with a throttled stash state read
+on the current game connection. A full snapshot with an explicitly empty
+sorting table can release an old hold for ordinary mail claims. Partial
+warehouse replies cannot release it. New sorting activity takes precedence
+and the send queue rechecks it before sending. Warehouse sales and placement
+still require their stricter warehouse evidence.
+
+Relay 2.4.8 prioritizes mail from the expedition currently waiting for its
+reward. Confirmed receipts retain bounded provenance in the current document
+so a late watcher can reconcile them even after the mailbox row is removed.
+A new reward that arrives during an older mailbox read can trigger one
+follow-up read. The Status view distinguishes the send outcome, confirmed
+game receipts, mailbox contents, and inventory blockers. It exposes no
+mail text, credentials, or message identifiers.
+
+Relay 2.4.9 sends the game’s native mail envelope and keeps its transport
+nonce within the extension. It distinguishes an unmatched reply, a rejected
+claim, and a confirmed inventory block with no eligible item to sell.
+
+Relay 2.4.11 reconciles sort progress left by an earlier document after a
+fresh, complete warehouse reply confirms an empty sorting table. Live sorting
+and active staging still block sales. A native mail reply with a server UUIDv7
+can match a sent claim by its actual message or attachment evidence. The
+game's skipped attachment with a no-space reason initiates the verified
+inventory placement or clearance path. Relay 2.4.12 also verifies rotated
+stock whose reported base dimensions would cross a warehouse edge. Only an
+in-bounds, non-overlapping layout with the reported total occupancy can
+authorize clearance.
 
 The toolbar writes only the selected expedition preference. Setting a drone
 mission is conditional on the saved location and the latest known mission

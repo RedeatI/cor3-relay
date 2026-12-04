@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const runtime = vm.createContext({});
 const compiled = new URL('../extension/stash-space.js', import.meta.url);
 vm.runInContext(readFileSync(compiled, 'utf8'), runtime);
-const { isCapacityError, planPlacements, selectSale, parseKeepRules } = runtime.Cor3StashSpace;
+const { isCapacityError, planPlacements, placementBlocked, selectSale, parseKeepRules, readSaleTiers, readSalePriceLimits } = runtime.Cor3StashSpace;
 
 function item(id, x, y, fields = {}) {
     return {
@@ -27,8 +27,8 @@ function stash(width, height, items, fields = {}) {
     };
 }
 
-function sale(state, attachments, rules) {
-    const result = selectSale(state, attachments, rules);
+function sale(state, attachments, rules, tiers, limits) {
+    const result = selectSale(state, attachments, rules, tiers, limits);
     return result ? { ...result } : result;
 }
 
@@ -45,7 +45,7 @@ test('selects one complete stack with the lowest total value and leaves input in
     const state = stash(3, 1, [
         item('unit-cheaper', 0, 0, { quantity: 3, sellPrice: 20 }),
         item('stack-cheaper', 1, 0, { quantity: 2, sellPrice: 25 }),
-        item('valuable', 2, 0, { sellPrice: 800 }),
+        item('valuable', 2, 0, { sellPrice: 8000 }),
     ]);
     const attachments = [reward()];
     const snapshot = structuredClone({ state, attachments });
@@ -53,16 +53,16 @@ test('selects one complete stack with the lowest total value and leaves input in
     assert.deepEqual({ state, attachments }, snapshot);
 });
 
-test('rejects protected, expensive and unclassified items', () => {
+test('rejects protected and unclassified items regardless of price limits', () => {
     const protections = [
-        { tier: 'RARE' }, { tier: 'QUEST' }, { tier: undefined }, { canCraft: true }, { canCraft: undefined },
-        { canDelete: false }, { canSell: false }, { canUse: true }, { source: 'QUEST_REWARD' },
+        { tier: 'EPIC' }, { tier: 'QUEST' }, { tier: undefined }, { canCraft: true }, { canCraft: undefined },
+        { canDelete: false }, { canSell: false }, { source: 'QUEST_REWARD' },
         { source: undefined }, { tags: ['quest'] }, { tags: ['new-category'] }, { tags: null },
         { isLocked: true }, { isFavorited: true }, { pin: true }, { isUnique: true }, { isEquipped: true },
         { equipmentId: 'gear' }, { questId: 'mission' }, { mailAttachmentId: 'attachment' },
         { category: 'CRAFTING_MATERIALS' }, { type: 'HARDWARE' }, { favorite: 'unknown' },
-        { quantity: 6 }, { quantity: 0 }, { quantity: undefined }, { quantity: 2, sellPrice: 251 },
-        { quantity: 2, baseValue: 300 }, { sellPrice: NaN }, { sellPrice: '10' },
+        { quantity: 6 }, { quantity: 0 }, { quantity: undefined }, { baseValue: -1 },
+        { quantity: 5, sellPrice: Number.MAX_SAFE_INTEGER }, { sellPrice: NaN }, { sellPrice: '10' },
     ];
     for (const fields of protections) {
         const state = stash(1, 1, [item('protected', 0, 0, fields)]);
@@ -102,6 +102,17 @@ test('plans the ordinary fallback with the same placement rules and original att
     assert.equal(planPlacements({ ...state, currentUsage: 1 }, attachments), null);
 });
 
+test('a rotated item reporting base dimensions at an edge still gives a verified layout',()=>{
+    const actual=stash(2,1,[item('edge-rotated',0,0,{width:1,height:2,rotated:true,sellPrice:12})]);
+    assert.equal(placementBlocked(actual,[reward()]),true);
+    assert.equal(sale(actual,[reward()])?.itemId,'edge-rotated');
+    const unproven=stash(2,1,[item('invalid',0,0,{width:1,height:2})]);
+    assert.equal(placementBlocked(unproven,[reward()]),false);
+    assert.equal(sale(unproven,[reward()]),null);
+    const overlap=stash(3,1,[item('edge-rotated',0,0,{width:1,height:2,rotated:true}),item('other',1,0)]);
+    assert.equal(sale(overlap,[reward()]),null);
+});
+
 test('requires enough space for all attachments and never plans multiple sales', () => {
     const attachments = [reward(), reward({ id: 'second', source: 'EXPEDITION' })];
     assert.equal(sale(stash(2, 1, [item('a', 0, 0), item('b', 1, 0)]), attachments), null);
@@ -112,9 +123,46 @@ test('requires enough space for all attachments and never plans multiple sales',
     assert.equal(sale(stash(2, 1, [item('both', 0, 0, { width: 2 })]), [reward({ source: 'QUEST_REWARD' })]), null);
 });
 
-test('does not sell for fragmentation, unfinished sorting or inconsistent geometry', () => {
-    const fragmented = stash(2, 2, [item('a', 0, 0), item('b', 1, 1)]);
-    assert.equal(sale(fragmented, [reward({ width: 2, canRotate: false })]), null);
+test('proven fragmentation only sells one stack when its removal makes room', () => {
+    const fragmented = stash(2, 2, [item('a', 0, 0, { sellPrice: 8 }), item('b', 1, 1)]);
+    const wide = [reward({ width: 2, canRotate: false })];
+    assert.equal(placementBlocked(fragmented, wide), true);
+    assert.equal(sale(fragmented, wide)?.itemId, 'b');
+    assert.equal(sale(fragmented, [reward()]), null);
+    assert.equal(placementBlocked({...fragmented, currentUsage:1}, wide), false);
+    assert.equal(sale(fragmented, [reward({width:2,height:2})]), null);
+});
+
+test('default and saved tiers filter eligible items',()=>{
+    assert.deepEqual([...readSaleTiers(undefined)],['COMMON','RARE']);
+    assert.deepEqual([...readSaleTiers(['EPIC','COMMON'])],['COMMON','EPIC']);
+    for(const invalid of [['QUEST'], ['RARE','RARE'], null, 'COMMON'])
+        assert.equal(readSaleTiers(invalid),null);
+    const state=stash(2,1,[
+        item('cheap-rare',0,0,{tier:'RARE',sellPrice:3200,canUse:true,category:'CONSUMABLES_MEDICAL'}),
+        item('cheap-epic',1,0,{tier:'EPIC',sellPrice:1000}),
+    ]);
+    assert.equal(sale(state,[reward()])?.itemId,'cheap-rare');
+    assert.equal(sale(state,[reward()],[],['EPIC'])?.itemId,'cheap-epic');
+    assert.equal(sale(state,[reward()],[],[]),null);
+    assert.equal(sale(stash(1,1,[item('gear',0,0,{sellPrice:1500,isEquipped:true})]),[reward()]),null);
+});
+
+test('manual prices are disabled by default and enforce both caps when enabled',()=>{
+    const saved={enabled:true,unitCredits:6000,stackCredits:10000};
+    assert.deepEqual({...readSalePriceLimits(undefined)},{enabled:false,unitCredits:5000,stackCredits:20000});
+    const stock=(fields)=>stash(1,1,[item('priced',0,0,fields)]);
+    assert.equal(sale(stock({sellPrice:12341}),[reward()])?.itemId,'priced');
+    assert.equal(sale(stock({sellPrice:12341}),[reward()],undefined,undefined,{...saved,enabled:false})?.itemId,'priced');
+    assert.equal(sale(stock({sellPrice:6001}),[reward()],undefined,undefined,saved),null);
+    assert.equal(sale(stock({sellPrice:5000,quantity:2}),[reward()],undefined,undefined,saved)?.totalCredits,10000);
+    assert.equal(sale(stock({sellPrice:3334,quantity:3}),[reward()],undefined,undefined,saved),null);
+    assert.equal(sale(stock({sellPrice:5000,baseValue:6001}),[reward()],undefined,undefined,saved),null);
+    for(const invalid of [null,{...saved,unitCredits:0},{...saved,stackCredits:1.5},{...saved,enabled:'false'}])
+        assert.equal(sale(stock({sellPrice:5}),[reward()],undefined,undefined,invalid),null);
+});
+
+test('unfinished sorting or inconsistent geometry never authorizes sale', () => {
 
     const full = stash(1, 1, [item('a', 0, 0)]);
     assert.equal(sale({ ...full, sortingTable: { items: [item('staged', 0, 0)] } }, [reward()]), null);

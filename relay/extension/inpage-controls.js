@@ -400,6 +400,15 @@
  .ops-background label{margin:0 0 3px}
  .ops-background small,.ops-background p{margin-block:4px 0}
  .ops-background p:not(:empty){color:#b4d4dd}
+ .reward-sale-price{min-width:0;margin:7px 0 0;padding:6px 8px;border:1px solid var(--rule);border-radius:6px}
+ .reward-sale-price-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;margin:5px 0}
+ .reward-sale-price-values[hidden]{display:none}
+ .reward-sale-price-values label{display:grid;min-width:0;gap:3px}
+ .reward-sale-price-values input{box-sizing:border-box;min-width:0;width:100%;padding:4px 6px;border:1px solid var(--rule);border-radius:4px;background:var(--input);color:var(--ink);font:inherit}
+ .reward-sale-tiers{min-width:0;margin:8px 0 0;padding:6px 8px 4px;border:1px solid var(--rule);border-radius:6px}
+ .reward-sale-tiers .checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px}
+ .reward-sale-tiers label{min-width:0;display:flex;align-items:flex-start;gap:6px;overflow-wrap:anywhere}
+ .reward-sale-tiers input{flex:none;margin:2px 0 0;accent-color:var(--accent)}
  .reward-keep-fields{padding:1px 5px 4px}
  .reward-keep-fields label,.reward-keep-fields small{display:block}
  .reward-keep-fields textarea{
@@ -661,7 +670,22 @@
  <div class="ops-form-footer"><p id="droneDirty" class="ops-draft" role="status"></p><button id="saveDrone" data-i18n-key="c3.label.save-drone-settings">保存无人机设置</button></div>
  </fieldset>
  </div></details>
- <div class="ops-background"><label class="check"><input id="autoSellRewardSpace" type="checkbox"><span data-i18n-key="c3.label.sell-low-value-items-when-reward-storage-is-full">领奖满仓时出售低价值物品</span></label><small data-i18n-key="c3.label.sells-at-most-one-stack-of-common-expedition-loot-worth-up">只出售普通远征战利品，每次最多一组，总值不超过 500 CR。</small><p id="expeditionMailNotice" role="status" hidden></p>
+ <div class="ops-background"><label class="check"><input id="autoSellRewardSpace" type="checkbox"><span data-i18n-key="c3.label.sell-low-value-items-when-reward-storage-is-full">领奖满仓时出售低价值物品</span></label>
+ <fieldset id="rewardSalePrice" class="reward-sale-price">
+ <label class="check"><input id="rewardSalePriceEnabled" type="checkbox" aria-controls="rewardSalePriceValues"><span data-i18n-key="c3.label.reward-sale-price-limit">限制出售价格</span></label>
+ <div class="reward-sale-price-values" id="rewardSalePriceValues" hidden>
+ <label><span data-i18n-key="c3.label.reward-sale-unit-limit">单件上限（CR）</span><input id="rewardSaleUnitCredits" type="number" min="1" max="9007199254740991" step="1" inputmode="numeric"></label>
+ <label><span data-i18n-key="c3.label.reward-sale-stack-limit">整组上限（CR）</span><input id="rewardSaleStackCredits" type="number" min="1" max="9007199254740991" step="1" inputmode="numeric"></label>
+ </div>
+ <div class="ops-form-footer"><p id="rewardSalePriceStatus" class="ops-draft" role="status"></p><button id="saveRewardSalePrice" type="button" data-i18n-key="c3.label.save-reward-sale-price">保存价格上限</button></div>
+ </fieldset>
+ <fieldset id="rewardSaleTiers" class="reward-sale-tiers">
+ <legend data-i18n-key="popup.rarity">品质</legend><div class="checks">
+ <label><input type="checkbox" value="COMMON"><span data-i18n-key="popup.common">普通</span></label>
+ <label><input type="checkbox" value="RARE"><span data-i18n-key="popup.rare">稀有</span></label>
+ <label><input type="checkbox" value="SUPERRARE"><span data-i18n-key="popup.superrare">超稀有</span></label>
+ <label><input type="checkbox" value="EPIC"><span data-i18n-key="popup.epic">史诗</span></label>
+ </div></fieldset><p id="expeditionMailNotice" role="status" hidden></p>
  <details id="rewardKeepSection" class="ops-subsection" data-remember><summary data-i18n-key="c3.label.minimum-quantities-to-keep">物品最低保留量</summary><div class="reward-keep-fields">
  <label for="rewardKeepRules" data-i18n-key="c3.label.rules-by-full-item-name">按物品全名设置</label>
  <small id="rewardKeepHint" data-i18n-key="c3.label.enter-one-rule-per-line-as-full-item-name-quantity-up">每行填写「物品全名 = 数量」，最多 20 条。同名物品跨堆计算。</small>
@@ -673,11 +697,11 @@
  </div></section>`;
  shell.mount('controls',host);
  const el=id=>shadow.getElementById(id),panel=el('panel');let current=null,stale=false,busy=false,dirtyMerc=false,dirtyDrone=false,timer=null,resultsKey=null;
- let actionGeneration=0,statusTimer=null,historyParked=false,disposed=false,dirtyRewardKeep=false;
+ let actionGeneration=0,statusTimer=null,historyParked=false,disposed=false,dirtyRewardKeep=false,dirtyRewardSalePrice=false;
  host.dataset.view='closed';
  rememberSections(shadow.querySelectorAll('details[data-remember]'),()=>window.sessionStorage);
  // An awaited panel action can be the very batch that is stuck on the connection screen.
- globalThis.Cor3ControlDraftOpen=(connectionWait=false)=>dirtyMerc||dirtyDrone||dirtyRewardKeep||(!connectionWait&&busy);
+ globalThis.Cor3ControlDraftOpen=(connectionWait=false)=>dirtyMerc||dirtyDrone||dirtyRewardKeep||dirtyRewardSalePrice||(!connectionWait&&busy);
  for(const name of globalThis.Cor3JobBatchFactory?.types||[]){
   const label=document.createElement('label'),input=document.createElement('input'),caption=document.createElement('span');
   label.className='check task-type';
@@ -1512,6 +1536,9 @@
   const write=!!current?.allowed&&!busy&&!stale;
   shadow.querySelectorAll('[data-refresh],#autoMarket,#autoReload,#autoSellRewardSpace,[data-job-type],#equipHardware,#equipSoftware,#unequipSoftware,#saveMerc,#saveDrone').forEach(x=>x.disabled=!write);
   el('rewardKeepRules').disabled=!write;
+  el('rewardSaleTiers').disabled=!write;
+  el('rewardSalePrice').disabled=!write;
+  el('saveRewardSalePrice').disabled=!write||!dirtyRewardSalePrice;
   el('saveRewardKeepRules').disabled=!write||!dirtyRewardKeep;
   el('mercForm').disabled=!write;
   syncMercSettings(write);
@@ -1677,11 +1704,17 @@
   const executor=globalThis.Cor3JobBatchFactory?.executorStatus?.(snapshot,event.scope,view.jobs.reportedRunning)||'unverified';
   return {...view,queue,jobs:{...view.jobs,batch:event.batch,executor}};
  }
+ function identityUnavailableLabel(){
+  const stash=document.querySelector('[data-component-name="StashPage"]');
+  if(stash?.getClientRects().length && stash.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})!==false)
+   return c3Copy("c3.copy.inventory-awaits-reward-check","库存页隐藏了账号栏。返回游戏桌面后，Relay 会重新核对待领奖励。");
+  return c3Copy("c3.copy.the-game-is-not-displaying-the-account-yet","游戏画面暂未显示账号");
+ }
  const identityLabels={
   get CENTER_ACCOUNT_NOT_READY(){return c3Copy("c3.copy.waiting-for-the-game-to-load-account-data","等待游戏加载账号资料");},
   get CENTER_IDENTITY_FORMAT(){return c3Copy("c3.copy.waiting-for-the-game-to-load-account-data","等待游戏加载账号资料");},
-  get CENTER_IDENTITY_SELECTOR_MISSING(){return c3Copy("c3.copy.the-game-is-not-displaying-the-account-yet","游戏画面暂未显示账号");},
-  get CENTER_IDENTITY_HIDDEN(){return c3Copy("c3.copy.the-game-is-not-displaying-the-account-yet","游戏画面暂未显示账号");},
+  get CENTER_IDENTITY_SELECTOR_MISSING(){return identityUnavailableLabel();},
+  get CENTER_IDENTITY_HIDDEN(){return identityUnavailableLabel();},
   get CENTER_PROBE_TIMEOUT(){return c3Copy("c3.copy.account-status-timed-out-retrying","账号状态读取超时，正在重试");}
  };
  function renderSolverStatus(){
@@ -1714,7 +1747,7 @@
   renderJobResults({batch,recent:samePageScope(scope,current?.scope)?current.jobs?.recent:null},scope);
   shell.setTaskStatus?.(batch,Boolean(queue));
  }
- function render(view,readPreviews=true){if(stale)setText(el('notice'),'');stale=false;const changed=!current||current.scope.documentId!==view.scope.documentId||current.scope.accountId!==view.scope.accountId;if(changed){resetPresets();typeSelection.hardware.clear();typeSelection.software.clear();loadoutFilter.hardware='CPU';loadoutFilter.software='HACK';dirtyMerc=false;dirtyDrone=false;dirtyRewardKeep=false;for(const [name,choice]of choices){el(name).value='';choice.close?.();}}const previousBatch=current?.jobs?.batch;current=view;shadow.querySelectorAll('input[type=checkbox]').forEach(x=>x.indeterminate=false);
+ function render(view,readPreviews=true){if(stale)setText(el('notice'),'');stale=false;const changed=!current||current.scope.documentId!==view.scope.documentId||current.scope.accountId!==view.scope.accountId;if(changed){resetPresets();typeSelection.hardware.clear();typeSelection.software.clear();loadoutFilter.hardware='CPU';loadoutFilter.software='HACK';dirtyMerc=false;dirtyDrone=false;dirtyRewardKeep=false;dirtyRewardSalePrice=false;for(const [name,choice]of choices){el(name).value='';choice.close?.();}}const previousBatch=current?.jobs?.batch;current=view;shadow.querySelectorAll('input[type=checkbox]').forEach(x=>x.indeterminate=false);
   renderJobs(view.jobs,previousBatch,changed,readPreviews);
   syncJobTypes(view.jobs);
   setText(el('identity'),c3Copy('c3.account.status','{account} · {status}',{account:view.scope.accountId,status:view.allowed?c3Copy("c3.copy.page-automation-allowed","页面许可开"):c3Copy("c3.copy.automation-paused","自动操作暂停")}));
@@ -1724,6 +1757,7 @@
   else {renderMercChoices(view);renderDroneDestinations(view);}
   el('autoReload').checked=view.autoReload!==false;
   el('autoSellRewardSpace').checked=view.autoSellRewardSpace===true;
+  for(const input of el('rewardSaleTiers').querySelectorAll('input'))input.checked=view.rewardSaleTiers?.includes(input.value)===true;
   renderAccountDetails(view,readPreviews);
   enabled();
  }
@@ -1739,7 +1773,21 @@
    if(el('rewardKeepRules').value!==text)el('rewardKeepRules').value=text;
    setText(el('rewardKeepStatus'),view.rewardKeepRules===null?c3Copy("c3.copy.automatic-sales-are-paused-because-the-keep-rules-could-not-be","保留规则无法读取，自动出售已暂停。"):'');
   }
+  if(!dirtyRewardSalePrice&&!stale){
+   const limits=view.rewardSalePriceLimits??globalThis.Cor3StashSpace?.readSalePriceLimits();
+   if(limits){
+    el('rewardSalePriceEnabled').checked=limits.enabled;
+    el('rewardSalePriceValues').hidden=!limits.enabled;
+    el('rewardSaleUnitCredits').value=String(limits.unitCredits);
+    el('rewardSaleStackCredits').value=String(limits.stackCredits);
+   }
+   if(view.rewardSalePriceLimits===null) setCopy(el('rewardSalePriceStatus'),
+    'c3.copy.check-the-setting-and-its-allowed-range','设置格式有误，请检查输入范围');
+   else setText(el('rewardSalePriceStatus'),'');
+  }
   const mailNotice={
+   'expedition-mail.sale-no-candidate':c3Copy("runtime.event.expeditionMailSaleNoCandidate","空间不足，暂无符合规则且能腾出所需空位的物品。"),
+   'expedition-mail.claim-rejected':c3Copy("runtime.event.expeditionMailClaimRejected","游戏拒绝了奖励领取请求。"),
    'expedition-mail.capacity':c3Copy("c3.copy.storage-is-full-expedition-rewards-are-still-in-the-mail","仓库空间不足，远征奖励仍在邮箱。"),
    'expedition-mail.sale-unknown':c3Copy("c3.copy.sale-result-unconfirmed-the-reward-is-still-pending","出售结果待核实，奖励仍待领取。"),
    'expedition-mail.claim-unconfirmed':c3Copy("c3.copy.expedition-reward-claim-is-unconfirmed","远征奖励领取结果待核实。"),
@@ -1775,7 +1823,7 @@
   }
   const logsKey=JSON.stringify([context,view.logs]);
   if(logsKey!==cacheLogsKey){
-   setText(el('logs'),view.logs.map(x=>date(x.at)+' '+(language?.logText?.(x.code,x.message)??x.message)).join('\n')||c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志"));
+   setText(el('logs'),view.logs.map(x=>date(x.at)+' '+(language?.logText?.(x.code,x.message,undefined,x.mailCounts)??(x.message||x.code))).join('\n')||c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志"));
    cacheLogsKey=logsKey;
   }
  }
@@ -1885,6 +1933,30 @@
  }
  function tDaily(claimed){return claimed?c3Copy('c3.copy.claimed-today','今日已领取'):c3Copy('c3.copy.unclaimed-today','今日未领取');}
  el('autoSellRewardSpace').addEventListener('change',e=>void act(e,s=>client().saveRewardSpaceSale(el('autoSellRewardSpace').checked,s)));
+ el('rewardSaleTiers').addEventListener('change',e=>{
+  const tiers=Array.from(el('rewardSaleTiers').querySelectorAll('input:checked'),input=>input.value);
+  void act(e,scope=>client().saveRewardSaleTiers(tiers,scope));
+ });
+ el('rewardSalePrice').addEventListener('input',e=>{
+  if(!e.isTrusted)return;
+  dirtyRewardSalePrice=true;
+  el('rewardSalePriceValues').hidden=!el('rewardSalePriceEnabled').checked;
+  setCopy(el('rewardSalePriceStatus'),'c3.copy.unsaved-changes','有未保存修改');
+  enabled();
+ });
+ el('saveRewardSalePrice').addEventListener('click',e=>{
+  const enabled=el('rewardSalePriceEnabled').checked;
+  const space=globalThis.Cor3StashSpace;
+  let limits={enabled,unitCredits:el('rewardSaleUnitCredits').valueAsNumber,
+   stackCredits:el('rewardSaleStackCredits').valueAsNumber};
+  if(!enabled&&!space?.readSalePriceLimits(limits))
+   limits={...(current?.rewardSalePriceLimits??space?.readSalePriceLimits()),enabled:false};
+  void act(e,async scope=>{
+   const result=await client().saveRewardSalePriceLimits(limits,scope);
+   dirtyRewardSalePrice=false;
+   return result;
+  });
+ });
  el('rewardKeepRules').addEventListener('input',()=>{
   dirtyRewardKeep=true;
   setCopy(el('rewardKeepStatus'),"c3.copy.keep-rules-have-unsaved-changes","保留规则待保存");
@@ -1940,11 +2012,14 @@
   current=null;
   cacheDatesKey=cacheLogsKey=null;
   resetPresets();
-  dirtyMerc=dirtyDrone=dirtyRewardKeep=false;
+  dirtyMerc=dirtyDrone=dirtyRewardKeep=dirtyRewardSalePrice=false;
+  el('rewardSalePriceEnabled').checked=false;
+  el('rewardSalePriceValues').hidden=true;
+  el('rewardSaleUnitCredits').value=el('rewardSaleStackCredits').value='';
   savedExpeditionDrafts.merc=savedExpeditionDrafts.drone=null;
   el('expeditionMailNotice').hidden=true;
   el('rewardKeepRules').value='';
-  for(const id of ['dailyCache','mercRetry','reloadHelp','mercDirty','droneDirty','notice','operation','rewardKeepStatus','expeditionMailNotice','mercDispatch','droneDispatch'])setText(el(id),'');
+  for(const id of ['dailyCache','mercRetry','reloadHelp','mercDirty','droneDirty','notice','operation','rewardKeepStatus','rewardSalePriceStatus','expeditionMailNotice','mercDispatch','droneDispatch'])setText(el(id),'');
   setCopy(el('autoMarketState'),'c3.label.market-scheduling-status-will-appear-once-the-account-is-verified','账号确认后显示自动调度状态');
   const identityCode=globalThis.Cor3CenterIdentity?.status?.()?.code;
   setLocalized(el('identity'),()=>{

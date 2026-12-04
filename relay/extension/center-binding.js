@@ -179,7 +179,18 @@
     updatedAt:Number.isFinite(runtime.updatedAt)?runtime.updatedAt:null
    }:null;
    const logs=raw[prefix+'automationRunLogs'];
-   const operationEvents=logs?.accountId===account&&logs.documentId===documentId&&Array.isArray(logs.entries)?logs.entries.slice(-24).filter(e=>Number.isFinite(e?.at)&&typeof e.code==='string'&&/^[a-z][a-z0-9.-]{0,63}$/.test(e.code)).map(e=>({at:e.at,code:e.code,message:reportText(e.message,240)??''})):[];
+   const operationEvents=logs?.accountId===account&&logs.documentId===documentId&&Array.isArray(logs.entries)?logs.entries.slice(-24).filter(e=>Number.isFinite(e?.at)&&typeof e.code==='string'&&/^[a-z][a-z0-9.-]{0,63}$/.test(e.code)).map(e=>{
+    const event={at:e.at,code:e.code,message:reportText(e.message,240)??''};
+    if(e.code==='expedition-mail.state'){
+     const mailCounts={};
+     for(const name of ['pending','eligible']){
+      const count=e.data?.[name];
+      if(Number.isSafeInteger(count)&&count>=0)mailCounts[name]=count;
+     }
+     if(Object.keys(mailCounts).length)event.mailCounts=mailCounts;
+    }
+    return event;
+   }):[];
    return { ok: true, values, counts, expeditionSettings, dailyState, dailyEvents, operationState, operationEvents };
   }
   const matchesProbe=(p,sender)=>p&&p.epoch===epoch&&p.tabId===sender.tab.id&&p.windowId===sender.tab.windowId&&p.url===sender.url&&(!p.browserDocumentId||p.browserDocumentId===senderDocument(sender));

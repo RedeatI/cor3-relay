@@ -9,11 +9,12 @@ type Snapshot = { warehouse: Dimensions; capacity: number; freeCells: number; it
 type Sale = { itemId: string; quantity: number; totalCredits: number };
 type KeepRule = { name: string; quantity: number };
 type Candidate = Sale & { rectangle: Rectangle };
+type SalePriceLimits = { enabled: boolean; unitCredits: number; stackCredits: number };
 
 const MAX_GRID_CELLS = 4_096;
 const MAX_ATTACHMENTS = 20;
 const MAX_STACK_QUANTITY = 5;
-const MAX_STACK_CREDITS = 500;
+const defaultSalePriceLimits = Object.freeze({ enabled: false, unitCredits: 5_000, stackCredits: 20_000 });
 const MAX_KEEP_RULES = 20;
 const MAX_KEEP_NAME = 80;
 const MAX_KEEP_QUANTITY = 999_999;
@@ -25,7 +26,11 @@ const CAPACITY_ERRORS = new Set([
     'stash.error.insufficient_capacity',
     'stash full',
     'stash is full',
+    'no-space',
 ]);
+const rewardSaleTiers = Object.freeze(['COMMON', 'RARE', 'SUPERRARE', 'EPIC']);
+const defaultSaleTiers = Object.freeze(rewardSaleTiers.slice(0, 2));
+const supportedSaleTiers = new Set(rewardSaleTiers);
 const PROTECTED_METADATA = /quest|craft|favorit|pinned|^pin$|lock|unique|equip|attachment|bound|reserved|protect/i;
 
 function objectFields(value: unknown): Fields | null {
@@ -118,26 +123,45 @@ function readAttachments(raw: unknown, capacity: number): { attachments: Attachm
     return { attachments, cells };
 }
 
-function saleValue(fields: Fields): Omit<Sale, 'itemId'> | null {
-    const { baseValue, canCraft, canDelete, canSell, canUse, category, quantity, sellPrice, tags, tier, type } = fields;
+function readSaleTiers(value: unknown): string[] | null {
+    if (value === undefined) return [...defaultSaleTiers];
+    if (!Array.isArray(value) || value.length > rewardSaleTiers.length) return null;
+    const selected = new Set(value);
+    if (selected.size !== value.length || value.some(tier => !supportedSaleTiers.has(tier))) return null;
+    return rewardSaleTiers.filter(tier => selected.has(tier));
+}
+
+function readSalePriceLimits(value: unknown): SalePriceLimits | null {
+    if (value === undefined) return { ...defaultSalePriceLimits };
+    const fields = objectFields(value);
+    if (typeof fields?.enabled !== 'boolean' || !integer(fields.unitCredits, 1) || !integer(fields.stackCredits, 1)) return null;
+    return { enabled: fields.enabled, unitCredits: fields.unitCredits, stackCredits: fields.stackCredits };
+}
+
+function saleValue(
+    fields: Fields, allowedTiers = supportedSaleTiers, limits: SalePriceLimits = defaultSalePriceLimits,
+): Omit<Sale, 'itemId'> | null {
+    const { baseValue, canCraft, canDelete, canSell, category, quantity, sellPrice, tags, tier, type } = fields;
     if (
-        tier !== 'COMMON' ||
+        typeof tier !== 'string' || !allowedTiers.has(tier) ||
         !rewardSource(fields.source) ||
         canCraft !== false ||
         canDelete !== true ||
         canSell !== true
     )
         return null;
-    if (canUse !== undefined && canUse !== false) return null;
     if (type !== undefined && type !== 'ITEM') return null;
-    if (category !== undefined && category !== 'CONSUMABLES_FOOD') return null;
+    if (category !== undefined && (typeof category !== 'string' || /quest|craft|mission|story|key|blueprint/i.test(category)))
+        return null;
     if (tags !== undefined && (!Array.isArray(tags) || tags.length)) return null;
     if (Object.entries(fields).some(([key, value]) => PROTECTED_METADATA.test(key) && value != null && value !== false))
         return null;
     if (!integer(quantity, 1) || quantity > MAX_STACK_QUANTITY || !integer(sellPrice, 1)) return null;
     const totalCredits = quantity * sellPrice;
-    if (totalCredits > MAX_STACK_CREDITS) return null;
-    if (baseValue !== undefined && (!integer(baseValue, 1) || quantity * baseValue > MAX_STACK_CREDITS)) return null;
+    if (!Number.isSafeInteger(totalCredits)) return null;
+    if (baseValue !== undefined && (!integer(baseValue, 1) || !Number.isSafeInteger(quantity * baseValue))) return null;
+    const unitValue = typeof baseValue === 'number' ? Math.max(sellPrice, baseValue) : sellPrice;
+    if (limits.enabled && (unitValue > limits.unitCredits || quantity * unitValue > limits.stackCredits)) return null;
     return { quantity, totalCredits };
 }
 
@@ -179,6 +203,14 @@ function findPlacement(grid: Uint8Array, warehouse: Dimensions, size: Dimensions
     return null;
 }
 
+function attachmentPosition(grid: Uint8Array, warehouse: Dimensions, attachment: Attachment) {
+    const position = findPlacement(grid, warehouse, attachment);
+    if (position) return { position, rotated: false };
+    if (!attachment.canRotate || attachment.width === attachment.height) return null;
+    const rotated = findPlacement(grid, warehouse, { width: attachment.height, height: attachment.width });
+    return rotated && { position: rotated, rotated: true };
+}
+
 function placeAttachments(
     grid: Uint8Array,
     warehouse: Dimensions,
@@ -186,13 +218,9 @@ function placeAttachments(
 ): Placement[] | null {
     const placements: Placement[] = [];
     for (const attachment of attachments) {
-        let position = findPlacement(grid, warehouse, attachment);
-        let rotated = false;
-        if (!position && attachment.canRotate && attachment.width !== attachment.height) {
-            position = findPlacement(grid, warehouse, { width: attachment.height, height: attachment.width });
-            rotated = true;
-        }
-        if (!position) return null;
+        const fit = attachmentPosition(grid, warehouse, attachment);
+        if (!fit) return null;
+        const { position, rotated } = fit;
         paint(grid, warehouse.width, position, 1);
         placements.push({ attachmentId: attachment.id, x: position.x, y: position.y, rotated });
     }
@@ -229,9 +257,12 @@ function readStock({ warehouse, capacity, freeCells, items }: Snapshot): { grid:
         const { id, x, y } = item;
         const size = dimensions(item);
         if (typeof id !== 'string' || !id.trim() || ids.has(id) || !integer(x) || !integer(y) || !size) return null;
-        if (x + size.width > width || y + size.height > height) return null;
-        // Raw stash dimensions already describe the occupied orientation.
-        const rectangle = { ...size, x, y };
+        // Most items report their occupied dimensions. A rotated item can
+        // instead report its base dimensions, which is provable at an edge.
+        const outside = x + size.width > width || y + size.height > height;
+        const footprint = outside && item.rotated === true ? { width: size.height, height: size.width } : size;
+        if (x + footprint.width > width || y + footprint.height > height) return null;
+        const rectangle = { ...footprint, x, y };
         if (!isClear(grid, width, rectangle)) return null;
         ids.add(id);
         paint(grid, width, rectangle, 1);
@@ -250,6 +281,21 @@ function planPlacements(rawStash: unknown, rawAttachments: unknown): Placement[]
     return occupancy ? placeAttachments(occupancy.grid, state.warehouse, rewards.attachments) : null;
 }
 
+function hasCapacityBlock(state: Snapshot, rewards: NonNullable<ReturnType<typeof readAttachments>>, grid: Uint8Array) {
+    // A failed batch placement can reflect ordering, so it never proves a need
+    // to sell. A single item with no possible position is decisive.
+    return rewards.cells > state.freeCells ||
+        rewards.attachments.some(attachment => !attachmentPosition(grid, state.warehouse, attachment));
+}
+
+function placementBlocked(rawStash: unknown, rawAttachments: unknown): boolean {
+    const state = readSnapshot(rawStash);
+    if (!state) return false;
+    const rewards = readAttachments(rawAttachments, state.capacity);
+    const occupancy = rewards && readStock(state);
+    return !!rewards && !!occupancy && hasCapacityBlock(state, rewards, occupancy.grid);
+}
+
 function capacityFingerprint(rawStash: unknown): string {
     const state = readSnapshot(rawStash);
     if (!state) return '';
@@ -261,20 +307,26 @@ function capacityFingerprint(rawStash: unknown): string {
             itemId, rectangle.x, rectangle.y, rectangle.width, rectangle.height,
             keepName(fields.name)?.toLowerCase() ?? null,
             integer(fields.quantity, 1) ? fields.quantity : null,
+            typeof fields.tier === 'string' ? fields.tier : null,
+            integer(fields.baseValue, 1) ? fields.baseValue : null,
             saleValue(fields)?.totalCredits ?? null,
         ]),
     ]);
 }
 
-function selectSale(rawStash: unknown, rawAttachments: unknown, rawRules?: unknown): Sale | null {
+function selectSale(
+    rawStash: unknown, rawAttachments: unknown, rawRules?: unknown, rawTiers?: unknown, rawLimits?: unknown,
+): Sale | null {
     const state = readSnapshot(rawStash);
     const rules = readKeepRules(rawRules);
-    if (!state || !rules) return null;
+    const tiers = readSaleTiers(rawTiers);
+    const limits = readSalePriceLimits(rawLimits);
+    if (!state || !rules || !tiers?.length || !limits) return null;
+    const allowedTiers = new Set(tiers);
     const rewards = readAttachments(rawAttachments, state.capacity);
-    // A placement error alone does not establish that the warehouse is too full.
-    if (!rewards || state.freeCells >= rewards.cells) return null;
+    if (!rewards) return null;
     const occupancy = readStock(state);
-    if (!occupancy) return null;
+    if (!occupancy || !hasCapacityBlock(state, rewards, occupancy.grid)) return null;
 
     const protectedCounts = new Map(
         rules.map(({ name, quantity }) => [name.toLowerCase(), { minimum: quantity, counted: 0, reliable: true }]),
@@ -295,7 +347,7 @@ function selectSale(rawStash: unknown, rawAttachments: unknown, rawRules?: unkno
     const deficit = rewards.cells - state.freeCells;
     for (const { fields, itemId, rectangle } of occupancy.stock) {
         if (area(rectangle) < deficit || !/^[a-z0-9_-]{1,100}$/iu.test(itemId)) continue;
-        const candidate = saleValue(fields);
+        const candidate = saleValue(fields, allowedTiers, limits);
         if (!candidate) continue;
         if (protectedCounts.size) {
             const key = keepName(fields.name)?.toLowerCase();
@@ -322,7 +374,7 @@ function selectSale(rawStash: unknown, rawAttachments: unknown, rawRules?: unkno
 }
 
 Object.assign(globalThis, {
-    Cor3StashSpace: Object.freeze({ isCapacityError, planPlacements, selectSale, capacityFingerprint, readKeepRules, parseKeepRules }),
+    Cor3StashSpace: Object.freeze({ isCapacityError, planPlacements, placementBlocked, selectSale, capacityFingerprint, readKeepRules, parseKeepRules, readSaleTiers, readSalePriceLimits }),
 });
 
 export {};

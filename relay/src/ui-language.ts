@@ -67,6 +67,20 @@ const logLabels: Readonly<Record<string, MessageId>> = {
     'market.auto.admitting': 'c3.copy.starting-tasks',
     'market.auto.legacy-loop': 'c3.copy.continuous-jobs-are-already-enabled-no-duplicate-batch-was-started',
     'market.auto.waiting-permission': 'c3.copy.waiting-for-page-permission-to-read-automatically',
+    'expedition-mail.read-started': 'runtime.event.expeditionMailReadStarted',
+    'expedition-mail.claim-sent': 'runtime.event.expeditionMailClaimSent',
+    'expedition-mail.claim-not-sent': 'runtime.event.expeditionMailClaimNotSent',
+    'expedition-mail.claim-send-unconfirmed': 'runtime.event.expeditionMailClaimSendUnconfirmed',
+    'expedition-mail.claim-confirmed': 'runtime.event.expeditionMailClaimConfirmed',
+    'expedition-mail.claim-rejected': 'runtime.event.expeditionMailClaimRejected',
+    'expedition-mail.claim-reply-unmatched': 'runtime.event.expeditionMailClaimReplyUnmatched',
+    'expedition-mail.sale-no-candidate': 'runtime.event.expeditionMailSaleNoCandidate',
+    'expedition-mail.claim-unconfirmed': 'c3.copy.expedition-reward-claim-is-unconfirmed',
+    'expedition-mail.capacity': 'c3.copy.storage-is-full-expedition-rewards-are-still-in-the-mail',
+    'expedition-mail.stash-fallback': 'runtime.event.expeditionMailStashFallback',
+    'expedition-mail.sorting': 'runtime.event.expeditionMailSorting',
+    'expedition-mail.sort-recovered': 'runtime.event.expeditionMailSortRecovered',
+    'expedition-mail.read-unconfirmed': 'runtime.event.expeditionMailReadUnconfirmed',
     'queue.queued': 'runtime.event.queued',
     'queue.started': 'runtime.event.started',
     'queue.finished': 'runtime.event.finished',
@@ -85,9 +99,28 @@ export function create(initialGameLanguage?: Language) {
     const keyedText = new WeakMap<Element, KeyedMessage>();
     const keyedAttributes = new WeakMap<Element, Map<LocalizedAttribute, KeyedMessage>>();
     const message = (id: MessageId, values?: MessageValues) => uiCatalog.format(language, id, values);
-    function logText(code: unknown, fallback: string, target = language): string {
-        return typeof code === 'string' && Object.hasOwn(logLabels, code)
-            ? uiCatalog.format(target, logLabels[code]!) : fallback;
+    function logText(
+        code: unknown,
+        fallback: string,
+        target = language,
+        mailCounts?: { pending?: unknown; eligible?: unknown },
+    ): string {
+        if (code === 'expedition-mail.state') {
+            const parts = [uiCatalog.format(target, 'runtime.event.expeditionMailState')];
+            const counts = [
+                ['runtime.event.expeditionMailPending', mailCounts?.pending],
+                ['runtime.event.expeditionMailEligible', mailCounts?.eligible],
+            ] as const;
+            for (const [label, count] of counts) {
+                if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
+                    parts.push(uiCatalog.format(target, label, { count }));
+                }
+            }
+            return parts.join(' · ');
+        }
+        if (typeof code === 'string' && Object.hasOwn(logLabels, code)) return uiCatalog.format(target, logLabels[code]!);
+        if (typeof fallback === 'string' && fallback.trim()) return fallback;
+        return typeof code === 'string' && /^[a-z][a-z0-9.-]{0,63}$/.test(code) ? code : '';
     }
     function activity(kind: keyof typeof activityLabels, code: unknown): string {
         const labels: Readonly<Record<string, MessageId>> = activityLabels[kind];

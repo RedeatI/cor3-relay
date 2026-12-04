@@ -213,6 +213,29 @@ test('cached diagnostics sanitize legacy messages and owner labels before return
  f.binding.close();
 });
 
+test('the worker releases only the intended mailbox counts for a verified log scope',async()=>{
+ const f=fixture(),tab=f.records.get(1),key='center:'+tab.account+':automationRunLogs';
+ f.loadRedactor();
+ const read=()=>f.call({type:'cor3CenterCacheSummary',documentId:tab.documentId},{id:'fixture',frameId:0,tab:{...tab},url:tab.url});
+ f.data[key]={accountId:tab.account,documentId:tab.documentId,entries:[
+  {at:1,code:'expedition-mail.state',message:'',data:{pending:28,eligible:0,body:'fixture-private'}},
+  {at:2,code:'expedition-mail.state',message:'',data:{pending:8,eligible:'8'}},
+  {at:3,code:'expedition-mail.read-unconfirmed',message:'',data:{pending:3,eligible:2}},
+  {at:4,code:'expedition-mail.state',message:'',data:{pending:-1,eligible:Infinity}},
+ ]};
+ const result=await read();
+ assert.equal(result.ok,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(result.operationEvents)),[
+  {at:1,code:'expedition-mail.state',message:'',mailCounts:{pending:28,eligible:0}},
+  {at:2,code:'expedition-mail.state',message:'',mailCounts:{pending:8}},
+  {at:3,code:'expedition-mail.read-unconfirmed',message:''},
+  {at:4,code:'expedition-mail.state',message:''},
+ ]);
+ f.data[key].documentId='different-document';
+ assert.deepEqual(Array.from((await read()).operationEvents),[]);
+ f.binding.close();
+});
+
 test('the worker keeps missing status fields unknown while preserving explicit idle and an empty queue',async()=>{
  const f=fixture(),tab=f.records.get(1),key='center:'+tab.account+':networkRuntimeStatus';
  const scope={accountId:tab.account,documentId:tab.documentId};

@@ -258,6 +258,27 @@ test('a failed settings read can still paint the current document’s verified e
  assert.deepEqual(JSON.parse(JSON.stringify(painted)),['auto-jobs',['active',true]]);
 });
 
+test('a visible native inventory explains the reward check without treating it as account proof',()=>{
+ const text=source('inpage-controls.js');
+ let stash=null;
+ const context=vm.createContext({
+  document:{querySelector:selector=>{assert.equal(selector,'[data-component-name="StashPage"]');return stash;}},
+  c3Copy:key=>key
+ });
+ const from=text.indexOf(' function identityUnavailableLabel(');
+ const until=text.indexOf(' function renderSolverStatus(',from);
+ vm.runInContext(text.slice(from,until)+';globalThis.labels=identityLabels;',context);
+ const fallback='c3.copy.the-game-is-not-displaying-the-account-yet';
+ const inventory='c3.copy.inventory-awaits-reward-check';
+ assert.equal(context.labels.CENTER_IDENTITY_SELECTOR_MISSING,fallback);
+ stash={getClientRects:()=>[{}],checkVisibility:()=>false};
+ assert.equal(context.labels.CENTER_IDENTITY_HIDDEN,fallback);
+ stash.checkVisibility=()=>true;
+ assert.equal(context.labels.CENTER_IDENTITY_SELECTOR_MISSING,inventory);
+ assert.equal(context.labels.CENTER_IDENTITY_HIDDEN,inventory);
+ assert.notEqual(context.labels.CENTER_ACCOUNT_NOT_READY,inventory);
+});
+
 test('C3 clears old expedition routes and notices only when the original account document cannot be verified',()=>{
  const text=source('inpage-controls.js'),fields=new Map();
  const el=id=>{

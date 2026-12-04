@@ -1,6 +1,6 @@
 /* Isolated-world page controls. No MAIN-world command bridge or credential projection. */
 (function(root){'use strict';
- const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
+ const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionRewardSaleTiers','expeditionRewardSalePriceLimits','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
  const REFRESH=Object.freeze({markets:['refreshAllMarketsSeq'],loadout:['requestLoadout'],expeditions:['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig'],drone:['requestDroneOptions'],daily:['fetchDailyOps']});
  const error=code=>Object.assign(Error(code),{code});
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
@@ -58,7 +58,7 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.3',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.12',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
   let cachedScope=null,equipmentView=null,cacheReadSequence=0;
   const heavyFields=Object.freeze({
@@ -249,7 +249,18 @@
     equipmentView.revision===loadoutRevision?equipmentView:null;
    if(!equipment){equipment={data:loadout,revision:loadoutRevision,hardware:equipmentRows(loadout,'hardware'),software:equipmentRows(loadout,'software'),resources:root.Cor3LoadoutDetails?.projectResources?.(loadout?.resources)||[],suggestionRoles:root.Cor3LoadoutPresets?.suggestionRoles?.(loadout,root.Cor3LoadoutAlgorithms)||[]};if(canObserve&&loadoutCurrent)equipmentView=equipment;}
    const {hardware,software}=equipment;
-   const logs=own(data.automationRunLogs)&&Array.isArray(data.automationRunLogs.entries)?data.automationRunLogs.entries.slice(-10).filter(x=>typeof x?.message==='string').map(x=>({at:Number(x.at)||0,code:clean(x.code),message:root.Cor3RunLog?.text(x.message).slice(0,240)||clean(x.message)})):[];
+   const logs=own(data.automationRunLogs)&&Array.isArray(data.automationRunLogs.entries)?data.automationRunLogs.entries.slice(-10).filter(x=>typeof x?.message==='string').map(x=>{
+    const entry={at:Number(x.at)||0,code:clean(x.code),message:root.Cor3RunLog?.text(x.message).slice(0,240)||clean(x.message)};
+    if(entry.code==='expedition-mail.state'){
+     const mailCounts={};
+     for(const name of ['pending','eligible']){
+      const count=x.data?.[name];
+      if(Number.isSafeInteger(count)&&count>=0)mailCounts[name]=count;
+     }
+     if(Object.keys(mailCounts).length)entry.mailCounts=mailCounts;
+    }
+    return entry;
+   }):[];
    const coreMercs=mercList(data.mercenariesData),usolMercs=mercList(data.usolMercenariesData),mercs=[...(coreMercs||[]),...(usolMercs||[])];
    const locations=[data.expeditionConfigData,data.usolExpeditionConfigData].flatMap(x=>identifiedRows(x?.locations));
    const project=(x,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(x||{},k)).map(k=>[k,x[k]]));
@@ -263,6 +274,8 @@
    const readStatus={coreMercenaries:coreMercs===null?'unread':coreMercs.length?'ready':'empty',usolMercenaries:usolMercs===null?'unread':usolMercs.length?'ready':'empty',drone:droneError?'error':droneStatus(data.droneData),droneError};
    const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','smartBudgetEnabled']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
    return {scope,version,autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
+    rewardSaleTiers:root.Cor3StashSpace?.readSaleTiers(data.expeditionRewardSaleTiers)??null,
+    rewardSalePriceLimits:root.Cor3StashSpace?.readSalePriceLimits(data.expeditionRewardSalePriceLimits)??null,
     rewardKeepRules:data.expeditionRewardKeepRules===undefined?[]:root.Cor3StashSpace?.readKeepRules(data.expeditionRewardKeepRules)??null,
     expeditionMailNotice:data.expeditionMailNotice,mercRetryAt:data.expeditionLaunchError?.reason==='insufficient_credits'?data.expeditionLaunchError?.retryAt||null:null,
     dispatch:dispatchEvidence(data,scope,drone,droneError),
@@ -635,6 +648,31 @@
     const saved=await store.get('autoSellForExpeditionRewards');
     await check(scope,true);
     if(saved.autoSellForExpeditionRewards!==value)throw error('PAGE_SAVE_UNCONFIRMED');
+    return {phase:'saved'};
+   },
+   async saveRewardSalePriceLimits(value,expected){
+    const scope=await check(expected,true);
+    const limits=value&&root.Cor3StashSpace?.readSalePriceLimits(value);
+    if(!limits)throw error('PAGE_SETTING_INVALID');
+    await store.set({expeditionRewardSalePriceLimits:limits});
+    await check(scope,true);
+    const saved=await store.get('expeditionRewardSalePriceLimits');
+    await check(scope,true);
+    const confirmed=root.Cor3StashSpace.readSalePriceLimits(saved.expeditionRewardSalePriceLimits);
+    if(!Object.hasOwn(saved,'expeditionRewardSalePriceLimits')||
+       JSON.stringify(confirmed)!==JSON.stringify(limits))throw error('PAGE_SAVE_UNCONFIRMED');
+    return {phase:'saved'};
+   },
+   async saveRewardSaleTiers(value,expected){
+    const scope=await check(expected,true);
+    const tiers=Array.isArray(value)&&root.Cor3StashSpace?.readSaleTiers(value);
+    if(!tiers)throw error('PAGE_SETTING_INVALID');
+    await store.set({expeditionRewardSaleTiers:tiers});
+    await check(scope,true);
+    const saved=await store.get('expeditionRewardSaleTiers');
+    await check(scope,true);
+    if(!Object.hasOwn(saved,'expeditionRewardSaleTiers')||
+       JSON.stringify(saved.expeditionRewardSaleTiers)!==JSON.stringify(tiers))throw error('PAGE_SAVE_UNCONFIRMED');
     return {phase:'saved'};
    },
    async saveRewardKeepRules(text,expected){

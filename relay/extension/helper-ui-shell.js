@@ -163,7 +163,7 @@
   let selected='tasks',anchor=restorePosition(null,viewport(win)),point=anchorPoint(anchor,viewport(win)),drag=null,suppressClick=false,savedTimer,wasBusy=false,positionTouched=false,layoutFrame=null,busyFrame=null;
   root.Cor3UiLanguage?.observe?.(shadow);
   const manifest=runtime?.getManifest?.();
-  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.4.3';
+  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.4.12';
   function styles(node,values){for(const [key,value]of Object.entries(values))if(node.style[key]!==value)node.style[key]=value;}
   function place(){
    const view=viewport(win),desired=drag?point:anchorPoint(anchor,view),bounds=layout({...view,...desired});
