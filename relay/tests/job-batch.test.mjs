@@ -469,5 +469,5 @@ test('executor rejects a stop for a different ticket and stops issuing commands 
  stop('obsolete');c.sendCmd('ordinary-game-command');
  stop('active');assert.throws(()=>c.sendCmd('late-command'),/Aborted/);
  assert.deepEqual(commands,['ordinary-game-command']);
- assert.equal(state.recoveryStop,true);
+ assert.equal(state.abortFlag,true);
 });

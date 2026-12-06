@@ -3493,34 +3493,46 @@
           task.onRelease(()=>{if(activeJobRun===run)activeJobRun=null;});
           try{
             await injectAutoJobSolver();if(!task.valid())return;
-            const lockData=await Cor3CenterStore.get(["autoJobsLockedJobs","autoJobsUnconfirmedIds"]);
-            // Loading the engine or storage may have allowed a timed minigame to open.
-            let waitingForMinigame=false;
-            while(task.valid()&&globalThis.Cor3PageBusy?.()===true){
-              if(!waitingForMinigame){waitingForMinigame=true;runtimeLog?.log('jobs.wait.minigame','限时小游戏进行中，市场任务等待');}
-              execution.waitingFor='minigame';
-              task.renew?.();await new Promise(resolve=>setTimeout(resolve,500));
+            const lockData=await Cor3CenterStore.get("autoJobsLockedJobs");
+            if(!task.valid())return;
+            let dispatchJobs=jobs;
+            let reserved=false;
+            while(task.valid()&&dispatchJobs.length){
+              if(globalThis.Cor3PageBusy?.()===true){
+                if(!execution.waitingFor)runtimeLog?.log('jobs.wait.minigame','限时小游戏进行中，市场任务等待');
+                execution.waitingFor='minigame';
+                task.renew?.();await new Promise(resolve=>setTimeout(resolve,500));
+                continue;
+              }
+              if(reserved)break;
+              let timer;
+              try{
+                const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('CENTER_STORE_TIMEOUT')),10000);});
+                // Only the C3 collector verifies a fresh, scoped claim-only market row.
+                const registered=await Promise.race([Cor3CenterStore.marketJobRun({action:'reserve',ticket:task.id,
+                  jobIds:dispatchJobs.map(job=>job.jobId),
+                  claimOnlyIds:receipt?dispatchJobs.filter(job=>job.canComplete===true).map(job=>job.jobId):[]}),deadline]);
+                if(registered?.reserved!==true)throw Error('PAGE_JOB_START_UNCONFIRMED');
+                const admitted=new Set(registered.jobIds);
+                dispatchJobs=dispatchJobs.filter(job=>admitted.has(job.jobId));
+                reserved=true;
+              }finally{clearTimeout(timer);}
             }
             if(!task.valid())return;
             delete execution.waitingFor;
-            const held=new Set(Array.isArray(lockData.autoJobsUnconfirmedIds)?lockData.autoJobsUnconfirmedIds:[]);
-            // Only the C3 collector verifies a fresh, scoped claim-only market row.
-            const dispatchJobs=jobs.filter(job=>!held.has(job?.jobId)||(receipt&&job?.canComplete===true));
             if(!dispatchJobs.length){
               execution.finishedAt=Date.now();
               setAutoJobsActive(false);
               autoJobTask=null;
-              Cor3CenterStore.set({autoJobsRunning:false});
+              void Cor3CenterStore.marketJobRun({action:'finish',ticket:task.id});
               task.finish();
               return;
             }
             settings.lockedJobs=(lockData.autoJobsLockedJobs||[]).filter(j=>j.lockExpiresAt&&new Date(j.lockExpiresAt).getTime()>Date.now());
             autoJobTaskStarted=true;
-            Object.assign(execution,{
-              dispatchedAt:Date.now(),sentJobIds:dispatchJobs.map(job=>job.jobId).filter(id=>typeof id==='string')
-            });
+            Object.assign(execution,{dispatchedAt:Date.now(),sentJobIds:dispatchJobs.map(job=>job.jobId)});
             window.postMessage({type:'COR3_AUTOJOB_START',jobs:dispatchJobs,settings,runTicket:task.id},location.origin);
-          }catch(e){if(task.valid()){const reason=['AUTO_JOB_ENGINE_UNAVAILABLE','PAGE_AUTOMATION_PAUSED'].includes(e?.message)?e.message:'PAGE_JOB_START_UNCONFIRMED';Object.assign(execution,{finishedAt:Date.now(),error:'PAGE_JOB_START_UNCONFIRMED',reason});runtimeLog?.log('jobs.start.failed','任务执行器启动失败：'+reason,null,'warn');setAutoJobsActive(false);autoJobTask=null;Cor3CenterStore.set({autoJobsRunning:false});task.finish();}}
+          }catch(e){if(task.valid()){const reason=['AUTO_JOB_ENGINE_UNAVAILABLE','PAGE_AUTOMATION_PAUSED'].includes(e?.message)?e.message:'PAGE_JOB_START_UNCONFIRMED';Object.assign(execution,{finishedAt:Date.now(),error:'PAGE_JOB_START_UNCONFIRMED',reason});runtimeLog?.log('jobs.start.failed','任务执行器启动失败：'+reason,null,'warn');setAutoJobsActive(false);autoJobTask=null;void Cor3CenterStore.marketJobRun({action:'finish',ticket:task.id});task.finish();}}
         });
         const q=network().snapshot(),ticket=[q.running,...q.waiting].find(t=>t?.type==='auto-jobs')?.id;
         if(receipt&&['started','queued'].includes(result2))Object.assign(receipt.execution||(receipt.execution={}),{ticket});
@@ -3533,14 +3545,14 @@
         if(network().cancelQueued(type,step.ticket))step.cancelled=true;
         else if(receipt.execution&&autoJobTask?.id===step.ticket&&autoJobTask.valid()){
           if(autoJobTaskStarted)window.postMessage({type:'COR3_AUTOJOB_STOP',runTicket:step.ticket},location.origin);
-          if(!autoJobTaskStarted){const task=autoJobTask;autoJobTask=null;setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});step.finishedAt=Date.now();task.finish();}
+          if(!autoJobTaskStarted){const task=autoJobTask;autoJobTask=null;setAutoJobsActive(false);void Cor3CenterStore.marketJobRun({action:'finish',ticket:task.id});step.finishedAt=Date.now();task.finish();}
         }
         sendResponse({success:true});
       } else if (request.action === "stopAutoJobs") {
         setAutomationQueue(getAutomationQueue().filter((q) => q.type !== "auto-jobs"));
         if(autoJobTask?.valid()&&autoJobTaskStarted)
           window.postMessage({type:"COR3_AUTOJOB_STOP",runTicket:autoJobTask.id},location.origin);
-        if(autoJobTask?.valid()&&!autoJobTaskStarted){const pending=autoJobTask;autoJobTask=null;setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});pending.finish();}
+        if(autoJobTask?.valid()&&!autoJobTaskStarted){const pending=autoJobTask;autoJobTask=null;setAutoJobsActive(false);void Cor3CenterStore.marketJobRun({action:'finish',ticket:pending.id});pending.finish();}
         else if(!autoJobTask?.valid()){setAutoJobsActive(false);autoJobTask=null;}
         sendResponse({ success: true });
       } else if (request.action === "enableHackSolvers") {
@@ -4209,8 +4221,11 @@
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_DONE") {
         if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id)return;
-        if(activeJobRun?.execution?.ticket===autoJobTask.id)activeJobRun.execution.finishedAt=Date.now();
-        setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});const doneTask=autoJobTask;autoJobTask=null;doneTask.finish();globalThis.Cor3NetworkRuntime?.recheckMarkets?.();
+        const execution=activeJobRun?.execution;
+        if(execution?.ticket===autoJobTask.id)execution.finishedAt=Date.now();
+        setAutoJobsActive(false);const doneTask=autoJobTask;autoJobTask=null;
+        void Cor3CenterStore.marketJobRun({action:'finish',ticket:doneTask.id,unknownId:execution?.lastStartedJobId});
+        doneTask.finish();globalThis.Cor3NetworkRuntime?.recheckMarkets?.();
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_ICE_WALL_RELOAD") {
         if(event.origin!==location.origin || !cor3AutomationAllowed() || !autoJobTask?.valid() || event.data.runTicket!==autoJobTask.id)return;
@@ -4260,17 +4275,8 @@
         });
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_SAVE_COMPLETED") {
-        Cor3CenterStore.get("autoJobsCompletedResults", (result) => {
-          const existing = result.autoJobsCompletedResults || [];
-          const incoming = event.data.jobs || [];
-          const merged = [...existing];
-          for (const job of incoming) {
-            const idx = merged.findIndex((j) => j.jobId === job.jobId);
-            if (idx >= 0) merged[idx] = job;
-            else merged.push(job);
-          }
-          Cor3CenterStore.set({ autoJobsCompletedResults: merged });
-        });
+        if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id)return;
+        void Cor3CenterStore.marketJobRun({action:'results',ticket:autoJobTask.id,jobs:event.data.jobs});
       }
       if (event.data && event.data.type === "COR3_VALUABLE_LOG") {
         queueValuableLog(event.data.msg, event.data.level);
@@ -4418,7 +4424,7 @@
     if(!Cor3Automation.validRun(runToken))return;
     const queue = network().snapshot();
     if (queue.active !== 'auto-jobs' && !queue.queued.includes('auto-jobs')) {
-      Cor3CenterStore.reconcileJobs().then(({cleared}) => {
+      Cor3CenterStore.reconcileJobs({inactive:true}).then(({cleared}) => {
         if (cleared && Cor3Automation.validRun(runToken)) {
           globalThis.Cor3RuntimeLog?.log('jobs.interrupted','旧页面的委托执行已中断；未确认结果保留在历史中',null,'warn');
           globalThis.Cor3InPageControls?.wakeAutoMarket(0);

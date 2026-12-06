@@ -1112,7 +1112,7 @@
         lockExpiresAt: j.lockExpiresAt || null
       };
     });
-    window.postMessage({ type: "COR3_AUTOJOB_SAVE_COMPLETED", jobs: results }, "*");
+    window.postMessage({ type: "COR3_AUTOJOB_SAVE_COMPLETED", jobs: results, runTicket: state.runTicket }, location.origin);
   }
   function signalDone() {
     state.running = false;
@@ -2798,10 +2798,7 @@
           setTimeout(r, 1e4);
         });
       }
-      if (state.abortFlag) {
-        signalDone();
-        return;
-      }
+      if (state.abortFlag) return;
       if (window.__cor3InitialFetchInProgress) {
         log("\u26A0\uFE0F Initial page load still in progress after 100s \u2014 proceeding anyway", "warn");
       }
@@ -2908,7 +2905,7 @@
               log("Job completion returned no reward: " + cj.name, "warn");
             }
           } catch (e) {
-            if (state.recoveryStop) break;
+            if (state.abortFlag) break;
             cj.status = "failed";
             cj.error = e.message;
             log("\u274C Failed to claim reward: " + cj.name + " \u2014 " + e.message, "error");
@@ -2979,7 +2976,7 @@
             log("Job completion returned no reward: " + job.name, "warn");
           }
         } catch (e) {
-          if (state.recoveryStop) break;
+          if (state.abortFlag) break;
           var errText = friendlyError(e.message);
           if (e.message && (e.message.includes("job-not-found-refresh") || e.message.includes("job-not-found") || e.message.includes("Job is not available"))) {
             job.status = "skipped";
@@ -3148,24 +3145,7 @@
       var buggedStr = buggedCount > 0 ? ", " + buggedCount + " bugged" : "";
       var skippedStr = skippedCount > 0 ? ", " + skippedCount + " skipped (maintenance)" : "";
       log("=== Auto Jobs Complete: " + doneCount + " done, " + failedCount + " failed" + buggedStr + skippedStr + ". Net: \u{1F4B0}" + totalCredits + depositStr + " \u2B50" + totalRep + " \u{1F3C5}" + totalRenown + " ===", "success");
-      var completedResults = state.jobQueue.filter(function(j) {
-        return ["done", "failed", "skipped", "bugged"].includes(j.status);
-      }).map(function(j) {
-        return {
-          jobId: j.jobId,
-          name: j.name,
-          type: j.type,
-          serverName: j.serverName,
-          marketKey: j.marketKey,
-          status: j.status,
-          reward: j.reward || null,
-          error: j.error || null,
-          completedAt: Date.now(),
-          maintenanceEndsAt: j.maintenanceEndsAt || null,
-          lockExpiresAt: j.lockExpiresAt || null
-        };
-      });
-      window.postMessage({ type: "COR3_AUTOJOB_SAVE_COMPLETED", jobs: completedResults }, "*");
+      saveCompletedResultsIncremental();
       if (!state.abortFlag && !state.solverSettings.skipFinalRefresh) {
         await delay(500);
         if (!masterAllowed() || state.abortFlag) return;
@@ -3188,7 +3168,7 @@
       if (event.source !== window || event.origin !== location.origin) return;
       if (event.data && event.data.type === "COR3_AUTOJOB_START") {
         if (!masterAllowed() || state.running) return;
-        state.abortFlag=false;state.recoveryStop=false;state.runTicket=event.data.runTicket;
+        state.abortFlag=false;state.runTicket=event.data.runTicket;
         state.jobQueue = event.data.jobs || [];
         state.solverSettings = event.data.settings || {};
         window.postMessage({type:'COR3_AUTOJOB_ACCEPTED',runTicket:state.runTicket},location.origin);
@@ -3197,10 +3177,7 @@
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_STOP") {
         if (event.data.runTicket != null && event.data.runTicket !== state.runTicket) return;
-        if (event.data.recovery === true) {
-          if (event.data.runTicket == null || !state.running) return;
-          state.recoveryStop = true;
-        }
+        if (event.data.recovery === true && (event.data.runTicket == null || !state.running)) return;
         state.abortFlag = true;
         log("Stop signal received \u2014 aborting after current step", "warn");
       }

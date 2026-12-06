@@ -275,14 +275,85 @@
     await raw.set({[lockKey]:{owner:value.owner,tabId:b.tabId,documentId:b.documentId,startedAt:now}});
     return {acquired:true};
    }
-   if(op==='reconcileJobs'){
-    if(internal||ui||child)throw Error('CENTER_STORE_UNBOUND');
+   if(op==='reconcileJobs'||op==='marketJobRun'){
+    const action=op==='marketJobRun'?value?.action:'reconcile';
+    if(internal||child||(ui!==(action==='prune')))throw Error('CENTER_STORE_UNBOUND');
     const runningKey=prefix+'autoJobsRunning', documentKey=prefix+'autoJobsRunDocumentId';
-    const state=await raw.get([runningKey,documentKey]);
+    const dispatchKey=prefix+'autoJobsDispatch', trackerKey=prefix+'autoJobsTracker';
+    const historyKey=prefix+'autoJobsCompletedResults', heldKey=prefix+'autoJobsUnconfirmedIds';
+    const keys=action==='reconcile'?[runningKey,documentKey,dispatchKey,heldKey]:
+      action==='prune'?[dispatchKey,historyKey,trackerKey]:
+      action==='results'?[dispatchKey,historyKey]:[dispatchKey,heldKey];
+    const state=await raw.get(keys);
     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
-    if(state[runningKey]!==true||state[documentKey]===b.documentId)return {cleared:false};
-    await raw.set({[runningKey]:false,[documentKey]:null,[prefix+'autoJobsQueue']:[]});
-    return {cleared:true};
+    const dispatch=state[dispatchKey];
+    if(action==='reconcile'){
+     if((dispatch?.documentId===b.documentId&&value?.inactive!==true)||
+       (!dispatch&&(state[runningKey]!==true||state[documentKey]===b.documentId)))
+      return {cleared:false};
+     const patch={[runningKey]:false,[documentKey]:null,[dispatchKey]:null,[prefix+'autoJobsQueue']:[]};
+     if(Array.isArray(dispatch?.jobIds)){
+      const succeeded=new Set(Array.isArray(dispatch.completedIds)?dispatch.completedIds:[]);
+      const held=Array.isArray(state[heldKey])?state[heldKey]:[];
+      patch[heldKey]=[...new Set([...held,...dispatch.jobIds.filter(id=>!succeeded.has(id))])];
+     }
+     await raw.set(patch);
+     return {cleared:true};
+    }
+    if(action==='prune'){
+     const cutoffs=value.cutoffs;
+     if(!cutoffs||typeof cutoffs!=='object'||Array.isArray(cutoffs)||
+       Object.entries(cutoffs).some(([name,at])=>!['home','dark','soyuz','usol'].includes(name)||!Number.isFinite(at)))
+      throw Error('CENTER_STORE_KEYS');
+     const active=new Set(dispatch?.jobIds||[]);
+     const prune=entries=>Array.isArray(entries)?entries.filter(row=>{
+      const market=row?.marketKey||'home';
+      return !Object.hasOwn(cutoffs,market)||active.has(row?.jobId)||row?.completedAt>=cutoffs[market];
+     }):[];
+     await raw.set({[historyKey]:prune(state[historyKey]),[trackerKey]:prune(state[trackerKey])});
+     return {};
+    }
+    const ticket=value?.ticket;
+    if(typeof ticket!=='string'||!/^\d{1,16}$/.test(ticket))throw Error('CENTER_STORE_KEYS');
+    const matches=dispatch?.documentId===b.documentId&&dispatch.ticket===ticket;
+    if(action==='reserve'){
+     const jobIds=value.jobIds;
+     if(!Array.isArray(jobIds)||!jobIds.length||jobIds.length>1000||
+      jobIds.some(id=>typeof id!=='string'||!id.length||id.length>128))throw Error('CENTER_STORE_KEYS');
+     if(dispatch)return {reserved:false};
+     const held=new Set(Array.isArray(state[heldKey])?state[heldKey]:[]);
+     const claimOnly=new Set(Array.isArray(value.claimOnlyIds)?value.claimOnlyIds:[]);
+     const admitted=[...new Set(jobIds)].filter(id=>!held.has(id)||claimOnly.has(id));
+     if(admitted.length)await raw.set({[dispatchKey]:{documentId:b.documentId,ticket,jobIds:admitted,completedIds:[]},[trackerKey]:[]});
+     return {reserved:true,jobIds:admitted};
+    }
+    if(action==='finish'){
+     if(dispatch&&!matches)return {finished:false};
+     const patch={[dispatchKey]:null,[runningKey]:false,[documentKey]:null};
+     if(matches&&Array.isArray(dispatch.jobIds)&&dispatch.jobIds.includes(value.unknownId)){
+      const held=Array.isArray(state[heldKey])?state[heldKey]:[];
+      patch[heldKey]=[...new Set([...held,value.unknownId])];
+     }
+     await raw.set(patch);
+     return {finished:true};
+    }
+    if(action==='results'){
+     if(!matches||!Array.isArray(dispatch.jobIds)||!Array.isArray(value.jobs))return {saved:false};
+     const ids=new Set(dispatch.jobIds);
+     const completed=new Set(dispatch.completedIds);
+     const history=new Map((Array.isArray(state[historyKey])?state[historyKey]:[]).map(row=>[row?.jobId,row]));
+     let changed=false;
+     for(const row of value.jobs.slice(0,1000)){
+      if(!ids.has(row?.jobId)||!['done','failed','skipped','bugged'].includes(row?.status)||
+        (history.get(row.jobId)?.status==='done'&&row.status!=='done'))continue;
+      history.set(row.jobId,{...row,error:root.Cor3RunLog?.text(row.error||'')||null});
+      if(row.status==='done')completed.add(row.jobId);
+      changed=true;
+     }
+     if(changed)await raw.set({[historyKey]:[...history.values()],[dispatchKey]:{...dispatch,completedIds:[...completed]}});
+     return {saved:changed};
+    }
+    throw Error('CENTER_STORE_OPERATION');
    }
    if(op==='update'){
     if(!value||!validKey(value.key)||value.key===helper||value.key===consoleKey||value.key===errorKey||solverStatusKeys.has(value.key)||!value.patch||typeof value.patch!=='object'||Array.isArray(value.patch)||Object.keys(value.patch).length>1000)throw Error('CENTER_STORE_KEYS');
@@ -401,7 +472,7 @@
   const subscriberChanges=changeViews(mapped);
   for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(),'local');}catch{}
  });
- root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:()=>call('reconcileJobs'),onChanged:events});
+ root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:v=>call('reconcileJobs',v),marketJobRun:v=>call('marketJobRun',v),onChanged:events});
 })(globalThis);
 
 

@@ -871,6 +871,17 @@ the ordinary market cache does not establish current claim eligibility.
 An acknowledged admission is also preserved on an in-round retry so a later
 step failure cannot issue a second take for the same job.
 
+The account store reserves the accepted set of job IDs before the game page
+starts the executor, including toolbar runs. A replacement document merges
+IDs without confirmed success into the existing unknown-outcome hold before
+clearing that handle. A matching executor exit clears its own reservation and
+preserves any still-unconfirmed active job.
+
+History writes require the reserved document and executor ticket. The store
+merges results and prunes expired market history in the same serialized queue,
+retaining active jobs and results at or after the reset. The toolbar waits for
+the executor's state update instead of marking a requested stop as complete.
+
 Relay ports the game outcome classification from upstream `b50e5d4` and
 the expired-loot release behavior from `3eae066`. Partial and full success
 enter the existing reward flow. Only a confirmed terminal state in the

@@ -5385,16 +5385,15 @@
   });
   autoJobsStartBtn.addEventListener("click", async () => {
     if (autoJobsRunning) {
-      autoJobsRunning = false;
-      setPopupMessage(autoJobsStartBtn, "popup.startAutoJobs", undefined, "▶ Start Auto Jobs");
-      autoJobsStartBtn.className = "auto-jobs-btn-start start";
-      addAutoJobLog("Auto Jobs stopped by user.", "warn");
       try {
         const tab = await getCor3Tab();
-        if (tab) await Cor3CenterUi.send(tab.id, { action: "stopAutoJobs" });
+        if (tab) {
+          await Cor3CenterUi.send(tab.id, { action: "stopAutoJobs" });
+          addAutoJobLog("Stop requested. Waiting for the executor to exit.", "info");
+        }
       } catch (e) {
+        addAutoJobLog("Failed to request a stop: " + e.message, "error");
       }
-      await Cor3CenterStore.set({ autoJobsRunning: false });
     } else {
       autoJobsRunning = true;
       setPopupMessage(autoJobsStartBtn, "popup.stopAutoJobs", undefined, "■ Stop Auto Jobs");
@@ -5473,18 +5472,22 @@
       autoJobsTracker = [...previousJobs, ...jobsToRun];
       renderDebugJobs();
       addAutoJobLog(`Starting auto jobs: ${jobsToRun.length} job(s) queued.`, "info");
-      await Cor3CenterStore.set({ autoJobsRunning: true, autoJobsQueue: jobsToRun, autoJobsTracker });
       try {
         const tab = await getCor3Tab();
         if (tab) {
-          await Cor3CenterUi.send(tab.id, {
+          const reply=await Cor3CenterUi.send(tab.id, {
             action: "startAutoJobs",
             jobs: jobsToRun,
             settings: {}
           });
+          if(reply?.success&&['started','queued','already-running','already-queued'].includes(reply.queueResult))return;
         }
+        throw Error("Executor admission was not confirmed");
       } catch (e) {
         addAutoJobLog("Failed to send auto jobs to content script: " + e.message, "error");
+        autoJobsRunning = false;
+        setPopupMessage(autoJobsStartBtn, "popup.startAutoJobs", undefined, "▶ Start Auto Jobs");
+        autoJobsStartBtn.className = "auto-jobs-btn-start start";
       }
     }
   });
@@ -5921,23 +5924,19 @@
       if (homeReset || darkReset || soyuzReset || usolReset) {
         const resetMarkets = [homeReset && "HOME", darkReset && "D4RK", soyuzReset && "SOYUZ", usolReset && "USOL"].filter(Boolean).join(", ");
         addAutoJobLog("Job reset detected (" + resetMarkets + ") \u2014 clearing old tracker/results", "info");
-        autoJobsTracker = autoJobsTracker.filter((j) => {
-          if (homeReset && (j.marketKey || "home") === "home") return false;
-          if (darkReset && j.marketKey === "dark") return false;
-          if (soyuzReset && j.marketKey === "soyuz") return false;
-          if (usolReset && j.marketKey === "usol") return false;
-          return true;
-        });
-        Cor3CenterStore.get("autoJobsCompletedResults", (result) => {
-          let cr = Array.isArray(result.autoJobsCompletedResults) ? result.autoJobsCompletedResults : [];
-          if (homeReset) cr = cr.filter((j) => j.marketKey !== "home");
-          if (darkReset) cr = cr.filter((j) => j.marketKey !== "dark");
-          if (soyuzReset) cr = cr.filter((j) => j.marketKey !== "soyuz");
-          if (usolReset) cr = cr.filter((j) => j.marketKey !== "usol");
-          Cor3CenterStore.set({ autoJobsCompletedResults: cr, autoJobsTracker });
+        const cutoffs={};
+        for(const [market,reset,change] of [
+          ['home',homeReset,changes.marketData],['dark',darkReset,changes.darkMarketData],
+          ['soyuz',soyuzReset,changes.soyuzMarketData],['usol',usolReset,changes.usolMarketData]
+        ]){
+          if(!reset)continue;
+          const previous=Date.parse(change.oldValue?.nextJobsResetAt);
+          cutoffs[market]=Number.isFinite(previous)?Math.min(previous,now):now;
+        }
+        Cor3CenterStore.marketJobRun({action:'prune',cutoffs}).then(()=>{
           if (autoJobSolverToggle.checked) renderAutoJobsTabs();
           if (autoJobsDebugToggle.checked) renderDebugJobs();
-        });
+        }).catch(()=>{});
       } else {
         if (autoJobSolverToggle.checked) renderAutoJobsTabs();
         if (autoJobsDebugToggle.checked) renderDebugJobs();

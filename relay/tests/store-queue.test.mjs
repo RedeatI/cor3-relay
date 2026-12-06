@@ -34,6 +34,14 @@ function fixture(){
   reconcile(documentId=b.documentId){
    return new Promise(resolve=>receive({type:'cor3-center-store',op:'reconcileJobs',documentId},
     {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
+  },
+  marketJobRun(value,documentId=b.documentId){
+   return new Promise(resolve=>receive({type:'cor3-center-store',op:'marketJobRun',documentId,value},
+    {id:'fixture',tab:{id:b.tabId,url:'https://cor3.gg/'},url:'https://cor3.gg/',frameId:0},resolve));
+  },
+  pruneMarkets(cutoffs){
+   return new Promise(resolve=>receive({type:'cor3-center-store',op:'marketJobRun',expectedBinding:b,value:{action:'prune',cutoffs}},
+    {id:'fixture',url:'ext:///popup.html'},resolve));
   }
  };
 }
@@ -87,6 +95,43 @@ test('market flag reconciliation cannot discard a current-page admission or writ
  assert.equal(f.data[f.key('autoJobsRunning')],true);
  assert.equal((await f.reconcile()).value.cleared,true);
  assert.equal(f.data[f.key('autoJobsRunning')],false);
+});
+
+test('reload holds unresolved dispatched jobs before another batch can reserve them',async()=>{
+ const f=fixture();
+ await f.marketJobRun({action:'reserve',ticket:'1',jobIds:['paid','failed','unread']});
+ await f.marketJobRun({action:'results',ticket:'1',jobs:[{jobId:'paid',status:'done'},{jobId:'failed',status:'failed'}]});
+ assert.equal((await f.reconcile()).value.cleared,false);
+ f.reload();
+ assert.equal((await f.marketJobRun({action:'finish',ticket:'1'},'doc-a')).ok,false);
+ assert.equal((await f.marketJobRun({action:'reserve',ticket:'1',jobIds:['unread']})).value.reserved,false);
+ assert.equal((await f.reconcile()).value.cleared,true);
+ assert.deepEqual(Array.from(f.data[f.key('autoJobsUnconfirmedIds')]),['failed','unread']);
+ const next=await f.marketJobRun({action:'reserve',ticket:'2',jobIds:['failed','unread','new'],claimOnlyIds:['unread']});
+ assert.deepEqual(Array.from(next.value.jobIds),['unread','new']);
+ assert.equal(f.data[f.key('autoJobsDispatch')].documentId,'doc-reloaded');
+});
+
+test('market rollover and matching replies preserve active work and never overwrite a success',async()=>{
+ const f=fixture();
+ await f.store.set({autoJobsCompletedResults:[
+  {jobId:'expired',marketKey:'home',status:'done',completedAt:10},
+  {jobId:'fresh',marketKey:'home',status:'done',completedAt:90}
+ ]});
+ await f.marketJobRun({action:'reserve',ticket:'7',jobIds:['active','unconfirmed']});
+ await f.store.set({autoJobsTracker:[{jobId:'active',marketKey:'home',status:'running'}]});
+ const save=f.marketJobRun({action:'results',ticket:'7',jobs:[{jobId:'active',marketKey:'home',status:'done',completedAt:40}]});
+ const prune=f.pruneMarkets({home:50});
+ const stale=f.marketJobRun({action:'results',ticket:'6',jobs:[{jobId:'active',status:'failed'}]});
+ const [saved,pruned,rejected]=await Promise.all([save,prune,stale]);
+ assert.equal(saved.value.saved,true);
+ assert.equal(pruned.ok,true);
+ assert.equal(rejected.value.saved,false);
+ assert.deepEqual(Array.from(f.data[f.key('autoJobsCompletedResults')],row=>[row.jobId,row.status]),
+  [['fresh','done'],['active','done']]);
+ assert.equal(f.data[f.key('autoJobsTracker')][0].jobId,'active');
+ await f.marketJobRun({action:'finish',ticket:'7',unknownId:'unconfirmed'});
+ assert.deepEqual(Array.from(f.data[f.key('autoJobsUnconfirmedIds')]),['unconfirmed']);
 });
 
 test('reward sale reservations serialize and only release the exact bound document and token',async()=>{
