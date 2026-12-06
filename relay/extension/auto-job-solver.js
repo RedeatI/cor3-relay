@@ -835,7 +835,11 @@
   var SOYUZ_MARKET_SERVER_ID = MARKET_SERVER_IDS.soyuz;
   var USOL_MARKET_SERVER_ID = MARKET_SERVER_IDS.usol;
   var serverMap = new ServerMap();
-  var sendCmd = createSendCmd("COR3_AUTOJOB_CMD");
+  var postJobCommand = createSendCmd("COR3_AUTOJOB_CMD");
+  function sendCmd(cmd, data) {
+    if (state.abortFlag || !masterAllowed()) throw new Error("Aborted");
+    postJobCommand(cmd, data);
+  }
   var delay = createDelay(function() {
     return state.abortFlag;
   });
@@ -2902,6 +2906,7 @@
               log("Job completion returned no reward: " + cj.name, "warn");
             }
           } catch (e) {
+            if (state.recoveryStop) break;
             cj.status = "failed";
             cj.error = e.message;
             log("\u274C Failed to claim reward: " + cj.name + " \u2014 " + e.message, "error");
@@ -2913,6 +2918,7 @@
           await delay(1e3);
         }
       }
+      const internalRetries = new Set();
       for (var i = 0; i < state.jobQueue.length; i++) {
         if (state.abortFlag) {
           log("Auto Jobs aborted by user", "warn");
@@ -2971,6 +2977,7 @@
             log("Job completion returned no reward: " + job.name, "warn");
           }
         } catch (e) {
+          if (state.recoveryStop) break;
           var errText = friendlyError(e.message);
           if (e.message && (e.message.includes("job-not-found-refresh") || e.message.includes("job-not-found") || e.message.includes("Job is not available"))) {
             job.status = "skipped";
@@ -3064,20 +3071,22 @@
             job.maintenanceEndsAt = null;
             log("\u26A0\uFE0F Job skipped (unreachable): " + job.name + " \u2014 " + errText, "warn");
           } else if (e.message && (e.message.includes("internal-error") || e.message.includes("Internal server error"))) {
-            job.status = "pending";
-            job.error = null;
-            log("\u26A0\uFE0F Internal server error on job: " + job.name + " \u2014 delaying entire process for 5 minutes before retrying...", "warn");
-            updateTracker();
-            for (var waitMin = 5; waitMin > 0 && !state.abortFlag; waitMin--) {
-              log("\u23F3 Waiting " + waitMin + " minute(s) before resuming...", "info");
-              await delay(6e4);
+            if (internalRetries.has(job.jobId)) {
+              job.status = "skipped";
+              job.error = errText;
+            } else {
+              internalRetries.add(job.jobId);
+              job.status = "pending";
+              job.error = null;
+              log("Internal server error on " + job.name + " — one retry after a five-minute cooldown.", "warn");
+              for (var waitMin = 5; waitMin > 0 && !state.abortFlag; waitMin--) {
+                updateTracker();
+                await delay(6e4);
+              }
+              if (!state.abortFlag) i--;
+              state._currentJobRef = null;
+              continue;
             }
-            if (!state.abortFlag) {
-              log("Resuming after internal server error delay \u2014 retrying job: " + job.name);
-              i--;
-            }
-            state._currentJobRef = null;
-            continue;
           } else if (e.message && (e.message.includes("Timeout") || e.message.includes("timed out") || e.message.includes("timeout"))) {
             job.status = "skipped";
             job.error = errText + " (will retry next run)";
@@ -3137,7 +3146,9 @@
       var buggedStr = buggedCount > 0 ? ", " + buggedCount + " bugged" : "";
       var skippedStr = skippedCount > 0 ? ", " + skippedCount + " skipped (maintenance)" : "";
       log("=== Auto Jobs Complete: " + doneCount + " done, " + failedCount + " failed" + buggedStr + skippedStr + ". Net: \u{1F4B0}" + totalCredits + depositStr + " \u2B50" + totalRep + " \u{1F3C5}" + totalRenown + " ===", "success");
-      var completedResults = state.jobQueue.map(function(j) {
+      var completedResults = state.jobQueue.filter(function(j) {
+        return ["done", "failed", "skipped", "bugged"].includes(j.status);
+      }).map(function(j) {
         return {
           jobId: j.jobId,
           name: j.name,
@@ -3175,7 +3186,7 @@
       if (event.source !== window || event.origin !== location.origin) return;
       if (event.data && event.data.type === "COR3_AUTOJOB_START") {
         if (!masterAllowed() || state.running) return;
-        state.abortFlag=false;state.runTicket=event.data.runTicket;
+        state.abortFlag=false;state.recoveryStop=false;state.runTicket=event.data.runTicket;
         state.jobQueue = event.data.jobs || [];
         state.solverSettings = event.data.settings || {};
         window.postMessage({type:'COR3_AUTOJOB_ACCEPTED',runTicket:state.runTicket},location.origin);
@@ -3183,6 +3194,11 @@
         processQueue();
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_STOP") {
+        if (event.data.runTicket != null && event.data.runTicket !== state.runTicket) return;
+        if (event.data.recovery === true) {
+          if (event.data.runTicket == null || !state.running) return;
+          state.recoveryStop = true;
+        }
         state.abortFlag = true;
         log("Stop signal received \u2014 aborting after current step", "warn");
       }

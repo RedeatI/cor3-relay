@@ -84,6 +84,35 @@
       }});
     return networkCoordinator;
   }
+  async function recoverExpiredJobBatch(){
+    const scope=networkScope(), task=autoJobTask, execution=jobBatchReceipt?.execution;
+    if(!scope||!task?.valid()||!sameRecoveryScope(scope,jobBatchReceipt?.scope)||execution?.ticket!==task.id||
+        !autoJobTaskStarted||execution.recoveryRequested||execution.finishedAt)return;
+    const eligible=()=>{
+      const queue=network().snapshot();
+      return task===autoJobTask && task.valid() && execution===jobBatchReceipt?.execution &&
+        sameRecoveryScope(scope,networkScope()) && queue.lease?.id===task.id &&
+        queue.blocked==='lease-expired' && !timedActivityRunning();
+    };
+    if(!eligible()||Date.now()-(execution.lastTrackerAt||execution.dispatchedAt)<60000)return;
+    // Preserve the unresolved write across documents before asking the executor to stop.
+    const suspect=()=>execution.tracker
+      ? (execution.lastStartedJobId?[execution.lastStartedJobId]:[])
+      : execution.sentJobIds;
+    const ids=suspect();
+    if(!Array.isArray(ids))return;
+    if(ids.length){
+      const saved=await Cor3CenterStore.get('autoJobsUnconfirmedIds');
+      if(!eligible())return;
+      const previous=Array.isArray(saved.autoJobsUnconfirmedIds)?saved.autoJobsUnconfirmedIds:[];
+      const held=[...new Set([...previous,...ids])];
+      await Cor3CenterStore.set({autoJobsUnconfirmedIds:held});
+      if(!eligible()||suspect().some(id=>!held.includes(id)))return;
+    }
+    execution.recoveryRequested=true;
+    runtimeLog?.log('jobs.watchdog.stop','市场批次长时间无进展，正在等待执行器停止回执',null,'warn');
+    window.postMessage({type:'COR3_AUTOJOB_STOP',runTicket:task.id,recovery:true},location.origin);
+  }
   globalThis.Cor3PageBusy=()=>timedActivityRunning();
   globalThis.Cor3RequestBootstrap=()=>queueMarketRefresh({type:'COR3_INITIAL_FETCH_RUN'},'initial-fetch');
   globalThis.Cor3NetworkRuntime=Object.freeze({snapshot:()=>network().snapshot(),recheckMarkets:()=>checkMarketRefreshClock(),batchReceipt:()=>jobBatchReceipt?structuredClone(jobBatchReceipt):null,subscribe:fn=>{networkObservers.add(fn);return()=>networkObservers.delete(fn);}});
@@ -159,6 +188,10 @@
     const partition=windows.length===1 && !emptyIce && !terminal ? globalThis.Cor3PageLifetime.partitionWait?.(windows[0]) : null;
     const connection=emptyIce||terminal||partition;
     const stalledRead=q.lease?.expired && q.blocked==='lease-expired' && globalThis.Cor3PageLifetime.readRecovery(q.active);
+    const execution=jobBatchReceipt?.execution;
+    const jobStopPending=q.active==='auto-jobs'&&q.blocked==='lease-expired'&&
+      sameRecoveryScope(scope,jobBatchReceipt?.scope)&&execution?.ticket===q.lease?.id&&
+      execution?.recoveryRequested===true&&!execution.finishedAt;
     const client=globalThis.Cor3InPageControls, status=client?.readStatus();
     const batch=status?.batch;
     // Heartbeats and queue bookkeeping can continue even with a frozen window.
@@ -168,7 +201,8 @@
       age:hiddenSince===null?0:dailyRetryClock()-hiddenSince,quiet:dailyRetryClock()-lastInputAt,hidden:document.hidden,online:navigator.onLine,
       permitted:cor3AutomationAllowed()&&status?.allowed===true&&!!status.queue&&!sameRecoveryScope(scope,disabledRecoveryScope),
       busy:!!document.activeElement?.matches?.('textarea,input:not([type]),input[type=text],[contenteditable=true]') || !!globalThis.Cor3ControlDraftOpen?.(!!connection) || (windows.length>0&&!connection),emptyIce,terminal,partition,batchProgress,active:q.active,ticket:q.lease?.id||null,expired:q.lease?.expired===true,fault:q.blocked,
-      queued:q.queued.some(owner=>(!connection && !stalledRead) || !['initial-fetch','auto-update-markets'].includes(owner)),
+      queued:q.queued.some(owner=>jobStopPending ? !['initial-fetch','auto-update-markets','auto-send','auto-drone'].includes(owner) :
+        ((!connection && !stalledRead) || !['initial-fetch','auto-update-markets'].includes(owner))),jobStopPending,
       batchBusy:!!status?.batch && !['complete','cancelled'].includes(status.batch.phase) && !(Number.isFinite(status.batch.finishedAt) && ['blocked','unconfirmed'].includes(status.batch.phase) && !q.active),equipmentChecks:client?.equipmentChecks?.()||0};
   }
   async function recoverySettingsAllow(scope,mayInterruptStalledJob){
@@ -189,6 +223,7 @@
       // Equipment reconciliation has its own in-flight guard and confirmation count.
       // Its read or acknowledgement can outlive this sample.
       if(client?.recheckEquipment)Promise.resolve().then(()=>client.recheckEquipment()).catch(()=>{});
+      await recoverExpiredJobBatch();
       const first=recoveryObservation(),reason=recoveryMonitor(first);
       const wait=first.terminal?'terminal':first.emptyIce?'ice':first.partition?'partition':
         first.expired && first.fault==='lease-expired' && Cor3PageLifetime.readRecovery(first.active)==='roster-read'?'roster':null;
@@ -217,7 +252,7 @@
       const readHistory=()=>JSON.parse(sessionStorage.getItem(key)||'[]');
       const readLast=()=>JSON.parse(sessionStorage.getItem(key+'.last')||'null');
       if(!Cor3PageLifetime.canReload(readHistory(),Date.now(),reason,readLast()))return;
-      const mayInterruptStalledJob=reason==='terminal-connect'||reason==='ice-empty';
+      const mayInterruptStalledJob=reason==='terminal-connect'||reason==='ice-empty'||reason==='job-executor-stalled';
       if(!await recoverySettingsAllow(scope,mayInterruptStalledJob))return;
       await client.verifyPage(scope);
       // Permission verification can span the start of an activity or a preference change.
@@ -516,9 +551,11 @@
       if (authoritative && !partial) {
         const {expeditionContainerAttempt} = await Cor3CenterStore.get('expeditionContainerAttempt');
         if (!sameRecoveryScope(scope, networkScope())) return;
-        if (expeditionContainerAttempt && mercClaim?.id !== expeditionContainerAttempt &&
-            (_collectedExpeditionIds.has(expeditionContainerAttempt) || !expeditions.some(exp => exp?.id === expeditionContainerAttempt)))
-          await clearMercPayment(expeditionContainerAttempt);
+        if (expeditionContainerAttempt && mercClaim?.id !== expeditionContainerAttempt) {
+          const attempted = expeditions.find(exp => exp?.id === expeditionContainerAttempt);
+          if (_collectedExpeditionIds.has(expeditionContainerAttempt) || !attempted || mercExpeditionStatus(attempted) === 'closed')
+            await clearMercPayment(expeditionContainerAttempt);
+        }
       }
       if (sameRecoveryScope(scope, networkScope())) {
         if (authoritative && !partial) {
@@ -529,6 +566,19 @@
       }
     } catch {
       expeditionLog('mercenary-read-unconfirmed');
+    }
+  }
+  function mercExpeditionStatus(entry) {
+    const status = typeof entry?.status === 'string' ? entry.status.trim().toUpperCase().replace(/[ -]+/g, '_') : '';
+    switch (status) {
+      case 'FAILED': case 'FAILURE': case 'EXPIRED': case 'DEATH': case 'DEAD': case 'LOST':
+      case 'ABANDONED': case 'CANCELED': case 'CANCELLED': case 'ARCHIVED':
+        return 'closed';
+      case 'COMPLETED': case 'COMPLETE': case 'FINISHED': case 'SUCCESS': case 'FULL_SUCCESS':
+      case 'SUCCEEDED': case 'PARTIAL_SUCCESS': case 'PARTIALLY_SUCCESSFUL':
+        return 'ready';
+      default:
+        return 'occupied';
     }
   }
   function setInitialFetchDone(v) {
@@ -571,9 +621,10 @@
       console.log("[COR3 Helper] Auto-send: deferred \u2014 initial data fetch still in progress");
       _automationFinish("auto-send",task.id);return;
     }
-    const occupiedExpeditions = expeditions.filter(entry => entry?.status !== 'FAILED' && entry?.status !== 'EXPIRED' && !_collectedExpeditionIds.has(entry?.id));
+    // An unfamiliar state in the active list still holds the single expedition slot.
+    const occupiedExpeditions = expeditions.filter(entry => mercExpeditionStatus(entry) !== 'closed' && !_collectedExpeditionIds.has(entry?.id));
     if (autoSendExpeditionBlocked) {
-      const hasActive = occupiedExpeditions.some((entry) => entry?.status !== "COMPLETED");
+      const hasActive = occupiedExpeditions.some(entry => mercExpeditionStatus(entry) === 'occupied');
       if (hasActive) {
         console.log("[COR3 Helper] Auto-send: still blocked \u2014 active expedition in progress");
         _automationFinish("auto-send",task.id);return;
@@ -646,7 +697,7 @@
       }
       if (merc.autoClaim === false) return;
       for (const exp of occupiedExpeditions) {
-        if (exp?.status !== "COMPLETED" || typeof exp.id !== 'string' || !exp.id) continue;
+        if (mercExpeditionStatus(exp) !== 'ready' || typeof exp.id !== 'string' || !exp.id) continue;
         if (_collectedExpeditionIds.has(exp.id)) continue;
         if (!exp.containerOpenedAt && (spendingHeld || settings.expeditionContainerAttempt)) continue;
         beginMercClaim(exp, task);
@@ -3443,9 +3494,15 @@
               task.renew?.();await new Promise(resolve=>setTimeout(resolve,500));
             }
             if(!task.valid())return;if(receipt===jobBatchReceipt&&receipt)delete receipt.execution.waitingFor;
-            const lockData=await Cor3CenterStore.get("autoJobsLockedJobs");if(!task.valid())return;
+            const lockData=await Cor3CenterStore.get(["autoJobsLockedJobs","autoJobsUnconfirmedIds"]);if(!task.valid())return;
+            const held=new Set(Array.isArray(lockData.autoJobsUnconfirmedIds)?lockData.autoJobsUnconfirmedIds:[]);
+            const dispatchJobs=jobs.filter(job=>job?.canComplete===true||!held.has(job?.jobId));
             settings.lockedJobs=(lockData.autoJobsLockedJobs||[]).filter(j=>j.lockExpiresAt&&new Date(j.lockExpiresAt).getTime()>Date.now());
-            autoJobTaskStarted=true;if(receipt===jobBatchReceipt&&receipt)receipt.execution.dispatchedAt=Date.now();window.postMessage({type:'COR3_AUTOJOB_START',jobs,settings,runTicket:task.id},location.origin);
+            autoJobTaskStarted=true;
+            if(receipt===jobBatchReceipt&&receipt)Object.assign(receipt.execution,{
+              dispatchedAt:Date.now(),sentJobIds:dispatchJobs.map(job=>job.jobId).filter(id=>typeof id==='string')
+            });
+            window.postMessage({type:'COR3_AUTOJOB_START',jobs:dispatchJobs,settings,runTicket:task.id},location.origin);
           }catch(e){if(task.valid()){const reason=['AUTO_JOB_ENGINE_UNAVAILABLE','PAGE_AUTOMATION_PAUSED'].includes(e?.message)?e.message:'PAGE_JOB_START_UNCONFIRMED';if(receipt===jobBatchReceipt&&receipt)Object.assign(receipt.execution,{finishedAt:Date.now(),error:'PAGE_JOB_START_UNCONFIRMED',reason});runtimeLog?.log('jobs.start.failed','任务执行器启动失败：'+reason,null,'warn');setAutoJobsActive(false);autoJobTask=null;Cor3CenterStore.set({autoJobsRunning:false});task.finish();}}
         });
         const q=network().snapshot(),ticket=[q.running,...q.waiting].find(t=>t?.type==='auto-jobs')?.id;
@@ -4121,11 +4178,19 @@
         if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id||!Array.isArray(event.data.tracker))return;
         autoJobTask.renew?.();
         const tracker=event.data.tracker.slice(0,1000);
-        if(jobBatchReceipt?.execution?.ticket===autoJobTask.id)jobBatchReceipt.execution.tracker=tracker.map(j=>({jobId:j?.jobId,name:j?.name,type:j?.type,serverName:j?.serverName,status:j?.status,error:globalThis.Cor3RunLog?.text(j?.error||'').slice(0,320)||''}));
+        const execution=jobBatchReceipt?.execution;
+        if(execution?.ticket===autoJobTask.id){
+          execution.lastTrackerAt=Date.now();
+          execution.tracker=tracker.map(j=>({jobId:j?.jobId,name:j?.name,type:j?.type,serverName:j?.serverName,status:j?.status,error:globalThis.Cor3RunLog?.text(j?.error||'').slice(0,320)||''}));
+          const started=tracker.find(j=>j?.status==='running'&&typeof j.jobId==='string');
+          if(started)execution.lastStartedJobId=started.jobId;
+          else if(tracker.some(j=>j?.jobId===execution.lastStartedJobId&&['done','failed','skipped','bugged'].includes(j?.status)))
+            execution.lastStartedJobId=null;
+        }
         Cor3CenterStore.set({ autoJobsTracker: tracker,autoJobsTrackerUpdatedAt:Date.now() });
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_DONE") {
-        if(!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id)return;
+        if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id)return;
         if(jobBatchReceipt?.execution?.ticket===autoJobTask.id)jobBatchReceipt.execution.finishedAt=Date.now();
         setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});const doneTask=autoJobTask;autoJobTask=null;doneTask.finish();globalThis.Cor3NetworkRuntime?.recheckMarkets?.();
       }

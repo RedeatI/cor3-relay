@@ -97,7 +97,7 @@ interface Observation {
     account: string; documentId: string; now: number; age: number; quiet: number; hidden: boolean;
     online: boolean; permitted: boolean; busy: boolean; emptyIce: Element | null; active: string | null;
     ticket: string | null; expired: boolean; fault: string | null; queued: boolean; batchBusy: boolean;
-    equipmentChecks: number; terminal?: Element | null; partition?: Element | null; batchProgress?: string | null;
+    equipmentChecks: number; jobStopPending?: boolean; terminal?: Element | null; partition?: Element | null; batchProgress?: string | null;
 }
 
 function readRecovery(owner: string | null): string | null {
@@ -114,11 +114,12 @@ function monitor() {
         const read = o.ticket && o.expired && o.fault === 'lease-expired' ? readRecovery(o.active) : null;
         const equip = o.active === 'page-equip' && o.fault === 'equipment-unconfirmed' && o.equipmentChecks >= 2;
         const connection = o.emptyIce ? 'ice-empty' : o.terminal ? 'terminal-connect' : o.partition ? 'partition-connect' : null;
-        const reason = connection ?? (equip ? 'equipment-unconfirmed' : read);
+        const stalledJob = o.jobStopPending === true && o.active === 'auto-jobs' && o.ticket && o.expired && o.fault === 'lease-expired';
+        const reason = connection ?? (equip ? 'equipment-unconfirmed' : stalledJob ? 'job-executor-stalled' : read);
         const node = o.emptyIce || o.terminal || o.partition || null;
         const progress = connection ? o.batchProgress : o.ticket;
         const key = JSON.stringify([o.account, o.documentId, reason, progress]);
-        const blockedWork = o.batchBusy || o.queued || (!!o.active && !equip && !read);
+        const blockedWork = o.queued || (!stalledJob && (o.batchBusy || (!!o.active && !equip && !read)));
         const independentWork = o.partition ? !!(o.active || o.queued || o.batchBusy) : !connection && blockedWork;
         const blocked = !o.account || !o.documentId || !o.online || !o.permitted || o.busy || independentWork;
         if (blocked || wasBlocked || key !== signature || node !== previousNode || o.now < last || o.now-last > 95000) {
@@ -158,6 +159,7 @@ const recoveryMessages = new Map([
     ['startup-read','已自动刷新：启动读取超时'],
     ['roster-read','已自动刷新：远征名单读取超时'],
     ['market-read','已自动刷新：市场读取超时'],
+    ['job-executor-stalled','已自动刷新：市场批次停止长时间无回执'],
     ['equipment-unconfirmed','已自动刷新：配装结果长时间未确认'],
     ['idle','已自动刷新：游戏页长期后台空闲'],
 ]);

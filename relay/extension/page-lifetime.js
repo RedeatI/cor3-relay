@@ -107,11 +107,12 @@
       const read = o.ticket && o.expired && o.fault === "lease-expired" ? readRecovery(o.active) : null;
       const equip = o.active === "page-equip" && o.fault === "equipment-unconfirmed" && o.equipmentChecks >= 2;
       const connection = o.emptyIce ? "ice-empty" : o.terminal ? "terminal-connect" : o.partition ? "partition-connect" : null;
-      const reason = connection ?? (equip ? "equipment-unconfirmed" : read);
+      const stalledJob = o.jobStopPending === true && o.active === "auto-jobs" && o.ticket && o.expired && o.fault === "lease-expired";
+      const reason = connection ?? (equip ? "equipment-unconfirmed" : stalledJob ? "job-executor-stalled" : read);
       const node = o.emptyIce || o.terminal || o.partition || null;
       const progress = connection ? o.batchProgress : o.ticket;
       const key = JSON.stringify([o.account, o.documentId, reason, progress]);
-      const blockedWork = o.batchBusy || o.queued || !!o.active && !equip && !read;
+      const blockedWork = o.queued || !stalledJob && (o.batchBusy || !!o.active && !equip && !read);
       const independentWork = o.partition ? !!(o.active || o.queued || o.batchBusy) : !connection && blockedWork;
       const blocked = !o.account || !o.documentId || !o.online || !o.permitted || o.busy || independentWork;
       if (blocked || wasBlocked || key !== signature || node !== previousNode || o.now < last || o.now - last > 95e3) {
@@ -147,6 +148,7 @@
     ["startup-read", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u542F\u52A8\u8BFB\u53D6\u8D85\u65F6"],
     ["roster-read", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u8FDC\u5F81\u540D\u5355\u8BFB\u53D6\u8D85\u65F6"],
     ["market-read", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u5E02\u573A\u8BFB\u53D6\u8D85\u65F6"],
+    ["job-executor-stalled", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u5E02\u573A\u6279\u6B21\u505C\u6B62\u957F\u65F6\u95F4\u65E0\u56DE\u6267"],
     ["equipment-unconfirmed", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u914D\u88C5\u7ED3\u679C\u957F\u65F6\u95F4\u672A\u786E\u8BA4"],
     ["idle", "\u5DF2\u81EA\u52A8\u5237\u65B0\uFF1A\u6E38\u620F\u9875\u957F\u671F\u540E\u53F0\u7A7A\u95F2"]
   ]);

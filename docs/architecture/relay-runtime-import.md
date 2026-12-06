@@ -842,3 +842,27 @@ C3 and the toolbar display the same scoped warning until proof resolves it.
 The toolbar Daily check time is rendered from the last observed value on a game
 language change. Locale repaint does not request another schedule or reset its
 countdown.
+
+## Market executor lease recovery
+
+An expired market execution requests a cooperative stop for the exact account,
+document and executor ticket once visible timed activity has cleared. The
+in-flight job ID is saved before requesting the stop. If the first tracker has
+not arrived, all dispatched IDs with unknown outcomes are held. Later rounds
+can work on other IDs. A held job is eligible for claim-only handling when a
+fresh market reply explicitly reports it as ready to complete.
+
+The endpoint remains owned until the scoped executor confirms its exit. The
+batch preserves verified results and reports any other results as unconfirmed.
+If the stop itself remains unconfirmed for three minutes, the existing page
+recovery path can reload after validating the same ticket, account, page,
+quiet period and reload setting. Visible timed activity, drafts, and queued
+manual work defer the reload. An already admitted market pool retains its
+existing coverage record across navigation. A server error cooldown sends a
+tracker checkpoint during the wait and allows only one retry per job.
+
+Relay ports the game outcome classification from upstream `b50e5d4` and
+the expired-loot release behavior from `3eae066`. Partial and full success
+enter the existing reward flow. Only a confirmed terminal state in the
+authoritative active list releases a stale payment hold for a row that is
+still present. A partial update or unfamiliar status keeps the hold.

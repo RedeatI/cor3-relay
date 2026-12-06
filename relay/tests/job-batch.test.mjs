@@ -372,3 +372,76 @@ test('legacy maintenance notices need evidence for the specific selected target 
   if(verified)assert.equal(saved[0].maintenanceEndsAt,until);
  }
 });
+
+test('expired batch persists its uncertain job before stopping the exact executor once', async () => {
+ const code=src('content.js');
+ const scope={accountId:'FREEL_FF000009-0009',documentId:'doc'};
+ let current=scope, timed=true, afterSave;
+ const task={id:'market-ticket',valid:()=>true};
+ const execution={ticket:task.id,tracker:[{jobId:'uncertain',status:'running'}],lastStartedJobId:'uncertain'};
+ const queue={lease:{id:task.id},blocked:'lease-expired'};
+ const writes=[],sent=[];
+ const c=vm.createContext({
+  autoJobTask:task,autoJobTaskStarted:true,jobBatchReceipt:{scope,execution},
+  networkScope:()=>current,network:()=>({snapshot:()=>queue}),timedActivityRunning:()=>timed,
+  sameRecoveryScope:(a,b)=>a?.accountId===b?.accountId&&a?.documentId===b?.documentId,
+  Cor3CenterStore:{get:async()=>({autoJobsUnconfirmedIds:['previous']}),set:async data=>{writes.push(structuredClone(data));afterSave?.();}},
+  window:{postMessage(data){sent.push(structuredClone(data));}},location:{origin:'https://cor3.gg'},runtimeLog:{log(){}},
+ });
+ vm.runInContext(code.slice(code.indexOf('  async function recoverExpiredJobBatch('),code.indexOf('  globalThis.Cor3PageBusy')),c);
+ await c.recoverExpiredJobBatch();
+ assert.deepEqual(writes,[]);
+ timed=false;
+ afterSave=()=>{current={...scope,documentId:'new-doc'};};
+ await c.recoverExpiredJobBatch();
+ assert.deepEqual(sent,[]);
+ current=scope;
+ afterSave=()=>{execution.lastStartedJobId='advanced-during-save';};
+ await c.recoverExpiredJobBatch();
+ assert.deepEqual(sent,[]);
+ afterSave=null;
+ await c.recoverExpiredJobBatch();
+ await c.recoverExpiredJobBatch();
+ assert.deepEqual(writes.at(-1),{autoJobsUnconfirmedIds:['previous','advanced-during-save']});
+ assert.deepEqual(sent,[{type:'COR3_AUTOJOB_STOP',runTicket:'market-ticket',recovery:true}]);
+});
+test('a stopped batch reports the unconfirmed result only after its exact executor exits',async()=>{
+ const f=fixture();
+ await f.manager.begin(f.scope());await flush();
+ await f.next(300001,()=>{f.receipt().execution.recoveryRequested=true;f.queue.blocked='lease-expired';});
+ assert.equal(f.manager.status(f.scope()).phase,'running');
+ await f.next(1000,()=>{
+  f.receipt().execution.finishedAt=f.now();
+  f.data.autoJobsRunning=false;f.queue.active=null;f.queue.blocked=null;
+ });
+ await f.next(5001);
+ const result=f.manager.status(f.scope());
+ assert.equal(result.phase,'unconfirmed');
+ assert.equal(result.recoveryStopped,true);
+ assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
+});
+test('uncertain job IDs are held through subsequent market rounds until a verified claim-only entry',()=>{
+ const f=fixture();
+ f.data.marketDataUpdatedAt=10000;
+ f.data.autoJobsUnconfirmedIds=['job1'];
+ f.data.marketData.jobs.push({id:'job2',name:'File Decryption'});
+ const collect=()=>Array.from(f.factory.collect(f.data,null,10000,10000).jobs,r=>r.jobId);
+ assert.deepEqual(collect(),['job2']);
+ f.data.marketData.recentJobs=[{id:'job1',name:'File Decryption',status:'TAKEN',canComplete:true}];
+ assert.deepEqual(collect(),['job1','job2']);
+});
+test('executor rejects a stop for a different ticket and stops issuing commands after its own request',()=>{
+ const code=src('auto-job-solver.js'),handlers=[],commands=[],state={running:true,runTicket:'active',abortFlag:false};
+ const w={addEventListener:(_event,handler)=>handlers.push(handler),postMessage(){}};
+ const c=vm.createContext({
+  window:w,state,location:{origin:'https://cor3.gg'},masterAllowed:()=>true,ready(){},log(){},
+  createSendCmd:()=>cmd=>commands.push(cmd),console:{log(){}},
+ });
+ vm.runInContext(code.slice(code.indexOf('  var postJobCommand'),code.indexOf('  var delay =')),c);
+ vm.runInContext(code.slice(code.indexOf('  // src/auto-job-solver/index.js'),code.lastIndexOf('})();')),c);
+ const stop=runTicket=>handlers[0]({source:w,origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_STOP',runTicket,recovery:true}});
+ stop('obsolete');c.sendCmd('ordinary-game-command');
+ stop('active');assert.throws(()=>c.sendCmd('late-command'),/Aborted/);
+ assert.deepEqual(commands,['ordinary-game-command']);
+ assert.equal(state.recoveryStop,true);
+});

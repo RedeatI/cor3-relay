@@ -4,6 +4,8 @@
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
  const terminal=new Set(['done','failed','skipped','bugged']);
  const readFailures=new Set(['PAGE_BINDING_UNAVAILABLE','CENTER_STORE_UNAVAILABLE','CENTER_STORE_TIMEOUT']);
+ const settled=batch=>!batch||['complete','cancelled'].includes(batch.phase)||
+  (batch.phase==='unconfirmed'&&batch.recoveryStopped===true);
  const sameCoverage=(a,b)=>a?.reset===b.reset&&a?.at===b.at&&Array.isArray(a.ids)&&
   a.ids.length===b.ids.length&&a.ids.every((id,index)=>id===b.ids[index]);
  function freshPools(data,scope,now){
@@ -43,8 +45,8 @@
    const valid=async()=>{if(!enabled||gen!==generation||!same(s,scope())||!allowed())throw Error('PAGE_CHANGED');await check(s);if(!enabled||gen!==generation||!same(s,scope())||!allowed())throw Error('PAGE_CHANGED');};
    const q=queue();if(!q){waitForQueue(s);return;}if(!same(q,s))throw Error('PAGE_CHANGED');
    const current=batch(s);
-   if(['blocked','unconfirmed'].includes(current?.phase)){update(s,'review',{code:current.code});return;}
-   if(current&&!['complete','cancelled'].includes(current.phase)||q?.active||q?.queued?.length||q?.blocked||busy()){
+   if(!settled(current)&&['blocked','unconfirmed'].includes(current?.phase)){update(s,'review',{code:current.code});return;}
+   if(!settled(current)||q?.active||q?.queued?.length||q?.blocked||busy()){
     update(s,'waiting',{owner:q?.blocked||q?.active||current?.phase||'minigame'});wake(2000);return;
    }
    let data;
@@ -73,7 +75,7 @@
    if(data.autoFinishAllJobsEnabled===true){update(s,'legacy-loop');return;}
    const latestQueue=queue();if(!latestQueue){waitForQueue(s);return;}if(!same(latestQueue,s))throw Error('PAGE_CHANGED');
    const latest=batch(s);
-   if(latest&&!['complete','cancelled'].includes(latest.phase)||data.autoJobsRunning===true||latestQueue?.active||latestQueue?.queued?.length||latestQueue?.blocked||busy()){
+   if(!settled(latest)||data.autoJobsRunning===true||latestQueue?.active||latestQueue?.queued?.length||latestQueue?.blocked||busy()){
     update(s,'waiting',{owner:latestQueue?.blocked||latestQueue?.active||latest?.phase||'minigame'});wake(2000);return;
    }
    const all=freshPools(data,s,now()),seen=data[seenKey]||{},pools=Object.fromEntries(Object.entries(all).filter(([k,p])=>changed(seen[k],p)));

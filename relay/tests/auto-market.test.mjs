@@ -18,6 +18,21 @@ test('explicit off and legacy continuous loop retain preferences and cannot admi
 test('a timed minigame postpones claiming and resumes; an ongoing expedition itself does not block',async()=>{const f=fixture();f.pool();f.busy(true);await f.run();assert.equal(f.calls.length,0);assert.equal(f.data.autoMarketJobsSeenV1,undefined);assert.equal(f.state().phase,'waiting');f.busy(false);f.data.expeditionsData=[{status:'IN_PROGRESS'}];await f.run();assert.equal(f.calls.length,1);});
 test('an active round or expired endpoint waits without interruption',async()=>{for(const mode of ['active','lease']){const f=fixture();f.pool();if(mode==='active')f.batch({phase:'running'});else f.queue({...f.scope(),blocked:'lease-expired',active:'auto-send'});await f.run();assert.equal(f.calls.length,0);assert.equal(f.data.autoMarketJobsSeenV1,undefined);}});
 test('a previously unconfirmed outcome pauses future automation for review',async()=>{const f=fixture();f.pool();f.batch({phase:'unconfirmed'});await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'review');});
+test('watchdog recovery releases a later independent pool only after the endpoint exits',async()=>{
+ const f=fixture();
+ f.pool('home',['unconfirmed']);
+ await f.run();
+ f.data.autoJobsUnconfirmedIds=['unconfirmed'];
+ f.pool('home',['unconfirmed','new']);
+ f.batch({phase:'unconfirmed',recoveryStopped:true});
+ f.queue({...f.scope(),active:'auto-jobs',blocked:'lease-expired',queued:[]});
+ await f.run();
+ assert.equal(f.calls.length,1);
+ f.queue({...f.scope(),active:null,queued:[]});
+ await f.run();
+ assert.equal(f.calls.length,2);
+ assert.deepEqual(Array.from(f.calls[1].fresh.jobIds),['new']);
+});
 test('terminal failures and skipped tasks are not automatically retried from the same refreshed pool',async()=>{const f=fixture();f.pool('home',['failed','skipped','done','new']);f.data.autoJobsTracker=[{jobId:'failed',status:'failed'},{jobId:'skipped',status:'skipped'}];f.data.autoJobsCompletedResults=[{jobId:'done',status:'done'}];await f.run();assert.deepEqual(Array.from(f.calls[0].fresh.jobIds),['new']);});
 test('empty or all-disabled pools are claimed once without an empty job start',async()=>{const f=fixture();f.pool();f.data.autoFinishAllJobTypes=[];await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'empty');await f.run();assert.equal(f.state().phase,'idle');});
 test('scope change during a read prevents even the claim write',async()=>{const f=fixture();f.pool();f.readHook(()=>f.change());await f.run();assert.equal(f.calls.length,0);assert.equal(f.data.autoMarketJobsSeenV1,undefined);});

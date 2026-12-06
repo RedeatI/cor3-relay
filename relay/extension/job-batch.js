@@ -2,7 +2,7 @@
 (function(root){'use strict';
  const types=Object.freeze(['Data Download','Data Upload','Decrypt & Extract','File Decryption','File Elimination','IP Cleanup','IP Injection','Log Deletion','Log Download']);
  const markets=Object.freeze({home:{id:'019d3ea4-85bd-7389-904d-8f7c85841134',key:'marketData',at:'marketDataUpdatedAt'},dark:{id:'019d3ea4-85bd-7389-904d-908ba9194aa0',key:'darkMarketData',at:'darkMarketDataUpdatedAt'},soyuz:{id:'019da731-2db5-7d76-9447-1ea3b9b78001',key:'soyuzMarketData',at:'soyuzMarketDataUpdatedAt'},usol:{id:'019e4065-6ae8-760d-8724-58ab4f2cf7d7',key:'usolMarketData',at:'usolMarketDataUpdatedAt'}});
- const keys=Object.freeze([...Object.values(markets).flatMap(m=>[m.key,m.at]),'marketReadProofs','_allMarketsRefreshed','autoJobsRunning','autoJobsTracker','autoJobsCompletedResults','autoFinishAllJobsEnabled','autoFinishAllJobTypes','autoJobsLockedJobs','autoRunMarketJobsEnabled']);
+ const keys=Object.freeze([...Object.values(markets).flatMap(m=>[m.key,m.at]),'marketReadProofs','_allMarketsRefreshed','autoJobsRunning','autoJobsTracker','autoJobsCompletedResults','autoJobsUnconfirmedIds','autoFinishAllJobsEnabled','autoFinishAllJobTypes','autoJobsLockedJobs','autoRunMarketJobsEnabled']);
  const monitorKeys=Object.freeze(['autoJobsRunning','autoJobsTracker','autoJobsTrackerUpdatedAt']);
  const readTimeoutDelays=[1000,2000,4000];
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
@@ -35,6 +35,7 @@
  function collect(data,selected,after,now,documentId){
   const allowed=new Set(resolveTypes(selected)),history=data.autoJobsCompletedResults||[],done=new Set(history.filter(x=>x.status==='done').map(x=>x.jobId));
   const locks=new Map((data.autoJobsLockedJobs||[]).map(x=>[x.jobId,new Date(x.lockExpiresAt).getTime()]));
+  const unconfirmed=new Set(Array.isArray(data.autoJobsUnconfirmedIds)?data.autoJobsUnconfirmedIds:[]);
   const jobs=[],seen=new Set(),freshMarkets=[];
   for(const [marketKey,m]of Object.entries(markets)){
    const md=data[m.key];
@@ -44,7 +45,7 @@
    for(const [rows,taken]of [[md.recentJobs||[],true],[md.jobs||[],false]])for(const row of rows){
     const name=row.name||row.type,id=row.id;
     const claimOnly=taken&&row.status==='TAKEN'&&row.canComplete===true;
-    if(!id||seen.has(id)||(!claimOnly&&done.has(id))||!allowed.has(name)||row.isCompleted||row.isExpired||(taken&&row.status!=='TAKEN')||(!claimOnly&&locks.get(id)>now))continue;
+    if(!id||seen.has(id)||(!claimOnly&&(done.has(id)||unconfirmed.has(id)))||!allowed.has(name)||row.isCompleted||row.isExpired||(taken&&row.status!=='TAKEN')||(!claimOnly&&locks.get(id)>now))continue;
     const expires=new Date(row.expiresAt||row.deadline).getTime();if(Number.isFinite(expires)&&expires<=now)continue;
     const serverless=name==='File Decryption',server=serverless?null:row.relatedServers?.[0];
     if(!claimOnly&&server?.serverName==='D4RK RM7CE'&&['Log Deletion','Log Download'].includes(name))continue;
@@ -162,7 +163,7 @@
      if(ownActive){await sleep(500);continue;}
      const terminal=rows.filter(x=>finalResults.has(x.status));
      if(!ctx.cancel&&terminal.length!==ids.size){if(settlingAt===null)settlingAt=now();if(now()-settlingAt<5000){update(ctx,{phase:'finishing'});await sleep(500);continue;}}
-     finish(ctx,ctx.cancel?'cancelled':terminal.length===ids.size?'complete':'unconfirmed',{summary:{done,failed:rows.filter(x=>x.status==='failed').length,skipped:rows.filter(x=>['skipped','bugged'].includes(x.status)).length}});return;
+     finish(ctx,ctx.cancel?'cancelled':terminal.length===ids.size?'complete':'unconfirmed',{recoveryStopped:execution.recoveryRequested===true,summary:{done,failed:rows.filter(x=>x.status==='failed').length,skipped:rows.filter(x=>['skipped','bugged'].includes(x.status)).length}});return;
     }
     if(execution.startedAt&&!running&&!ownActive&&now()-execution.startedAt>startMs)throw error('PAGE_JOB_START_UNCONFIRMED');
     await sleep(1000);

@@ -116,6 +116,7 @@ test('stalled batch reloads only its own document after final proof; receipt sur
         const win={addEventListener(){},location:{reload(){reloads++;}}};win.top=win;
         const key='cor3.relay.reload.fixture',saved=new Map([[key,JSON.stringify([Date.now()-2000,Date.now()-1000])]]);
         const ctx=runtime({window:win,navigator:{onLine:true},document:{},dailyRetryClock:()=>clock,
+            recoverExpiredJobBatch:async()=>{},jobBatchReceipt:null,
             networkScope:scope,cor3AutomationAllowed:()=>true,network:()=>({snapshot:()=>({active:'auto-jobs',lease:{id:'job'},queued:['auto-send']})}),
             timedWindows:()=>[marker],sessionStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
             Cor3CenterStore:{get:async()=>({pageAutoReloadEnabled:change!=='off',autoJobsRunning:true})},
@@ -149,6 +150,7 @@ function recoveryPage({hidden = false, openedAt = 0, saved = new Map(), partitio
         window:win, navigator:{onLine:true}, document:{hidden}, Date:{now:()=>1800000000000+elapsed},
         dailyRetryClock:()=>elapsed, networkScope:scope, cor3AutomationAllowed:()=>true,
         network:()=>({snapshot:()=>queue}),timedWindows:()=>windows,getComputedStyle:computed,
+        recoverExpiredJobBatch:async()=>{},jobBatchReceipt:null,
         Cor3InPageControls:{readStatus:()=>({allowed:true, queue:{}}),
             verifyPage:async()=>beforeVerify?.(), recheckEquipment:async()=>equipmentCheck?.()},
         Cor3CenterStore:{onChanged:{addListener(fn){changed=fn;}},
@@ -486,4 +488,17 @@ test('cancelled ICE watcher removes its listener and settles shared external wai
  await wait;await new Promise(r=>setImmediate(r));
  assert.equal(listeners.size,0);assert.equal(finished,1);
  assert.equal(window.awaitIceWallSolver,undefined);assert.deepEqual(logs,[]);
+});
+
+test('a confirmed stop request allows bounded recovery only for the stalled market ticket',()=>{
+ const base={account:'one',documentId:'doc',quiet:180000,age:0,hidden:true,online:true,permitted:true,
+  busy:false,emptyIce:null,terminal:null,active:'auto-jobs',ticket:'one',expired:true,fault:'lease-expired',
+  queued:false,batchBusy:true,equipmentChecks:0,jobStopPending:true};
+ for(const overridden of [{jobStopPending:false},{queued:true},{busy:true},{active:'auto-send'}]){
+  const monitor=runtime().Cor3PageLifetime.monitor();
+  for(let at=0;at<=210000;at+=30000)assert.equal(monitor({...base,...overridden,now:at}),null);
+ }
+ const monitor=runtime().Cor3PageLifetime.monitor();
+ for(let at=0;at<180000;at+=30000)assert.equal(monitor({...base,now:at}),null);
+ assert.equal(monitor({...base,now:180000}),'job-executor-stalled');
 });

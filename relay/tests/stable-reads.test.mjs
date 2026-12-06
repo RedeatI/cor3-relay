@@ -20,7 +20,7 @@ function expeditionFixture(expeditions,{blocked=false,enabled=true,autoClaim=tru
   _automationFinish:(owner,ticket)=>finished.push([owner,ticket]),
  });
  const script=src('content.js');
- vm.runInContext(script.slice(script.indexOf('  function checkAutoSendExclusive('),script.indexOf('  function proceedWithMerc(')),context);
+ vm.runInContext(script.slice(script.indexOf('  function mercExpeditionStatus('),script.indexOf('  function proceedWithMerc(')),context);
  context.checkAutoSendExclusive(expeditions,{id:'exp-ticket',valid:()=>true,onRelease() {}});
  for(const fn of timers)fn();
  return {context,posts,finished};
@@ -40,9 +40,9 @@ test('an active, unclaimed, or unknown slot cannot launch another expedition',()
  const f=expeditionFixture([{status:'EXPIRED'}],{enabled:false});
  assert.deepEqual(f.posts,[]);
 });
-function mercRewardFixture({expeditionContainerAttempt, autoClaim, paid=false, spendingHeld=false, failReconciliation}={}) {
+function mercRewardFixture({expeditionContainerAttempt, autoClaim, status='COMPLETED', paid=false, spendingHeld=false, failReconciliation}={}) {
  const posts=[],timers=new Map(),logs=[];
- const expedition={id:'exp-one',status:'COMPLETED',containerOpenedAt:paid?'2030-01-01T00:00:00Z':null};
+ const expedition={id:'exp-one',status,containerOpenedAt:paid?'2030-01-01T00:00:00Z':null};
  const state={expeditionContainerAttempt,autoSendMerc:{enabled:true,autoClaim},expeditionsData:[expedition]};
  let scope={accountId:'FREEL_FF000001-0001',documentId:'document-one'},finished=0,release,serial=0,busy=false;
  const task={id:'ticket',valid:()=>!!scope&&!finished,finish:()=>{if(!finished++)release?.();},onRelease:fn=>{release=fn;}};
@@ -96,6 +96,23 @@ test('uncorrelated and ambiguous open responses cannot claim or issue another pa
  await f.time(60000);assert.equal(f.posts.length,1);assert.equal(f.finished(),1);
  const next=mercRewardFixture({expeditionContainerAttempt:f.state.expeditionContainerAttempt});
  await next.time(60000);assert.equal(next.posts.length,0);
+});
+test('the game partial success and full success statuses enter the existing claim flow', async()=>{
+ for (const status of ['PARTIAL_SUCCESS','FULL_SUCCESS']) {
+  const f=mercRewardFixture({status});
+  await f.time(11000);
+  assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_OPEN_CONTAINER']);
+ }
+});
+test('only an authoritative closed expedition clears its unresolved payment hold', async()=>{
+ const f=mercRewardFixture({expeditionContainerAttempt:'exp-one'});
+ await f.observe([{id:'exp-one',status:'EXPIRED'}],true,true);
+ assert.equal(f.state.expeditionContainerAttempt,'exp-one');
+ await f.observe([{id:'exp-one',status:'FUTURE_STATE'}],true,false);
+ assert.equal(f.state.expeditionContainerAttempt,'exp-one');
+ await f.observe([{id:'exp-one',status:'EXPIRED'}],true,false);
+ assert.equal(f.state.expeditionContainerAttempt,undefined);
+ assert.deepEqual(f.posts,[]);
 });
 test('only the matching confirmed mailbox result advances a paid expedition',async()=>{
  const f=mercRewardFixture({paid:true,expeditionContainerAttempt:'exp-one',spendingHeld:true});
