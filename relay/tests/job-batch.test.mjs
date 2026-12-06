@@ -5,7 +5,7 @@ function fixture({canObserve=false}={}){let at=10000,valid=true,busy=false,scope
  for(const m of Object.values(factory.markets)){data[m.key]={jobs:[],recentJobs:[]};data[m.at]=9000;}
  data.marketData.jobs=[{id:'job1',name:'File Decryption',conditions:{items:[{details:{fileExtension:'eb52x'}}]}}];
  const refresh=()=>{at++;receipt.refresh.startedAt=at;data._allMarketsRefreshed=at;data.marketReadProofs={};for(const [key,m]of Object.entries(factory.markets)){data[m.at]=at;data.marketReadProofs[key]={status:'ok',at,documentId:scope.documentId};}if(!refreshHeld)receipt.refresh.finishedAt=at;};
- const manager=factory.create({check:async expected=>{if(!valid||expected.accountId!==scope.accountId||expected.documentId!==scope.documentId)throw Object.assign(Error('PAGE_CHANGED'),{code:'PAGE_CHANGED'});if(denied)throw Object.assign(Error('PAGE_BINDING_UNAVAILABLE'),{code:'PAGE_BINDING_UNAVAILABLE'});return {...scope};},read:async keys=>{reads.push([...keys]);if(keys.length===3&&keys.includes('autoJobsTracker')&&monitorTimeouts>0){monitorTimeouts--;throw Error('CENTER_STORE_TIMEOUT');}return structuredClone(data);},queue:()=>q,receipt:()=>structuredClone(receipt),canObserve:()=>canObserve&&valid&&!denied,busy:()=>busy,now:()=>at,sleep:ms=>new Promise(r=>sleepers.push({r,ms})),send:async(action,_scope,extra)=>{calls.push({action,extra});if(action==='refreshAllMarketsSeq'){receipt={id:extra.batchId,scope:{...scope},refresh:{ticket:'refresh-'+extra.batchId}};if(!q.active&&!busy)refresh();else q.waiting.push({type:'job-batch-refresh',id:receipt.refresh.ticket});return {queued:receipt.refresh.startedAt?'started':'queued',networkTicket:receipt.refresh.ticket};}if(action==='startAutoJobs'){if(extra.freshMarketRead)receipt={id:extra.batchId,scope:{...scope},refresh:{startedAt:extra.freshMarketRead.after,finishedAt:at}};receipt.execution={ticket:'jobs-'+extra.batchId,startedAt:at};q.active='auto-jobs';q.running={id:receipt.execution.ticket};data.autoJobsRunning=true;data.autoJobsTracker=extra.jobs.map((x,i)=>({...x,status:i===0?'running':'pending'}));return {queueResult:'started',networkTicket:receipt.execution.ticket};}if(action==='cancelJobBatch'){const step=receipt.execution||receipt.refresh;if(!step.startedAt)step.cancelled=true;return {success:true};}}});
+ const manager=factory.create({check:async expected=>{if(!valid||expected.accountId!==scope.accountId||expected.documentId!==scope.documentId)throw Object.assign(Error('PAGE_CHANGED'),{code:'PAGE_CHANGED'});if(denied)throw Object.assign(Error('PAGE_BINDING_UNAVAILABLE'),{code:'PAGE_BINDING_UNAVAILABLE'});return {...scope};},read:async keys=>{reads.push([...keys]);if(keys.length===1&&keys.includes('autoJobsRunning')&&monitorTimeouts>0){monitorTimeouts--;throw Error('CENTER_STORE_TIMEOUT');}return structuredClone(data);},queue:()=>q,receipt:()=>structuredClone(receipt),canObserve:()=>canObserve&&valid&&!denied,busy:()=>busy,now:()=>at,sleep:ms=>new Promise(r=>sleepers.push({r,ms})),send:async(action,_scope,extra)=>{calls.push({action,extra});if(action==='refreshAllMarketsSeq'){receipt={id:extra.batchId,scope:{...scope},refresh:{ticket:'refresh-'+extra.batchId}};if(!q.active&&!busy)refresh();else q.waiting.push({type:'job-batch-refresh',id:receipt.refresh.ticket});return {queued:receipt.refresh.startedAt?'started':'queued',networkTicket:receipt.refresh.ticket};}if(action==='startAutoJobs'){if(extra.freshMarketRead)receipt={id:extra.batchId,scope:{...scope},refresh:{startedAt:extra.freshMarketRead.after,finishedAt:at}};receipt.execution={ticket:'jobs-'+extra.batchId,startedAt:at};q.active='auto-jobs';q.running={id:receipt.execution.ticket};data.autoJobsRunning=true;data.autoJobsTracker=extra.jobs.map((x,i)=>({...x,status:i===0?'running':'pending'}));receipt.execution.tracker=data.autoJobsTracker;return {queueResult:'started',networkTicket:receipt.execution.ticket};}if(action==='cancelJobBatch'){const step=receipt.execution||receipt.refresh;if(!step.startedAt)step.cancelled=true;return {success:true};}}});
  return {factory,manager,data,calls,reads,sleepers,scope:()=>scope,queue:q,refresh,receipt:()=>receipt,holdRefresh:x=>refreshHeld=x,timeoutReads:x=>monitorTimeouts=x,deny:x=>denied=x,busy:x=>busy=x,revoke:()=>valid=false,next:async(ms,fn)=>{if(fn)fn();const p=sleepers.shift();if(!p)throw Error('no sleep pending');at+=ms??p.ms;p.r();await flush();},now:()=>at};
 }
 test('one click refreshes, starts one batch, reports completion and never schedules another run',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq','startAutoJobs']);assert.equal(f.calls[1].extra.settings.skipFinalRefresh,true);assert.equal(f.manager.status(f.scope()).phase,'running');await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;f.data.autoJobsTracker[0].status='done';});assert.equal(f.manager.status(f.scope()).phase,'complete');assert.equal(f.manager.status(f.scope()).ready,true);assert.equal(f.calls.length,2);});
@@ -241,7 +241,7 @@ test('old local progress cannot hide revalidation when page permission is lost',
  assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
 });
 
-test('execution monitoring reads only progress keys after the one-time market selection',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();const before=f.reads.length;for(let i=0;i<3;i++)await f.next(1000);const monitored=f.reads.slice(before);assert.ok(monitored.length>=3);assert.ok(monitored.every(keys=>!keys.includes('marketData')&&!keys.includes('darkMarketData')&&!keys.includes('autoJobsCompletedResults')));assert.ok(monitored.every(keys=>keys.includes('autoJobsTracker')));f.revoke();await f.next();});
+test('execution monitoring reads only progress keys after the one-time market selection',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();const before=f.reads.length;for(let i=0;i<3;i++)await f.next(1000);const monitored=f.reads.slice(before);assert.ok(monitored.length>=3);assert.ok(monitored.every(keys=>!keys.includes('marketData')&&!keys.includes('darkMarketData')&&!keys.includes('autoJobsCompletedResults')));assert.ok(monitored.every(keys=>keys.length===1&&keys.includes('autoJobsRunning')));f.revoke();await f.next();});
 
 test('seller cancellation does not admit another run before the prior continuation settles',async()=>{
  const code=src('auto-valuable-seller.js'),start=code.indexOf('  // src/auto-valuable-seller/index.js');
@@ -276,16 +276,21 @@ test('retained job observers ignore foreign messages and are removed on early ex
  const code=src('auto-job-solver.js'),start=code.indexOf('  async function stepTakeJob'),end=code.indexOf('  async function stepDiscoverDownloadFolder',start);
  const listeners=new Set(),window={addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn)};
  const foreign={source:window,origin:'https://foreign.invalid',data:{type:'COR3_AUTOJOB_PROFILE_CREDITS',data:{amount:999}}};
- let phase='command';
+ let phase='command',takeCommands=0;
  const context=vm.createContext({window,location:{origin:'https://fixture.invalid'},state:{},masterAllowed:()=>true,
   jobLabel:()=>'',getMarketNameById:()=>phase==='endpoint'?'D4RK':'CORE',DARK_MARKET_SERVER_ID:'fixture-endpoint',
   stepSetEndpoint:async()=>{assert.equal(listeners.size,0);throw Error('fixture endpoint');},
-  sendCmd:()=>{if(phase==='command')throw Error('fixture command');},
+  sendCmd:command=>{if(phase==='command')throw Error('fixture command');if(command==='job.take')takeCommands++;},
   log(){},humanDelay:()=>0,delay:async()=>{throw Error('fixture revoked');},
   waitForEvent:async()=>{for(const listener of listeners)listener(foreign);return {};}});
  vm.runInContext(code.slice(start,end),context);
  await assert.rejects(context.stepTakeJob({}),/fixture command/);assert.equal(listeners.size,0);
- phase='delay';await assert.rejects(context.stepTakeJob({}),/fixture revoked/);assert.equal(listeners.size,0);
+ phase='delay';
+ const taken={jobId:'retry-fixture'};
+ await assert.rejects(context.stepTakeJob(taken),/fixture revoked/);
+ await context.stepTakeJob(taken);
+ assert.equal(takeCommands,1);
+ assert.equal(listeners.size,0);
  phase='endpoint';await assert.rejects(context.stepCompleteJob({}),/fixture endpoint/);assert.equal(listeners.size,0);
  phase='command';await assert.rejects(context.stepCompleteJob({}),/fixture command/);assert.equal(listeners.size,0);
  phase='success';assert.equal((await context.stepCompleteJob({rewardCredits:10})).credits,10);assert.equal(listeners.size,0);
@@ -376,13 +381,13 @@ test('legacy maintenance notices need evidence for the specific selected target 
 test('expired batch persists its uncertain job before stopping the exact executor once', async () => {
  const code=src('content.js');
  const scope={accountId:'FREEL_FF000009-0009',documentId:'doc'};
- let current=scope, timed=true, afterSave;
+ let current=scope, timed=true, afterSave, now=120000;
  const task={id:'market-ticket',valid:()=>true};
- const execution={ticket:task.id,tracker:[{jobId:'uncertain',status:'running'}],lastStartedJobId:'uncertain'};
- const queue={lease:{id:task.id},blocked:'lease-expired'};
+ const execution={ticket:task.id,dispatchedAt:10000,tracker:[{jobId:'uncertain',status:'running'}],lastStartedJobId:'uncertain'};
+ const queue={lease:{id:task.id,expired:true},blocked:'lease-expired'};
  const writes=[],sent=[];
  const c=vm.createContext({
-  autoJobTask:task,autoJobTaskStarted:true,jobBatchReceipt:{scope,execution},
+  autoJobTask:task,activeJobRun:{scope,execution},Date:{now:()=>now},
   networkScope:()=>current,network:()=>({snapshot:()=>queue}),timedActivityRunning:()=>timed,
   sameRecoveryScope:(a,b)=>a?.accountId===b?.accountId&&a?.documentId===b?.documentId,
   Cor3CenterStore:{get:async()=>({autoJobsUnconfirmedIds:['previous']}),set:async data=>{writes.push(structuredClone(data));afterSave?.();}},
@@ -396,6 +401,10 @@ test('expired batch persists its uncertain job before stopping the exact executo
  await c.recoverExpiredJobBatch();
  assert.deepEqual(sent,[]);
  current=scope;
+ afterSave=()=>{execution.lastTrackerAt=now;};
+ await c.recoverExpiredJobBatch();
+ assert.deepEqual(sent,[]);
+ now+=60000;
  afterSave=()=>{execution.lastStartedJobId='advanced-during-save';};
  await c.recoverExpiredJobBatch();
  assert.deepEqual(sent,[]);
@@ -404,6 +413,23 @@ test('expired batch persists its uncertain job before stopping the exact executo
  await c.recoverExpiredJobBatch();
  assert.deepEqual(writes.at(-1),{autoJobsUnconfirmedIds:['previous','advanced-during-save']});
  assert.deepEqual(sent,[{type:'COR3_AUTOJOB_STOP',runTicket:'market-ticket',recovery:true}]);
+});
+test('a cached success for the same job cannot complete a new execution without its own tracker',async()=>{
+ const f=fixture();
+ await f.manager.begin(f.scope());
+ await flush();
+ await f.next(1000,()=>{
+  const execution=f.receipt().execution;
+  delete execution.tracker;
+  execution.finishedAt=f.now();
+  f.data.autoJobsRunning=false;
+  f.data.autoJobsTracker[0].status='done';
+  f.queue.active=null;
+ });
+ await f.next(5001);
+ const result=f.manager.status(f.scope());
+ assert.equal(result.phase,'unconfirmed');
+ assert.equal(result.done,0);
 });
 test('a stopped batch reports the unconfirmed result only after its exact executor exits',async()=>{
  const f=fixture();

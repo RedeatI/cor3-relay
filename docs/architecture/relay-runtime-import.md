@@ -861,6 +861,16 @@ manual work defer the reload. An already admitted market pool retains its
 existing coverage record across navigation. A server error cooldown sends a
 tracker checkpoint during the wait and allows only one retry per job.
 
+The toolbar and C3 share the active executor receipt. A fresh tracker
+checkpoint also cancels a watchdog stop while the persistence check is pending.
+C3 only counts results delivered by its executor ticket. A cached tracker from
+an older run still belongs to history, even if both runs contain the same job.
+The dispatcher checks for visible timed activity after engine and storage reads.
+A held job can enter the verified C3 claim-only flow. A toolbar selection from
+the ordinary market cache does not establish current claim eligibility.
+An acknowledged admission is also preserved on an in-round retry so a later
+step failure cannot issue a second take for the same job.
+
 Relay ports the game outcome classification from upstream `b50e5d4` and
 the expired-loot release behavior from `3eae066`. Partial and full success
 enter the existing reward flow. Only a confirmed terminal state in the

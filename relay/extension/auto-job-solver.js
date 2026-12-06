@@ -1875,7 +1875,7 @@
     await delay(humanDelay());
   }
   async function stepTakeJob(job) {
-    if (job.alreadyTaken) {
+    if (job.alreadyTaken || job.takeConfirmed) {
       log("Job already taken \u2014 skipping take step");
       return;
     }
@@ -1907,6 +1907,8 @@
         sendCmd("job.take", { marketId: job.marketId, jobId: job.jobId });
         var result = await waitForEvent("COR3_AUTOJOB_JOB_TAKEN", 1e4);
         if (result.error) throw new Error("Job take error: " + friendlyError(result.error.message || JSON.stringify(result.error)));
+        // A downstream failure can retry this job object. Keep the acknowledged admission.
+        job.takeConfirmed = true;
       } catch (e) {
         throw new Error("Failed to take job: " + e.message);
       } finally {

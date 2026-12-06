@@ -116,7 +116,7 @@ test('stalled batch reloads only its own document after final proof; receipt sur
         const win={addEventListener(){},location:{reload(){reloads++;}}};win.top=win;
         const key='cor3.relay.reload.fixture',saved=new Map([[key,JSON.stringify([Date.now()-2000,Date.now()-1000])]]);
         const ctx=runtime({window:win,navigator:{onLine:true},document:{},dailyRetryClock:()=>clock,
-            recoverExpiredJobBatch:async()=>{},jobBatchReceipt:null,
+            recoverExpiredJobBatch:async()=>{},activeJobRun:null,
             networkScope:scope,cor3AutomationAllowed:()=>true,network:()=>({snapshot:()=>({active:'auto-jobs',lease:{id:'job'},queued:['auto-send']})}),
             timedWindows:()=>[marker],sessionStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
             Cor3CenterStore:{get:async()=>({pageAutoReloadEnabled:change!=='off',autoJobsRunning:true})},
@@ -150,7 +150,7 @@ function recoveryPage({hidden = false, openedAt = 0, saved = new Map(), partitio
         window:win, navigator:{onLine:true}, document:{hidden}, Date:{now:()=>1800000000000+elapsed},
         dailyRetryClock:()=>elapsed, networkScope:scope, cor3AutomationAllowed:()=>true,
         network:()=>({snapshot:()=>queue}),timedWindows:()=>windows,getComputedStyle:computed,
-        recoverExpiredJobBatch:async()=>{},jobBatchReceipt:null,
+        recoverExpiredJobBatch:async()=>{},activeJobRun:null,
         Cor3InPageControls:{readStatus:()=>({allowed:true, queue:{}}),
             verifyPage:async()=>beforeVerify?.(), recheckEquipment:async()=>equipmentCheck?.()},
         Cor3CenterStore:{onChanged:{addListener(fn){changed=fn;}},

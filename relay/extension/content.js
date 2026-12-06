@@ -55,7 +55,7 @@
   globalThis.Cor3RuntimeLog=runtimeLog;
   function timedWindows(){return globalThis.Cor3PageLifetime.timedWindows();}
   function timedActivityRunning(){return timedWindows().length>0;}
-  let networkCoordinator,jobBatchReceipt=null,networkPumpTimer=null,networkPumpAt=null;
+  let networkCoordinator,jobBatchReceipt=null,activeJobRun=null,networkPumpTimer=null,networkPumpAt=null;
   const networkObservers=new Set();
   function scheduleNetworkPump() {
     const delay=networkCoordinator.nextPumpDelay();
@@ -85,16 +85,18 @@
     return networkCoordinator;
   }
   async function recoverExpiredJobBatch(){
-    const scope=networkScope(), task=autoJobTask, execution=jobBatchReceipt?.execution;
-    if(!scope||!task?.valid()||!sameRecoveryScope(scope,jobBatchReceipt?.scope)||execution?.ticket!==task.id||
-        !autoJobTaskStarted||execution.recoveryRequested||execution.finishedAt)return;
+    const scope=networkScope(), task=autoJobTask, run=activeJobRun, execution=run?.execution;
+    if(!scope||!task?.valid()||!sameRecoveryScope(scope,run?.scope)||execution?.ticket!==task.id||
+        !Number.isFinite(execution.dispatchedAt))return;
     const eligible=()=>{
       const queue=network().snapshot();
-      return task===autoJobTask && task.valid() && execution===jobBatchReceipt?.execution &&
+      return task===autoJobTask && task.valid() && activeJobRun===run && !execution.recoveryRequested &&
+        !execution.finishedAt && Date.now()-(execution.lastTrackerAt??execution.dispatchedAt)>=60000 &&
         sameRecoveryScope(scope,networkScope()) && queue.lease?.id===task.id &&
+        queue.lease.expired===true &&
         queue.blocked==='lease-expired' && !timedActivityRunning();
     };
-    if(!eligible()||Date.now()-(execution.lastTrackerAt||execution.dispatchedAt)<60000)return;
+    if(!eligible())return;
     // Preserve the unresolved write across documents before asking the executor to stop.
     const suspect=()=>execution.tracker
       ? (execution.lastStartedJobId?[execution.lastStartedJobId]:[])
@@ -188,9 +190,9 @@
     const partition=windows.length===1 && !emptyIce && !terminal ? globalThis.Cor3PageLifetime.partitionWait?.(windows[0]) : null;
     const connection=emptyIce||terminal||partition;
     const stalledRead=q.lease?.expired && q.blocked==='lease-expired' && globalThis.Cor3PageLifetime.readRecovery(q.active);
-    const execution=jobBatchReceipt?.execution;
+    const execution=activeJobRun?.execution;
     const jobStopPending=q.active==='auto-jobs'&&q.blocked==='lease-expired'&&
-      sameRecoveryScope(scope,jobBatchReceipt?.scope)&&execution?.ticket===q.lease?.id&&
+      sameRecoveryScope(scope,activeJobRun?.scope)&&execution?.ticket===q.lease?.id&&
       execution?.recoveryRequested===true&&!execution.finishedAt;
     const client=globalThis.Cor3InPageControls, status=client?.readStatus();
     const batch=status?.batch;
@@ -3483,27 +3485,42 @@
         const settings = request.settings || {};
         const result2 = _automationEnqueue("auto-jobs", async task => {
           if(!task.valid())return;autoJobTask=task;autoJobTaskStarted=false;setAutoJobsActive(true);
-          if(receipt===jobBatchReceipt&&receipt)Object.assign(receipt.execution||(receipt.execution={}),{ticket:task.id,startedAt:Date.now()});
+          const execution=receipt?.execution||{};
+          Object.assign(execution,{ticket:task.id,startedAt:Date.now()});
+          if(receipt===jobBatchReceipt&&receipt)receipt.execution=execution;
+          const run={scope:networkScope(),execution};
+          activeJobRun=run;
+          task.onRelease(()=>{if(activeJobRun===run)activeJobRun=null;});
           try{
             await injectAutoJobSolver();if(!task.valid())return;
-            // A timed minigame may have opened while the engine was loading. Do not steal its endpoint.
+            const lockData=await Cor3CenterStore.get(["autoJobsLockedJobs","autoJobsUnconfirmedIds"]);
+            // Loading the engine or storage may have allowed a timed minigame to open.
             let waitingForMinigame=false;
             while(task.valid()&&globalThis.Cor3PageBusy?.()===true){
               if(!waitingForMinigame){waitingForMinigame=true;runtimeLog?.log('jobs.wait.minigame','限时小游戏进行中，市场任务等待');}
-              if(receipt===jobBatchReceipt&&receipt)receipt.execution.waitingFor='minigame';
+              execution.waitingFor='minigame';
               task.renew?.();await new Promise(resolve=>setTimeout(resolve,500));
             }
-            if(!task.valid())return;if(receipt===jobBatchReceipt&&receipt)delete receipt.execution.waitingFor;
-            const lockData=await Cor3CenterStore.get(["autoJobsLockedJobs","autoJobsUnconfirmedIds"]);if(!task.valid())return;
+            if(!task.valid())return;
+            delete execution.waitingFor;
             const held=new Set(Array.isArray(lockData.autoJobsUnconfirmedIds)?lockData.autoJobsUnconfirmedIds:[]);
-            const dispatchJobs=jobs.filter(job=>job?.canComplete===true||!held.has(job?.jobId));
+            // Only the C3 collector verifies a fresh, scoped claim-only market row.
+            const dispatchJobs=jobs.filter(job=>!held.has(job?.jobId)||(receipt&&job?.canComplete===true));
+            if(!dispatchJobs.length){
+              execution.finishedAt=Date.now();
+              setAutoJobsActive(false);
+              autoJobTask=null;
+              Cor3CenterStore.set({autoJobsRunning:false});
+              task.finish();
+              return;
+            }
             settings.lockedJobs=(lockData.autoJobsLockedJobs||[]).filter(j=>j.lockExpiresAt&&new Date(j.lockExpiresAt).getTime()>Date.now());
             autoJobTaskStarted=true;
-            if(receipt===jobBatchReceipt&&receipt)Object.assign(receipt.execution,{
+            Object.assign(execution,{
               dispatchedAt:Date.now(),sentJobIds:dispatchJobs.map(job=>job.jobId).filter(id=>typeof id==='string')
             });
             window.postMessage({type:'COR3_AUTOJOB_START',jobs:dispatchJobs,settings,runTicket:task.id},location.origin);
-          }catch(e){if(task.valid()){const reason=['AUTO_JOB_ENGINE_UNAVAILABLE','PAGE_AUTOMATION_PAUSED'].includes(e?.message)?e.message:'PAGE_JOB_START_UNCONFIRMED';if(receipt===jobBatchReceipt&&receipt)Object.assign(receipt.execution,{finishedAt:Date.now(),error:'PAGE_JOB_START_UNCONFIRMED',reason});runtimeLog?.log('jobs.start.failed','任务执行器启动失败：'+reason,null,'warn');setAutoJobsActive(false);autoJobTask=null;Cor3CenterStore.set({autoJobsRunning:false});task.finish();}}
+          }catch(e){if(task.valid()){const reason=['AUTO_JOB_ENGINE_UNAVAILABLE','PAGE_AUTOMATION_PAUSED'].includes(e?.message)?e.message:'PAGE_JOB_START_UNCONFIRMED';Object.assign(execution,{finishedAt:Date.now(),error:'PAGE_JOB_START_UNCONFIRMED',reason});runtimeLog?.log('jobs.start.failed','任务执行器启动失败：'+reason,null,'warn');setAutoJobsActive(false);autoJobTask=null;Cor3CenterStore.set({autoJobsRunning:false});task.finish();}}
         });
         const q=network().snapshot(),ticket=[q.running,...q.waiting].find(t=>t?.type==='auto-jobs')?.id;
         if(receipt&&['started','queued'].includes(result2))Object.assign(receipt.execution||(receipt.execution={}),{ticket});
@@ -3515,13 +3532,14 @@
         const step=receipt.execution||receipt.refresh,type=receipt.execution?'auto-jobs':'job-batch-refresh';
         if(network().cancelQueued(type,step.ticket))step.cancelled=true;
         else if(receipt.execution&&autoJobTask?.id===step.ticket&&autoJobTask.valid()){
-          window.postMessage({type:'COR3_AUTOJOB_STOP'},location.origin);
+          if(autoJobTaskStarted)window.postMessage({type:'COR3_AUTOJOB_STOP',runTicket:step.ticket},location.origin);
           if(!autoJobTaskStarted){const task=autoJobTask;autoJobTask=null;setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});step.finishedAt=Date.now();task.finish();}
         }
         sendResponse({success:true});
       } else if (request.action === "stopAutoJobs") {
         setAutomationQueue(getAutomationQueue().filter((q) => q.type !== "auto-jobs"));
-        window.postMessage({type:"COR3_AUTOJOB_STOP"},location.origin);
+        if(autoJobTask?.valid()&&autoJobTaskStarted)
+          window.postMessage({type:"COR3_AUTOJOB_STOP",runTicket:autoJobTask.id},location.origin);
         if(autoJobTask?.valid()&&!autoJobTaskStarted){const pending=autoJobTask;autoJobTask=null;setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});pending.finish();}
         else if(!autoJobTask?.valid()){setAutoJobsActive(false);autoJobTask=null;}
         sendResponse({ success: true });
@@ -4170,7 +4188,7 @@
       if (event.data && event.data.type === "COR3_AUTOJOB_ACCEPTED") {
         if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id)return;
         autoJobTask.renew?.();
-        if(jobBatchReceipt?.execution?.ticket===autoJobTask.id)jobBatchReceipt.execution.acceptedAt=Date.now();
+        if(activeJobRun?.execution?.ticket===autoJobTask.id)activeJobRun.execution.acceptedAt=Date.now();
         Cor3CenterStore.set({autoJobsRunning:true});
         runtimeLog?.log('jobs.accepted','执行器已接收本轮任务');
       }
@@ -4178,7 +4196,7 @@
         if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id||!Array.isArray(event.data.tracker))return;
         autoJobTask.renew?.();
         const tracker=event.data.tracker.slice(0,1000);
-        const execution=jobBatchReceipt?.execution;
+        const execution=activeJobRun?.execution;
         if(execution?.ticket===autoJobTask.id){
           execution.lastTrackerAt=Date.now();
           execution.tracker=tracker.map(j=>({jobId:j?.jobId,name:j?.name,type:j?.type,serverName:j?.serverName,status:j?.status,error:globalThis.Cor3RunLog?.text(j?.error||'').slice(0,320)||''}));
@@ -4191,7 +4209,7 @@
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_DONE") {
         if(event.origin!==location.origin||!autoJobTask?.valid()||event.data.runTicket!==autoJobTask.id)return;
-        if(jobBatchReceipt?.execution?.ticket===autoJobTask.id)jobBatchReceipt.execution.finishedAt=Date.now();
+        if(activeJobRun?.execution?.ticket===autoJobTask.id)activeJobRun.execution.finishedAt=Date.now();
         setAutoJobsActive(false);Cor3CenterStore.set({autoJobsRunning:false});const doneTask=autoJobTask;autoJobTask=null;doneTask.finish();globalThis.Cor3NetworkRuntime?.recheckMarkets?.();
       }
       if (event.data && event.data.type === "COR3_AUTOJOB_ICE_WALL_RELOAD") {

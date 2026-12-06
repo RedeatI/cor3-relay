@@ -4,14 +4,15 @@ async function flush(){for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r)
 function fixture(){
  let at=10000,busy=false,allowed=true;const scope={accountId:'FREEL_FF000009-0009',documentId:'ab'.repeat(16)},messages=[],hooks=new Set(),runtime=[],data={};
  const w={addEventListener:(_e,f)=>hooks.add(f),removeEventListener:(_e,f)=>hooks.delete(f),postMessage:m=>messages.push(m)};
- const c=vm.createContext({structuredClone,Date:{now:()=>at},setTimeout,clearTimeout,window:w,location:{origin:'https://cor3.gg'},runtimeLog:null,jobBatchReceipt:null,autoJobTask:null,autoJobTaskStarted:false,
-  Cor3CenterIdentity:{snapshot:()=>scope},Cor3Automation:{permitsRequest:()=>allowed,contentDocumentId:'local'},cor3AutomationAllowed:()=>allowed,networkScope:()=>scope,
+ const c=vm.createContext({structuredClone,Date:{now:()=>at},setTimeout,clearTimeout,window:w,location:{origin:'https://cor3.gg'},runtimeLog:null,jobBatchReceipt:null,activeJobRun:null,autoJobTask:null,autoJobTaskStarted:false,
+  Cor3CenterIdentity:{snapshot:()=>scope},Cor3Automation:{permitsRequest:()=>allowed,contentDocumentId:'local'},cor3AutomationAllowed:()=>allowed,networkScope:()=>scope,timedActivityRunning:()=>busy,sameRecoveryScope:(a,b)=>!!a&&a.accountId===b?.accountId&&a.documentId===b?.documentId,
   Cor3CenterStore:{get:async()=>({autoJobsLockedJobs:[]}),set:async x=>Object.assign(data,x)},ensureAntiAfkEnabled(){},setAutoJobsActive:x=>data.active=x,injectAutoJobSolver:async()=>{},setSeqRefreshRunning(){},
   chrome:{runtime:{id:'fixture',getManifest:()=>({version:'2.1.5'}),onMessage:{addListener:f=>runtime.push(f)}}},Cor3InPageControlsFactory:{create:x=>x}});
  vm.runInContext(src('run-log.js'),c);vm.runInContext(src('job-batch.js'),c);vm.runInContext(src('network-coordinator.js'),c);const network=c.Cor3NetworkCoordinator.create({scope:()=>scope,allowed:()=>allowed,blocked:()=>busy,now:()=>at});
  Object.assign(c,{network:()=>network,_automationEnqueue:(type,run)=>network.enqueue(type,run),getAutomationQueue:()=>network.snapshot().waiting,setAutomationQueue:rows=>network.keepWaiting(rows.map(x=>x.type))});
  const body=src('content.js');vm.runInContext(body.slice(body.indexOf('  function queueMarketRefresh('),body.indexOf('  // src/content/auto-update-markets.js')),c);
  vm.runInContext(body.slice(body.indexOf('  function setupMessageListener()'),body.indexOf('  // src/content/ws-relay.js',body.indexOf('  function setupMessageListener()')))+'\nsetupMessageListener();',c);
+ vm.runInContext(body.slice(body.indexOf('  async function recoverExpiredJobBatch('),body.indexOf('  globalThis.Cor3PageBusy')),c);
  const a=body.indexOf('      if (event.data && event.data.type === "COR3_AUTOJOB_ACCEPTED")'),b=body.indexOf('      if (event.data && event.data.type === "COR3_AUTOJOB_ICE_WALL_RELOAD")',a);
  vm.runInContext('function engineDone(event){'+body.slice(a,b)+'}',c);
  const dispatch=r=>c.Cor3InPageControls.dispatch({...r,centerIdentityDocumentId:scope.documentId});
@@ -37,6 +38,49 @@ test('only the current engine ticket updates acceptance or the in-memory tracker
 test('a private fresh-market start adopts a scoped receipt and never refreshes the endpoint',async()=>{const f=fixture();const r=await f.dispatch({action:'startAutoJobs',batchId:'4',freshMarketRead:{markets:['home'],after:10000},jobs:[{jobId:'one'}],settings:{skipFinalRefresh:true,singleBatch:true}});await flush();assert.equal(r.queueResult,'started');assert.equal(f.receipt().source,'auto-market');assert.equal(f.messages.filter(x=>x.type==='COR3_AUTOJOB_START').length,1);assert.equal(f.messages.some(x=>x.type==='COR3_REFRESH_ALL_MARKETS_SEQ'),false);assert.equal(f.receipt().scope.documentId,f.scope.documentId);});
 test('fresh-market jobs stay queued through a timed minigame and cannot preempt its endpoint',async()=>{const f=fixture();f.busy(true);const r=await f.dispatch({action:'startAutoJobs',batchId:'5',freshMarketRead:{markets:['home'],after:10000},jobs:[{jobId:'one'}]});await flush();assert.equal(r.queueResult,'queued');assert.equal(f.messages.length,0);f.clock(100000);f.network.pump();assert.equal(f.messages.length,0);f.busy(false);f.network.pump();await flush();assert.equal(f.messages.filter(x=>x.type==='COR3_AUTOJOB_START').length,1);});
 test('a timed minigame appearing during engine injection blocks dispatch until it closes',async()=>{const f=fixture();let resume;f.c.Cor3PageBusy=()=>f.c.mini===true;f.c.injectAutoJobSolver=async()=>{f.c.mini=true;};const original=f.c.setTimeout;f.c.setTimeout=(fn,ms)=>ms===500?(resume=fn,999):original(fn,ms);const r=await f.dispatch({action:'startAutoJobs',batchId:'6',freshMarketRead:{markets:['home'],after:10000},jobs:[{jobId:'one'}]});await flush();assert.equal(r.queueResult,'started');assert.equal(f.messages.length,0);assert.equal(f.receipt().execution.waitingFor,'minigame');f.c.mini=false;resume();await flush();assert.equal(f.messages.filter(x=>x.type==='COR3_AUTOJOB_START').length,1);});
+
+test('a timed game appearing during the final storage read is observed before dispatch',async()=>{
+ const f=fixture();
+ let resume;
+ f.c.Cor3PageBusy=()=>f.c.mini===true;
+ f.c.Cor3CenterStore.get=async()=>{f.c.mini=true;return {};};
+ f.c.setTimeout=fn=>{resume=fn;};
+ await f.dispatch({action:'startAutoJobs',jobs:[{jobId:'one'}]});
+ await flush();
+ assert.equal(f.messages.length,0);
+ f.c.mini=false;
+ resume();
+ await flush();
+ assert.deepEqual(f.messages.map(message=>message.type),['COR3_AUTOJOB_START']);
+});
+
+test('toolbar jobs retain their own watchdog ticket without a C3 batch receipt',async()=>{
+ const f=fixture();
+ await f.dispatch({action:'startAutoJobs',jobs:[{jobId:'one'}]});
+ await flush();
+ const ticket=f.network.snapshot().running.id;
+ assert.equal(f.receipt(),null);
+ f.clock(300001);
+ f.network.pump();
+ await f.c.recoverExpiredJobBatch();
+ assert.deepEqual(Array.from(f.data.autoJobsUnconfirmedIds),['one']);
+ assert.equal(f.messages.at(-1)?.type,'COR3_AUTOJOB_STOP');
+ assert.equal(f.messages.at(-1)?.runTicket,ticket);
+ assert.equal(f.network.snapshot().active,'auto-jobs');
+ f.c.engineDone({origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_DONE',runTicket:ticket}});
+ assert.equal(f.network.snapshot().active,null);
+ assert.equal(f.c.activeJobRun,null);
+});
+
+test('a cached toolbar claim cannot dispatch an unresolved job without current market proof',async()=>{
+ const f=fixture();
+ f.c.Cor3CenterStore.get=async()=>({autoJobsUnconfirmedIds:['one']});
+ await f.dispatch({action:'startAutoJobs',jobs:[{jobId:'one',canComplete:true}]});
+ await flush();
+ assert.deepEqual(f.messages,[]);
+ assert.equal(f.network.snapshot().active,null);
+ assert.equal(f.data.autoJobsRunning,false);
+});
 
 test('only matching ticket progress renews a long-running task lease',async()=>{const f=fixture();await f.dispatch({action:'startAutoJobs',batchId:'8',freshMarketRead:{markets:['home'],after:10000},jobs:[{jobId:'one'}]});await flush();const ticket=f.receipt().execution.ticket,expires=f.network.snapshot().lease.expiresAt;f.clock(160000);f.c.engineDone({origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_TRACKER_UPDATE',runTicket:'old',tracker:[]}});assert.equal(f.network.snapshot().lease.expiresAt,expires);f.c.engineDone({origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_TRACKER_UPDATE',runTicket:ticket,tracker:[{jobId:'one',status:'running'}]}});assert.ok(f.network.snapshot().lease.expiresAt>expires);f.clock(400000);f.network.pump();assert.equal(f.network.snapshot().blocked,'lease-expired');f.c.engineDone({origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_TRACKER_UPDATE',runTicket:ticket,tracker:[]}});assert.equal(f.network.snapshot().blocked,'lease-expired');});
 

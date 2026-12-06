@@ -3,7 +3,7 @@
  const types=Object.freeze(['Data Download','Data Upload','Decrypt & Extract','File Decryption','File Elimination','IP Cleanup','IP Injection','Log Deletion','Log Download']);
  const markets=Object.freeze({home:{id:'019d3ea4-85bd-7389-904d-8f7c85841134',key:'marketData',at:'marketDataUpdatedAt'},dark:{id:'019d3ea4-85bd-7389-904d-908ba9194aa0',key:'darkMarketData',at:'darkMarketDataUpdatedAt'},soyuz:{id:'019da731-2db5-7d76-9447-1ea3b9b78001',key:'soyuzMarketData',at:'soyuzMarketDataUpdatedAt'},usol:{id:'019e4065-6ae8-760d-8724-58ab4f2cf7d7',key:'usolMarketData',at:'usolMarketDataUpdatedAt'}});
  const keys=Object.freeze([...Object.values(markets).flatMap(m=>[m.key,m.at]),'marketReadProofs','_allMarketsRefreshed','autoJobsRunning','autoJobsTracker','autoJobsCompletedResults','autoJobsUnconfirmedIds','autoFinishAllJobsEnabled','autoFinishAllJobTypes','autoJobsLockedJobs','autoRunMarketJobsEnabled']);
- const monitorKeys=Object.freeze(['autoJobsRunning','autoJobsTracker','autoJobsTrackerUpdatedAt']);
+ const monitorKeys=Object.freeze(['autoJobsRunning']);
  const readTimeoutDelays=[1000,2000,4000];
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
  const error=code=>Object.assign(Error(code),{code});
@@ -151,7 +151,7 @@
      execution=proof(ctx)?.execution;
     }
     if(!execution||execution.ticket!==accepted.networkTicket)throw error('PAGE_JOB_START_UNCONFIRMED');
-    const rows=[...new Map((execution.tracker||data?.autoJobsTracker||[]).filter(x=>ids.has(x?.jobId)).map(x=>[x.jobId,x])).values()],done=rows.filter(x=>x.status==='done').length,processed=rows.filter(x=>finalResults.has(x.status)).length;
+    const rows=[...new Map((execution.tracker||[]).filter(x=>ids.has(x?.jobId)).map(x=>[x.jobId,x])).values()],done=rows.filter(x=>x.status==='done').length,processed=rows.filter(x=>finalResults.has(x.status)).length;
     if(execution.startedAt||execution.finishedAt)observed=true;
     if(!observed&&!execution.cancelled&&!q.waiting?.some(t=>t.id===execution.ticket&&t.type==='auto-jobs'))throw error('PAGE_JOB_START_UNCONFIRMED');
     const ownActive=q.running?.id===execution.ticket&&q.active==='auto-jobs';
