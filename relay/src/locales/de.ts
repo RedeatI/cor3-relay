@@ -6,6 +6,16 @@ import type { MessageId } from './en.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': 'Durchlauf gestartet um {time}',
+    'c3.job.currentElapsed': 'Aktueller Auftrag seit {time} · Laufzeit {elapsed}',
+    'popup.marketJobsCurrent': 'Aktuelle Aufträge',
+    'popup.marketJobsHistory': 'Auftragsverlauf',
+    'popup.marketJobsShowMore': 'Mehr anzeigen',
+    'popup.marketJobAvailable': 'Verfügbar',
+    'popup.marketJobTaken': 'Angenommen',
+    'popup.marketJobReady': 'Bereit zur Abgabe',
+    'popup.marketJobFailed': 'Fehlgeschlagen',
+    'popup.marketJobCompleted': 'Abgeschlossen',
     ...workflowMessages.de,
     ...expeditionFeedback.de,
     ...reviewCopy.de,
@@ -688,6 +698,7 @@ export const messages = {
     "c3.copy.some-equipment-required-by-this-preset-is-unavailable": "Einige Geräte, die von diesem Preset benötigt werden, sind nicht verfügbar",
     "c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed": "Einige Aufträge des vorherigen Durchlaufs sind noch unbestätigt",
     "c3.copy.some-results-are-unconfirmed-check-tasks-and-logs": "Einige Ergebnisse sind unbestätigt.",
+    "c3.copy.not-started": "Nicht gestartet",
     "c3.copy.start-unconfirmed": "Start unbestätigt",
     "c3.copy.starting-tasks": "Beginn der Aufgaben...",
     "c3.copy.startup-read-recovery": "Startseite lesen Wiederherstellung",

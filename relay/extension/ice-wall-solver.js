@@ -8,8 +8,8 @@
 //
 // Algorithm: fingerprint each triangle by its inner SVG shapes. Parse the target
 // preview to extract anchor fingerprint + 8 offset fingerprints. Scan the board
-// grid for positions where the pattern matches. Use a MutationObserver to wait
-// until exactly one candidate remains, then click it.
+// grid for positions where the pattern matches. Observe reveals until there is
+// a reliable match, then wait for the game's round counter to confirm it.
 
 (function () {
   const lifecycleTicket = document.currentScript?.dataset?.cor3LifecycleTicket;
@@ -333,28 +333,53 @@
 		return masterAllowed() && !window.__iceWallGameEnded && findIceWallApp() === app;
 	}
 
-	function isNewRound(previous, current) {
+	function isNewRound(previous, current, cells) {
 		if (!previous) return true;
 		if (current.completed <= previous.completed) return false;
-		// The counter may update before the next preview. If the same pattern
-		// is dealt again, accept it only after both puzzle surfaces are replaced.
-		return current.targetKey !== previous.targetKey ||
-			(current.preview !== previous.preview && current.board !== previous.board);
+		if (current.targetKey !== previous.targetKey ||
+			(current.preview !== previous.preview && current.board !== previous.board)) return true;
+
+		// The game can reuse both SVGs for a repeated target. Revealing more
+		// cells in the old board is not evidence of a new board. Require changed
+		// glyphs at previously revealed positions outside the submitted anchor.
+		let changed = 0;
+		for (const [key, cell] of previous.cells) {
+			if (cell.el === previous.submittedAnchor || !cell.fingerprint) continue;
+			const next = cells.get(key)?.fingerprint;
+			if (next && next !== cell.fingerprint && ++changed === 2) return true;
+		}
+		return false;
 	}
 
-	function matchRound(round, rejected) {
-		const cells = buildCellMap(round.board);
+	function matchRound(round, cells, rejected) {
 		const match = confidentCandidate(cells, round.pattern, rejected);
 		return match ? cells.get(match.col + ',' + match.row + ',up') : null;
 	}
 
+	function gameDeadline(app, fallbackMs) {
+		const fallback = Date.now() + fallbackMs;
+		let lastClock, deadline;
+		return () => {
+			const clock = app.querySelector('[data-sentry-element="TimerBoxesStyled"]')?.textContent;
+			if (clock !== lastClock) {
+				lastClock = clock;
+				const match = clock?.match(/^\s*(\d{1,2})\s*M\s*(\d{1,2})\s*S\s*$/i);
+				if (match && Number(match[2]) < 60) {
+					const remaining = (Number(match[1]) * 60 + Number(match[2])) * 1000;
+					// The loading view can show zero before the clock starts.
+					if (remaining > 0 || deadline !== undefined) deadline = Date.now() + remaining;
+				}
+			}
+			return deadline ?? fallback;
+		};
+	}
+
 	// No-match and temporarily empty views are ordinary during a reveal or
-	// round transition. Keep watching within the existing round budget.
-	function waitForUniqueCandidate(app, previous, rejected, timeout) {
+	// round transition. Keep watching within the displayed game time.
+	function waitForUniqueCandidate(app, previous, rejected, deadline) {
 		return new Promise(resolve => {
 			let lastRound = null;
 			let settled = false;
-			const deadline = Date.now() + timeout;
 			// Observer callbacks already batch DOM writes. A hidden Chrome tab can
 			// postpone even a 60 ms debounce until the next minute.
 			const observer = new MutationObserver(sample);
@@ -373,17 +398,18 @@
 				const counts = getRoundCounts(app);
 				if (counts && counts.completed === counts.total) return finish({ phase: 'complete' });
 
+				if (Date.now() >= deadline()) return finish({ phase: lastRound ? 'no-match' : 'target-unready' });
 				const round = readRound(app);
 				if (round && lastRound && round.completed > lastRound.completed) {
 					previous = lastRound; // A player may advance the round while we wait.
 					lastRound = null;
 				}
-				if (round && isNewRound(previous, round)) {
-					lastRound = round;
-					const anchor = matchRound(round, rejected);
-					if (anchor) return finish({ phase: 'match', round, anchor });
-				}
-				if (Date.now() >= deadline) finish({ phase: lastRound ? 'no-match' : 'target-unready' });
+				if (!round || (previous && round.completed <= previous.completed)) return;
+				const cells = buildCellMap(round.board);
+				if (!isNewRound(previous, round, cells)) return;
+				lastRound = { ...round, cells };
+				const anchor = matchRound(round, cells, rejected);
+				if (anchor) finish({ phase: 'match', round: lastRound, anchor });
 			}
 
 			const poll = setInterval(sample, 150);
@@ -408,7 +434,9 @@
 	}
 
 	function waitForRoundResult(app, round, priorNotices) {
-		const deadline = Date.now() + 4000;
+		// A response can arrive after a background tab is throttled. Keep the
+		// submission pending for the current game and never retransmit on silence.
+		const deadline = gameDeadline(app, 15000);
 		return new Promise(resolve => {
 			let settled = false;
 			const observer = new MutationObserver(sample);
@@ -429,7 +457,7 @@
 				if (window.__iceWallGameEnded) return finish('stopped');
 				if (counts?.completed === round.completed &&
 					[...mismatchNotices(app)].some(([line,count]) => count > (priorNotices.get(line) || 0))) return finish('rejected');
-				if (Date.now() >= deadline) finish('advance-unconfirmed');
+				if (Date.now() >= deadline()) finish('advance-unconfirmed');
 			}
 			observer.observe(app,{subtree:true,childList:true,characterData:true});
 			document.addEventListener('visibilitychange',sample);
@@ -440,11 +468,13 @@
 	// --- Solve one round and confirm the game's counter -----------------------
 
 	async function runIceWallRound(app, previous) {
-		let deadline = Date.now() + 45000;
+		const gameEndsAt = gameDeadline(app, 45000);
+		let retryEndsAt = Infinity;
+		const deadline = () => Math.min(gameEndsAt(), retryEndsAt);
 		const rejected = new Set();
 		let retryRound = null;
-		while (gameActive(app) && Date.now() < deadline) {
-			const result = await waitForUniqueCandidate(app, previous, rejected, deadline - Date.now());
+		while (gameActive(app) && Date.now() < deadline()) {
+			const result = await waitForUniqueCandidate(app, previous, rejected, deadline);
 			if (result.phase !== 'match')
 				return retryRound && result.phase === 'no-match' ? { phase: 'rejected' } : result;
 			if (!gameActive(app)) return { phase: 'stopped' };
@@ -460,17 +490,20 @@
 				if (getRoundCounts(app)?.completed > round.completed) previous = round;
 				continue;
 			}
-			const currentAnchor = matchRound(current, rejected);
-			if (current.board !== round.board || currentAnchor?.el !== anchor.el || !anchor.el.isConnected) continue;
+			if (current.board !== round.board || Date.now() >= deadline()) continue;
+			const cells = buildCellMap(current.board);
+			const currentAnchor = matchRound(current, cells, rejected);
+			if (currentAnchor?.el !== anchor.el || !anchor.el.isConnected) continue;
 
 			const notices = mismatchNotices(app);
+			const submitted = { ...current, cells, submittedAnchor: anchor.el };
 			clickAnchor(anchor);
-			const phase = await waitForRoundResult(app, round, notices);
+			const phase = await waitForRoundResult(app, submitted, notices);
 			// A missing reply does not prove the click was rejected.
-			if (phase !== 'rejected' || retryRound) return { phase, round };
+			if (phase !== 'rejected' || retryRound) return { phase, round: submitted };
 			rejected.add(anchor.col + ',' + anchor.row);
-			retryRound = round;
-			deadline = Math.min(deadline, Date.now() + 4000);
+			retryRound = submitted;
+			retryEndsAt = Date.now() + 4000;
 		}
 		return { phase: !gameActive(app) ? 'stopped' : retryRound ? 'rejected' : 'no-match' };
 	}

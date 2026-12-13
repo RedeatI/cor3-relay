@@ -6,6 +6,16 @@ import type { MessageId } from './en.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': 'Пакет запущен в {time}',
+    'c3.job.currentElapsed': 'Текущий контракт с {time} · Прошло {elapsed}',
+    'popup.marketJobsCurrent': 'Текущие контракты',
+    'popup.marketJobsHistory': 'История контрактов',
+    'popup.marketJobsShowMore': 'Показать ещё',
+    'popup.marketJobAvailable': 'Доступен',
+    'popup.marketJobTaken': 'Принят',
+    'popup.marketJobReady': 'Готов к сдаче',
+    'popup.marketJobFailed': 'Провален',
+    'popup.marketJobCompleted': 'Выполнен',
     ...workflowMessages.ru,
     ...expeditionFeedback.ru,
     ...reviewCopy.ru,
@@ -698,6 +708,7 @@ export const messages = {
     "c3.copy.some-equipment-required-by-this-preset-is-unavailable": "Некоторое оборудование, необходимое для этого предустановленного устройства, недоступно",
     "c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed": "Некоторые рабочие места в предыдущей партии не подтверждены.",
     "c3.copy.some-results-are-unconfirmed-check-tasks-and-logs": "Некоторые результаты неподтверждены. Проверка заданий и журналов.",
+    "c3.copy.not-started": "Не начато",
     "c3.copy.start-unconfirmed": "Запуск не подтверждён",
     "c3.copy.starting-tasks": "Запуск заданий…",
     "c3.copy.startup-read-recovery": "Восстановление начального чтения",

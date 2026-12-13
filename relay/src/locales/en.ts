@@ -9,6 +9,16 @@ import { popupEnglish } from './popup-pack.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': 'Batch started at {time}',
+    'c3.job.currentElapsed': 'Current job started at {time} · {elapsed} elapsed',
+    'popup.marketJobsCurrent': 'Current jobs',
+    'popup.marketJobsHistory': 'Job history',
+    'popup.marketJobsShowMore': 'Show more',
+    'popup.marketJobAvailable': 'Available',
+    'popup.marketJobTaken': 'Accepted',
+    'popup.marketJobReady': 'Ready to turn in',
+    'popup.marketJobFailed': 'Failed',
+    'popup.marketJobCompleted': 'Completed',
     ...workflowMessages.en,
     ...expeditionFeedback.en,
     ...reviewCopy.en,

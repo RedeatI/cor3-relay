@@ -6,6 +6,7 @@
  const clock=()=>root.performance?.now?.()??Date.now();
  const stableCheckMs=60000,unreadyCheckMs=15000,firstRetryMs=2000,maxRetryMs=30000;
  let documentId=null,last=null,hard=false,historyParked=false,observedIdentity=null,scanTimer=null,nextBindingRepair=0;
+ let desktop=null,resizeTimer=null,lastResizeAttempt=0;
  const bad=(code,count=0)=>({code,count});
  function inspect(){try{
   if(hard||historyParked)return bad('CENTER_IDENTITY_REVOKED');
@@ -24,6 +25,20 @@
   try{Promise.resolve(api.runtime.sendMessage({type:'cor3-center-revoked',documentId:old})).catch(()=>{})}catch{}
  }
  function refresh(){const current=inspect();if(current.code){invalidate(current.code);return current;}if(last&&(last.account!==current.account||last.url!==current.url))invalidate();if(!documentId){documentId=nonce();schedule();}last=current;return {...current,documentId};}
+ function recoverCompactWindow(current){
+  if(current.code!=='CENTER_IDENTITY_SELECTOR_MISSING'||!desktop||
+     desktop.url!==root.location.href||root.innerWidth>=1200||!(root.outerWidth>0&&root.outerWidth<1280)||
+     !root.document.getElementById?.('app')||!root.Cor3PageLifetime||
+     root.Cor3PageLifetime.timedWindows().length||
+     root.document.querySelector?.('dialog[open],[role="timer"],[aria-modal="true"]')||
+     lastResizeAttempt&&clock()-lastResizeAttempt<15000)return;
+  lastResizeAttempt=clock()||1;
+  const {availWidth,availHeight}=root.screen||{};
+  const width=Math.max(1600,Math.min(desktop.width,availWidth||desktop.width));
+  const height=Math.max(1000,Math.min(desktop.height,availHeight||desktop.height));
+  try{Promise.resolve(api.runtime.sendMessage({type:'cor3-center-compact-window',documentId:desktop.documentId,
+   width:Math.round(width),height:Math.round(height)})).catch(()=>{})}catch{}
+ }
  let announced=null, announcementFlight=false, nextAttempt=0, retryMs=firstRetryMs, noticeSequence=0, reconnectRequested=false,cancelAnnouncement=null;
  let connection={code:'CENTER_ACCOUNT_NOT_READY'};
  function resetRetry(){nextAttempt=0;retryMs=firstRetryMs;}
@@ -47,12 +62,22 @@
   Promise.race([request,timeout]).then(result=>{
    if(sequence!==noticeSequence||hard||historyParked)return;
    connection={code:result?.ok?'CENTER_CONNECTED':result?.code||'CENTER_RECEIVER_UNAVAILABLE'};
-   if(result?.ok){announced=id;resetRetry();}else retry();
+   if(result?.ok){announced=id;resetRetry();rememberDesktop(current);}else retry();
   },()=>{
    if(sequence===noticeSequence&&!hard&&!historyParked){connection={code:'CENTER_RECEIVER_UNAVAILABLE'};retry();}
   }).finally(()=>{clearTimeout(deadline);announcementFlight=false;cancelAnnouncement=null;if(reconnectRequested&&!hard&&!historyParked){reconnectRequested=false;announced=null;resetRetry();check();}else schedule();});
  }
- function check(){if(!hard&&!historyParked){announce(refresh());schedule();}}
+ function rememberDesktop(current){
+  if(current.documentId!==announced||!(root.innerWidth>=1440)||!(root.outerWidth>=1440&&root.outerWidth<=8192)||
+     !(root.outerHeight>=600&&root.outerHeight<=8192))return;
+  desktop={documentId:current.documentId,url:current.url,width:root.outerWidth,height:root.outerHeight};
+  lastResizeAttempt=0;
+ }
+ function check(){if(!hard&&!historyParked){const current=refresh();rememberDesktop(current);recoverCompactWindow(current);announce(current);schedule();}}
+ function resize(){
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{resizeTimer=null;check();},450);
+ }
  function reconnect(){announced=null;resetRetry();if(announcementFlight)reconnectRequested=true;else check();}
  // The worker may have lost a binding that this document previously announced.
  function recheckBinding(expectedDocument){
@@ -64,11 +89,11 @@
   reconnect();
  }
  function visible(){if(!root.document.hidden)check();}
- function revoke(){if(hard)return;hard=true;invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();root.document.removeEventListener?.('visibilitychange',visible);}
+ function revoke(){if(hard)return;hard=true;desktop=null;clearTimeout(resizeTimer);invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();root.document.removeEventListener?.('visibilitychange',visible);root.removeEventListener?.('resize',resize);}
  function hide(event){
   if(event?.isTrusted===false||hard)return;
   if(event?.persisted!==true){revoke();return;}
-  historyParked=true;reconnectRequested=false;
+  historyParked=true;reconnectRequested=false;desktop=null;clearTimeout(resizeTimer);
   invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();
  }
  function show(event){
@@ -99,7 +124,7 @@
  });
  api.runtime.onMessage.addListener(listener);root.addEventListener('pagehide',hide);
  for(const e of ['popstate','hashchange'])root.addEventListener(e,revoke,{once:true});
- root.addEventListener('focus',check);root.addEventListener('pageshow',show);root.document.addEventListener?.('visibilitychange',visible);
+ root.addEventListener('focus',check);root.addEventListener('resize',resize);root.addEventListener('pageshow',show);root.document.addEventListener?.('visibilitychange',visible);
  root.Cor3CenterIdentity=Object.freeze({recheckBinding,status:()=>({...connection}),snapshot(){const current=refresh();return current.code?null:Object.freeze({accountId:current.account,documentId:current.documentId,url:current.url});}});
  check();
 })(globalThis);

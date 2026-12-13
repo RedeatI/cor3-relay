@@ -316,3 +316,13 @@ test('a mercenary launch success packet requires a real expedition object',()=>{
         data:{id:'expedition',status:'PREPARING'}});
     assert.deepEqual(messages.map(({type})=>type),['COR3_WS_EXPEDITION_LAUNCHED','COR3_WS_DECISIONS','COR3_WS_EXPEDITIONS']);
 });
+
+test('RUNNING observation with the nested mercenary and goalConfigId must match the complete destination',async()=>{
+ const f=outcomeHarness();
+ const {locationConfigId,zoneConfigId,goalId,mercenaryId}=f.config;
+ const row={id:'flight',status:'RUNNING',mercenary:{id:mercenaryId},locationConfigId,zoneConfigId,goalConfigId:goalId};
+ await f.observation([{...row,goalId:'other'},{...row,mercenaryId:'other'},{...row,goalConfigId:'wrong'}]);
+ assert.deepEqual(f.finished,[]);
+ await f.observation([row]);
+ assert.deepEqual(f.finished,[['auto-send','ticket']]);
+});

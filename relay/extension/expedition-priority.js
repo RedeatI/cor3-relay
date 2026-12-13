@@ -252,6 +252,24 @@
     const candidate = buildDroneCandidate(chosen.mission, chosen.loc);
     return preferred ? { ...candidate, selectionGoal: p.goal } : candidate;
   }
+  function droneChargeTarget(options, rawPriority) {
+    const p = normalizeDronePriority(rawPriority);
+    const current = goals.amount(options?.battery?.current), max = goals.amount(options?.battery?.max);
+    if (current === null || max === null || current >= max || !Array.isArray(options?.locations)) return null;
+    const pinned = !p.autoChooseLocation && p.locationConfigId;
+    let minimum = Infinity;
+    for (const loc of options.locations) {
+      if (typeof loc?.id !== "string" || !loc.id || (pinned && loc.id !== pinned) || !Array.isArray(loc.missions)) continue;
+      for (const m of loc.missions) {
+        if (typeof m?.id !== "string" || !m.id || (pinned && p.missionId && m.id !== p.missionId)) continue;
+        const cost = goals.amount(m.batteryCost);
+        if (pinned) return cost !== null && cost > current && cost <= max ? cost : null;
+        if (cost !== null) minimum = Math.min(minimum, cost);
+        if (minimum <= current) return null;
+      }
+    }
+    return minimum <= max ? minimum : null;
+  }
   function shouldWaitForFullCharge(battery, rawPriority) {
     const p = normalizeDronePriority(rawPriority);
     if (!p.fullChargeOnly) return false;
@@ -290,5 +308,5 @@
     const p = normalizeMercPriority(raw);
     return !!(p.locationConfigId || p.mercenaryId || p.ignoreEliteMerc || p.smartBudgetEnabled || p.applyMercCostLimiter || p.pauseBelowCredits || p.goal !== "default");
   }
-  globalThis.Cor3ExpeditionPriority = Object.freeze({normalizeMercPriority, normalizeDronePriority, normalizeDecisionPriority, selectExpeditionLocation, selectMercenary, pickDroneMission, shouldWaitForFullCharge, droneNeedsRepair, resolveDecisionOverrides, shouldPauseForCredits, mercLaunchBudget, hasDispatchConstraints});
+  globalThis.Cor3ExpeditionPriority = Object.freeze({normalizeMercPriority, normalizeDronePriority, normalizeDecisionPriority, selectExpeditionLocation, selectMercenary, pickDroneMission, droneChargeTarget, shouldWaitForFullCharge, droneNeedsRepair, resolveDecisionOverrides, shouldPauseForCredits, mercLaunchBudget, hasDispatchConstraints});
 })();

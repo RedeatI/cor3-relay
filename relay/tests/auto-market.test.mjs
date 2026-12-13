@@ -18,6 +18,17 @@ test('explicit off and legacy continuous loop retain preferences and cannot admi
 test('a timed minigame postpones claiming and resumes; an ongoing expedition itself does not block',async()=>{const f=fixture();f.pool();f.busy(true);await f.run();assert.equal(f.calls.length,0);assert.equal(f.data.autoMarketJobsSeenV1,undefined);assert.equal(f.state().phase,'waiting');f.busy(false);f.data.expeditionsData=[{status:'IN_PROGRESS'}];await f.run();assert.equal(f.calls.length,1);});
 test('an active round or expired endpoint waits without interruption',async()=>{for(const mode of ['active','lease']){const f=fixture();f.pool();if(mode==='active')f.batch({phase:'running'});else f.queue({...f.scope(),blocked:'lease-expired',active:'auto-send'});await f.run();assert.equal(f.calls.length,0);assert.equal(f.data.autoMarketJobsSeenV1,undefined);}});
 test('a previously unconfirmed outcome pauses future automation for review',async()=>{const f=fixture();f.pool();f.batch({phase:'unconfirmed'});await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'review');});
+test('later verified market data can recover a manual read failure with no dispatch',async()=>{
+ const f=fixture();
+ f.pool();
+ f.batch({phase:'blocked',source:'manual',code:'PAGE_JOB_REFRESH_UNCONFIRMED',noDispatch:true,finishedAt:12000});
+ await f.run();
+ assert.equal(f.calls.length,0);
+ f.now(13000);
+ f.pool();
+ await f.run();
+ assert.equal(f.calls.length,1);
+});
 test('watchdog recovery releases a later independent pool only after the endpoint exits',async()=>{
  const f=fixture();
  f.pool('home',['unconfirmed']);
@@ -35,6 +46,30 @@ test('watchdog recovery releases a later independent pool only after the endpoin
 });
 test('terminal failures and skipped tasks are not automatically retried from the same refreshed pool',async()=>{const f=fixture();f.pool('home',['failed','skipped','done','new']);f.data.autoJobsTracker=[{jobId:'failed',status:'failed'},{jobId:'skipped',status:'skipped'}];f.data.autoJobsCompletedResults=[{jobId:'done',status:'done'}];await f.run();assert.deepEqual(Array.from(f.calls[0].fresh.jobIds),['new']);});
 test('empty or all-disabled pools are claimed once without an empty job start',async()=>{const f=fixture();f.pool();f.data.autoFinishAllJobTypes=[];await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'empty');await f.run();assert.equal(f.state().phase,'idle');});
+test('six verified reopened offers dispatch once when a completed manual batch and unrelated operation clear', async()=>{
+ const f=fixture(),ids=Array.from({length:6},(_,i)=>'open-'+i);
+ f.pool('dark',ids);
+ f.batch({phase:'complete',source:'manual',total:0});
+ f.queue({...f.scope(),active:'other-operation',queued:[]});
+ f.data.autoJobsUnconfirmedIds=ids;
+ f.data.autoMarketJobsSeenV1={dark:{reset:'reset-1',ids,at:9000}};
+ await f.run();
+ assert.equal(f.state().owner,'other-operation');
+ assert.equal(f.calls.length,0);
+ f.queue({...f.scope(),active:null,queued:[]});
+ await f.run();
+ assert.equal(f.calls.length,0);
+ // A later complete market write removed the confirmed-open hold and coverage.
+ f.data.autoJobsUnconfirmedIds=[];
+ f.data.autoMarketJobsSeenV1.dark={reset:'reset-1',ids:[],at:9000};
+ f.now(11000);f.pool('dark',ids);
+ await f.run();
+ assert.equal(f.calls.length,1);
+ assert.deepEqual(f.calls[0].fresh.jobIds,ids);
+ f.batch({phase:'complete',source:'auto-market'});
+ await f.run();
+ assert.equal(f.calls.length,1);
+});
 test('scope change during a read prevents even the claim write',async()=>{const f=fixture();f.pool();f.readHook(()=>f.change());await f.run();assert.equal(f.calls.length,0);assert.equal(f.data.autoMarketJobsSeenV1,undefined);});
 test('claim write failure prevents admission',async()=>{const f=fixture();f.pool();f.claimFail();await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'review');});
 test('unknown admission keeps the durable claim and cannot replay after reload',async()=>{const f=fixture();f.pool();f.beginFail('PAGE_ACTION_TIMEOUT');await f.run();assert.ok(f.data.autoMarketJobsSeenV1.home);assert.equal(f.state().phase,'review');f.beginFail(null);f.reload();await f.run();assert.equal(f.calls.length,0);});
@@ -154,4 +189,22 @@ test('pre-admission read recovery leaves a superseding coverage record untouched
  f.data.autoMarketJobsSeenV1.home=later;
  f.now(15000);await f.run();assert.equal(f.calls.length,0);assert.equal(f.state().phase,'idle');
  assert.deepEqual(f.data.autoMarketJobsSeenV1.home,later);
+});
+
+
+test('new offers do not resubmit a sibling with a lost admission receipt, or historical rows',async()=>{
+ const f=fixture();f.pool('home',['lost']);f.beginFail('PAGE_ACTION_TIMEOUT');await f.run();
+ f.beginFail(null);f.reload();f.pool('home',['lost','new']);
+ f.data.marketData.recentJobs=Array.from({length:86},(_,i)=>({id:'old-'+i,status:'FAILED',name:'File Decryption'}));
+ await f.run();assert.deepEqual(Array.from(f.calls[0].fresh.jobIds),['new']);
+ assert.deepEqual(f.data.autoMarketJobsSeenV1.home.ids.sort(),['lost','new']);
+ f.batch(null);f.data.marketData.recentJobs.push({id:'another',status:'FAILED'});await f.run();assert.equal(f.calls.length,1);
+});
+test('held accepted job becoming claimable is admitted once without replaying the open offer',async()=>{
+ const f=fixture();f.pool('home',['held','peer']);await f.run();
+ f.data.autoJobsUnconfirmedIds=['held'];f.reload();
+ f.data.marketData.recentJobs=[{id:'held',name:'File Decryption',status:'TAKEN',canComplete:true}];
+ await f.run();assert.equal(f.calls.length,2);assert.deepEqual(f.calls[1].fresh.jobIds,['held']);
+ assert.deepEqual(f.calls[1].fresh.claimOnlyIds,['held']);
+ f.reload();await f.run();assert.equal(f.calls.length,2);
 });

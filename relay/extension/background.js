@@ -647,41 +647,17 @@
     }
     const jobs = [];
     const skippedMaintenance = [];
-    const seenTakenIds = /* @__PURE__ */ new Set();
+    const seenJobIds = new Set();
     for (const marketKey of ["dark", "home", "soyuz", "usol"]) {
       const md = marketKey === "home" ? marketData : marketKey === "dark" ? darkMarketData : marketKey === "usol" ? usolMarketData : soyuzMarketData;
       if (!md) continue;
-      const openJobs = (md.jobs || []).filter((j) => !j.isCompleted && !j.isExpired && allowedJobTypes.has(j.name) && !isJobBuggedBg(j) && !skipIds.has(j.id));
-      const takenJobs = (md.recentJobs || []).filter((j) => j.status === "TAKEN" && SUPPORTED_JOB_TYPES_BG.includes(j.name) && !isJobBuggedBg(j) && !skipIds.has(j.id));
-      for (const job of openJobs) {
-        const serverName = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].serverName : "None";
-        const serverId = getServerId(job);
-        const blocker = getPathBlocker(serverName);
-        if (blocker.blocked) {
-          skippedMaintenance.push({ serverName, serverId, blockerName: blocker.blockerName, blockerId: blocker.blockerId, maintenanceEndsAt: blocker.maintenanceEndsAt });
-          continue;
-        }
-        jobs.push({
-          jobId: job.id,
-          name: job.name,
-          type: job.name,
-          serverName,
-          serverId,
-          marketId: MARKET_IDS[marketKey],
-          marketKey,
-          rewardCredits: job.rewardCredits,
-          rewardReputation: job.rewardReputation,
-          deposit: job.deposit || 0,
-          conditions: job.conditions ? job.conditions.items || job.conditions : [],
-          alreadyTaken: false,
-          canComplete: false,
-          status: "pending"
-        });
-      }
-      for (const job of takenJobs) {
-        if (seenTakenIds.has(job.id)) continue;
-        seenTakenIds.add(job.id);
-        const trueMarketKey = resolveRecentJobMarketBg(job, marketKey, marketData, darkMarketData, soyuzMarketData, usolMarketData);
+      const rows = globalThis.Cor3JobBatchFactory.marketJobRows(md, now, MARKET_IDS[marketKey]).current;
+      for (const {job, status} of rows) {
+        const alreadyTaken = status !== "available";
+        if (alreadyTaken ? !SUPPORTED_JOB_TYPES_BG.includes(job.name) : !allowedJobTypes.has(job.name)) continue;
+        if (isJobBuggedBg(job) || skipIds.has(job.id) || seenJobIds.has(job.id)) continue;
+        seenJobIds.add(job.id);
+        const trueMarketKey = alreadyTaken ? resolveRecentJobMarketBg(job, marketKey, marketData, darkMarketData, soyuzMarketData, usolMarketData) : marketKey;
         const serverName = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].serverName : "None";
         const serverId = getServerId(job);
         const blocker = getPathBlocker(serverName);
@@ -701,8 +677,8 @@
           rewardReputation: job.rewardReputation,
           deposit: job.deposit || 0,
           conditions: job.conditions ? job.conditions.items || job.conditions : [],
-          alreadyTaken: true,
-          canComplete: !!job.canComplete,
+          alreadyTaken,
+          canComplete: status === "ready",
           status: "pending"
         });
       }
@@ -934,12 +910,12 @@
       const seenUnfilteredIds = /* @__PURE__ */ new Set();
       for (const md of [marketData, darkMarketData, soyuzMarketData, usolMarketData]) {
         if (!md) continue;
-        const open = (md.jobs || []).filter((j) => !j.isCompleted && !j.isExpired && allowedJobTypes.has(j.name));
-        const taken = (md.recentJobs || []).filter((j) => j.status === "TAKEN" && SUPPORTED_JOB_TYPES_BG.includes(j.name) && !seenUnfilteredIds.has(j.id));
-        allUnfiltered.push(...open);
-        for (const j of taken) {
-          seenUnfilteredIds.add(j.id);
-          allUnfiltered.push(j);
+        const rows = globalThis.Cor3JobBatchFactory.marketJobRows(md).current;
+        for (const {job, status} of rows) {
+          if (seenUnfilteredIds.has(job.id)) continue;
+          if (status === "available" ? !allowedJobTypes.has(job.name) : !SUPPORTED_JOB_TYPES_BG.includes(job.name)) continue;
+          seenUnfilteredIds.add(job.id);
+          allUnfiltered.push(job);
         }
       }
       if (allUnfiltered.length > 0) {

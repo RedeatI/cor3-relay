@@ -301,13 +301,17 @@ test('C3 clears old expedition routes and notices only when the original account
   syncJobTypes(){},enabled(){},invalidatePresetPreview(){},resetPresets(){},showQueue(){},
   renderEquipment(){},renderSystemUsage(){},queueText(){},jobStatusText(){}
  });
- vm.runInContext(text.slice(text.indexOf(' function showReadError('),text.indexOf(' const canReadPanel=')),context);
+ vm.runInContext(text.slice(text.indexOf(' const jobClockFormats'),text.indexOf(' function renderResultTitle('))+
+  text.slice(text.indexOf(' function showReadError('),text.indexOf(' const canReadPanel=')),context);
  for(const id of ['droneLocation','droneMission']){
   el(id).value='last-route';
   el(id).items=[{name:'Previous route'}];
  }
  el('expeditionMailNotice').textContent='Previous reward notice';
+ el('jobCurrentTime').textContent='Old job clock';
  context.showReadError({code:'PAGE_RECHECKING'});
+ assert.equal(el('jobTiming').hidden,true);
+ assert.equal(el('jobCurrentTime').textContent,'');
  assert.equal(el('droneMission').value,'last-route');
  assert.equal(el('expeditionMailNotice').textContent,'Previous reward notice');
  assert.equal(context.savedExpeditionDrafts.drone.droneMission,'last-mission');

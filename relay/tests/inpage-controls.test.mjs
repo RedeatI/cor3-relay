@@ -38,6 +38,8 @@ test('dispatch evidence distinguishes scoped receipts, recent game reads and ena
  assert.equal(view.dispatch.drone.flight,false);
  assert.equal(view.dispatch.drone.charging.current,15);
  assert.equal(view.dispatch.mercFlight,true);
+ f.data.expeditionsData=[{id:'current',status:'RUNNING'}];
+ assert.equal((await f.client.read()).dispatch.mercFlight,true);
  f.data.droneWarning.documentId='doc-one';
  f.data.droneOptionsReadError={documentId:'doc-one',at:10000,code:'RATE_LIMIT'};
  view=await f.client.read();
@@ -229,6 +231,28 @@ test('a missing current queue cannot make saved execution history live or confir
  assert.equal(view.jobs.executor,'unverified');
  assert.equal(view.jobs.batch,null);
  assert.equal(view.queue,null);
+});
+test('C3 shows the actual start and a local elapsed clock only for a current job',()=>{
+ const ui=src('inpage-controls.js'),nodes=new Map();
+ const el=id=>nodes.get(id)||nodes.set(id,{}).get(id);
+ const write=(node,value)=>node.textContent=value;
+ const c=vm.createContext({el,setText:write,setLocalized:(node,render)=>write(node,render()),
+  date:at=>new Date(at).toISOString(),formatTag:()=> 'zh-CN'});
+ vm.runInContext(c3CopySource+ui.slice(ui.indexOf(' const jobClockFormats'),ui.indexOf(' function renderResultTitle(')),c);
+ const batchStartedAt=Date.parse('2026-12-08T14:14:00Z'),currentStartedAt=batchStartedAt+12000;
+ c.renderJobTiming({phase:'refreshing',startedAt:batchStartedAt},currentStartedAt);
+ assert.equal(el('jobTiming').hidden,true);
+ const running={phase:'running',batchStartedAt,currentStartedAt};
+ c.renderJobTiming(running,currentStartedAt+65000);
+ assert.equal(el('jobBatchTime').textContent,'本轮开始 22:14:00');
+ assert.equal(el('jobCurrentTime').textContent,'当前委托 22:14:12 开始 · 已运行 01:05');
+ c.renderJobTiming(running,currentStartedAt+72000);
+ assert.match(el('jobCurrentTime').textContent,/01:12$/);
+ c.renderJobTiming({...running,phase:'complete'},currentStartedAt+72000);
+ assert.equal(el('jobBatchTime').hidden,false);
+ assert.equal(el('jobCurrentTime').hidden,true);
+ c.renderJobTiming(null);
+ assert.equal(el('jobTiming').hidden,true);
 });
 test('panel distinguishes idle, queued, unavailable and an overdue expedition read',()=>{
  const ui=src('inpage-controls.js');
@@ -763,4 +787,25 @@ test('C3 keep rules persist to the current account after validation and leave sa
  f.changeScope();
  await assert.rejects(()=>f.client.saveRewardKeepRules('',scope),/PAGE_CHANGED/);
  assert.equal(f.writes.length,1);
+});
+
+
+test('drone charging evidence tracks the actual selected cost and never treats missing offers as zero',async()=>{
+ const f=fixture();
+ for(const script of ['expedition-goals.js','expedition-priority.js'])vm.runInContext(src(script),f.c);
+ f.data.autoDrone={enabled:true,fullChargeOnly:false,goal:'sprint',autoChooseLocation:true};
+ f.data.droneDataUpdatedAt=9000;
+ const d=f.data.droneData;
+ d.battery={current:24,max:100};
+ d.locations=[{id:'near',missions:[{id:'one',batteryCost:30},{id:'two',batteryCost:'60'}]},
+  {id:'far',missions:[{id:'three',batteryCost:50},null]}];
+ const target=async()=>(await f.client.read()).dispatch.drone.charging?.target;
+ assert.equal(await target(),30);
+ d.battery.current=30;assert.equal(await target(),undefined);
+ Object.assign(f.data.autoDrone,{autoChooseLocation:false,locationConfigId:'near',missionId:'two'});
+ assert.equal(await target(),60);
+ d.locations[0].missions[1].batteryCost=null;assert.equal(await target(),undefined);
+ f.data.autoDrone.missionId='missing';assert.equal(await target(),undefined);
+ f.data.autoDrone.fullChargeOnly=true;assert.equal((await f.client.read()).dispatch.drone.charging.max,100);
+ f.data.droneDataUpdatedAt=0;assert.equal(await target(),undefined);
 });

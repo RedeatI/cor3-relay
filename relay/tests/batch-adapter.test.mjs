@@ -145,3 +145,22 @@ test('cancelling a refresh removes its listener and late completion cannot relea
  assert.equal(listeners.size,0);
  assert.equal(f.network.current(),null);
 });
+
+test('a recovered stop requests a delayed recheck only after its own finish receipt, never for a manual stop',async()=>{
+ for(const manual of [true,false]){
+  const f=fixture(),checks=[];
+  f.c.Cor3Automation.snapshot=()=>({generation:5});
+  f.c.recheckInterruptedMarketJobs=(gen,scope,at)=>checks.push([gen,scope.documentId,at]);
+  const broker=f.c.Cor3CenterStore.marketJobRun;
+  f.c.Cor3CenterStore.marketJobRun=async x=>x.action==='finish'?{finished:true,recheckAt:70000}:broker(x);
+  await f.dispatch({action:'startAutoJobs',jobs:[{jobId:'one'},{jobId:'two'}]});
+  await flush();
+  const ticket=f.network.snapshot().running.id;
+  f.clock(300001);f.network.pump();await f.c.recoverExpiredJobBatch();
+  if(manual)await f.dispatch({action:'stopAutoJobs'});
+  const done=runTicket=>f.c.engineDone({origin:'https://cor3.gg',data:{type:'COR3_AUTOJOB_DONE',runTicket}});
+  done('wrong');await flush();assert.deepEqual(checks,[]);
+  done(ticket);await flush();
+  assert.deepEqual(checks,manual?[]:[[5,f.scope.documentId,70000]]);
+ }
+});

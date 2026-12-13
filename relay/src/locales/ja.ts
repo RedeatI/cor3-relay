@@ -6,6 +6,16 @@ import type { MessageId } from './en.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': 'バッチ開始 {time}',
+    'c3.job.currentElapsed': '現在の依頼は {time} に開始 · 経過 {elapsed}',
+    'popup.marketJobsCurrent': '現在の依頼',
+    'popup.marketJobsHistory': '依頼履歴',
+    'popup.marketJobsShowMore': 'さらに表示',
+    'popup.marketJobAvailable': '受注可能',
+    'popup.marketJobTaken': '受注済み',
+    'popup.marketJobReady': '報告可能',
+    'popup.marketJobFailed': '失敗',
+    'popup.marketJobCompleted': '完了',
     ...workflowMessages.ja,
     ...expeditionFeedback.ja,
     ...reviewCopy.ja,
@@ -683,6 +693,7 @@ export const messages = {
     "c3.copy.some-equipment-required-by-this-preset-is-unavailable": "このプリセットで必要な機器は利用できません。",
     "c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed": "前のバッチのいくつかのジョブは未確認です",
     "c3.copy.some-results-are-unconfirmed-check-tasks-and-logs": "いくつかの結果は未確認です。タスクとログをチェックします。",
+    "c3.copy.not-started": "未開始",
     "c3.copy.start-unconfirmed": "開始未確認",
     "c3.copy.starting-tasks": "タスクの開始...",
     "c3.copy.startup-read-recovery": "起動時の読み込みを復旧",

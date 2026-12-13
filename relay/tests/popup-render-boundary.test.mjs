@@ -111,8 +111,8 @@ test('already rendered empty market hints follow the game locale on the same DOM
     assert.deepEqual(banner.children, [empty, newline, hint]);
 });
 
-function popupFixture(data, render, locale = 'en-GB') {
-    const node = { querySelector: () => null, querySelectorAll: () => [], classList: { add() {} }, addEventListener() {}, focus() {} };
+function popupFixture(data, render, locale = 'en-GB', lookup = () => null) {
+    const node = { querySelector: lookup, querySelectorAll: () => [], classList: { add() {} }, addEventListener() {}, focus() {} };
     const context = vm.createContext({
         ...popupLanguageFixture(),
         popupLocaleTag: () => locale,
@@ -124,6 +124,7 @@ function popupFixture(data, render, locale = 'en-GB') {
         document: { getElementById: id => id.startsWith('cleanup') ? null : node },
     });
     vm.runInContext(read('loadout-details.js'), context);
+    vm.runInContext(read('job-batch.js'), context);
     vm.runInContext(
         source(popup, '  function _clearEl(', '  function _setTrustedMarkup(')
             + 'function _setTrustedMarkup(store, markup) { store.markup = markup; }'
@@ -132,6 +133,9 @@ function popupFixture(data, render, locale = 'en-GB') {
     );
     return node.markup;
 }
+
+const renderMarketFixture = source(popup, '  function marketJobRows(', '  function renderMarket(')
+    + '\nrenderMarketInto(node, data, "Market-1", "home");';
 
 test('market item details encode cached text and restrict image sources', () => {
     const render = source(popup, '  function showMarketInfoPopup(', '  function renderMarketInto(')
@@ -156,17 +160,77 @@ test('market rows encode reserved category data, item IDs and cached job names',
         market: {},
         lots: [{ category: '__proto__', id: 'lot "1"', details: { name: 'Tools <A> & spare' } }],
         jobs: [{ name: 'Inspection <A>', relatedServers: [{ serverName: "Team's locker" }] }],
-    }, source(popup, '  function renderMarketInto(', '  function renderMarket(')
-        + '\nrenderMarketInto(node, data, "Market-1", "home");');
+    }, renderMarketFixture);
     assert.ok(markup.includes('home_mitem_lot &quot;1&quot;'));
     assert.ok(markup.includes('Tools &lt;A&gt; &amp; spare'));
     assert.ok(markup.includes('Inspection &lt;A&gt;'));
     assert.ok(markup.includes('Team&#39;s locker'));
 });
 
+test('market popup separates a large job history and loads it only when opened', () => {
+    const rows = {};
+    const more = { hidden: true, addEventListener(type, listener) { this[type] = listener; } };
+    const history = {
+        open: false,
+        querySelector: selector => selector === '.market-job-history-rows' ? rows : more,
+        addEventListener(type, listener) { this[type] = listener; },
+    };
+    let lookupCount = 0;
+    const data = {
+        market: { id: 'core' },
+        jobs: [{ id: 'open', name: 'File Decryption' }, { id: 'accepted', name: 'File Decryption' }],
+        recentJobs: [
+            { id: 'accepted', name: 'File Decryption', status: 'TAKEN' },
+            { id: 'ready', name: 'File Decryption', status: 'TAKEN', canComplete: true, expiresAt: '2000-01-01' },
+            ...Array.from({ length: 82 }, (_, id) => ({ id: 'history-' + id, name: 'Old decryption', status: 'FAILED' })),
+        ],
+    };
+    const markup = popupFixture(data, renderMarketFixture, 'en-GB', selector =>
+        selector === '.market-job-history' && ++lookupCount > 1 ? history : null);
+    assert.match(markup, /Current jobs<\/span> \(3\)/);
+    assert.match(markup, /Job history<\/span> \(82\)/);
+    assert.match(markup, />Accepted</);
+    assert.match(markup, />Ready to turn in</);
+    assert.equal((markup.match(/>File Decryption</g) || []).length, 3);
+    assert.doesNotMatch(markup, /Old decryption|IN PROGRESS/);
+    assert.equal(rows.markup, undefined);
+
+    history.open = true;
+    history.toggle();
+    assert.equal((rows.markup.match(/>Old decryption</g) || []).length, 15);
+    assert.equal(more.hidden, false);
+    for (let i = 0; i < 5; i++) more.click();
+    assert.equal((rows.markup.match(/>Old decryption</g) || []).length, 82);
+    assert.equal(more.hidden, true);
+});
+
+test('market jobs honor explicit outcomes, deadlines and market identity without editing the cached rows', () => {
+    const context = vm.createContext({});
+    vm.runInContext(read('job-batch.js'), context);
+    vm.runInContext(source(popup, '  function marketJobRows(', '  function marketJobTable('), context);
+    const data = {
+        market: { id: 'core' },
+        jobs: [
+            { id: 'old-copy' }, { id: 'finished', isCompleted: true },
+            { id: 'valid', deadline: '2026-12-09' }, { id: 'valid' },
+        ],
+        recentJobs: [
+            { id: 'old-copy', status: 'FAILED' },
+            { id: 'expired', status: 'TAKEN', expiresAt: '2026-12-07' },
+            { id: 'foreign', marketId: 'other', status: 'TAKEN' },
+        ],
+    };
+    const before = JSON.stringify(data);
+    const { current, history } = context.marketJobRows(data, Date.parse('2026-12-08'));
+    assert.deepEqual(Array.from(current, row => [row.job.id, row.status]), [['valid', 'available']]);
+    assert.deepEqual(Array.from(history, row => [row.job.id, row.status]), [
+        ['old-copy', 'failed'], ['expired', 'expired'], ['finished', 'completed'],
+    ]);
+    assert.equal(JSON.stringify(data), before);
+});
+
 test('market currencies use the game locale instead of the browser default', () => {
-    const render = source(popup, '  function renderMarketInto(', '  function renderMarket(')
-        + '\nrenderMarketInto(node, data, "Market-1", "home");';
+    const render = renderMarketFixture;
     const data = { market: {}, userCredits: 1234567, reputation: {
         level: 3, progress: 4999, requiredReputation: 5000, isLevelLocked: true, isMaxLevel: false,
     } };

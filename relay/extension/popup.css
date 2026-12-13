@@ -1086,6 +1086,42 @@
             display: block;
             margin-bottom: 6px;
         }
+        .market-job-current > summary,
+        .market-job-history > summary {
+            cursor: pointer;
+            font-size: 12px;
+            padding: 6px 0;
+        }
+        .market-job-current > summary { color: var(--accent-yellow); }
+        .market-job-history > summary { color: var(--text-muted); }
+        .market-job-table {
+            border-collapse: collapse;
+            color: var(--text-secondary);
+            font-size: 10px;
+            margin-bottom: 4px;
+            width: 100%;
+        }
+        .market-job-table th,
+        .market-job-table td {
+            border-bottom: 1px solid var(--border);
+            overflow-wrap: anywhere;
+            padding: 4px;
+            text-align: left;
+        }
+        .market-job-table th,
+        .market-job-table td:nth-child(2) { color: var(--text-muted); }
+        .market-job-table th:last-child,
+        .market-job-table td:last-child { text-align: right; }
+        .market-job-more {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            color: var(--accent-cyan);
+            cursor: pointer;
+            font: inherit;
+            margin: 4px 0;
+            padding: 4px 8px;
+        }
         .detail-row {
             font-size: 11px;
             color: var(--text-muted);

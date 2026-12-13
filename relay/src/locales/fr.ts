@@ -6,6 +6,16 @@ import type { MessageId } from './en.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': 'Lot démarré à {time}',
+    'c3.job.currentElapsed': 'Contrat en cours depuis {time} · Durée {elapsed}',
+    'popup.marketJobsCurrent': 'Contrats en cours',
+    'popup.marketJobsHistory': 'Historique des contrats',
+    'popup.marketJobsShowMore': 'Afficher plus',
+    'popup.marketJobAvailable': 'Disponible',
+    'popup.marketJobTaken': 'Accepté',
+    'popup.marketJobReady': 'Prêt à remettre',
+    'popup.marketJobFailed': 'Échec',
+    'popup.marketJobCompleted': 'Terminé',
     ...workflowMessages.fr,
     ...expeditionFeedback.fr,
     ...reviewCopy.fr,
@@ -693,6 +703,7 @@ export const messages = {
     "c3.copy.some-equipment-required-by-this-preset-is-unavailable": "Certains équipements requis par ce préréglage ne sont pas disponibles",
     "c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed": "L’état de certaines missions du lot précédent reste à confirmer",
     "c3.copy.some-results-are-unconfirmed-check-tasks-and-logs": "Certains résultats ne sont pas confirmés. Vérifiez les tâches et les journaux.",
+    "c3.copy.not-started": "Non démarré",
     "c3.copy.start-unconfirmed": "Début non confirmé",
     "c3.copy.starting-tasks": "Commencer les tâches...",
     "c3.copy.startup-read-recovery": "Récupération de lecture de démarrage",

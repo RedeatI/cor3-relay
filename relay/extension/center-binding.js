@@ -16,6 +16,8 @@
  const error=code=>Object.assign(Error(code),{code});
  function create({api=root.chrome||root.browser,migration=root.Cor3CenterMigration,profile=root.Cor3CenterProfile,featureDefaults=root.Cor3CenterFeatureDefaults,expectedAccount=root.Cor3BrowserAccount?.accountId,nonce=()=>Array.from(root.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),setTimer=setTimeout,clearTimer=clearTimeout}={}){
   let binding=null,browserDocumentId=null,epoch=0,closed=false,autoFlight=null,resolveFlight=null;const pending=new Map(),hooks=new Set(),boundHooks=new Set(),tabEpoch=new Map(),windowEpoch=new Map();
+  // This narrow record can only resize the old window. It grants no page admission.
+  let desktopWindow=null;
   const snapshot=()=>binding?Object.freeze({...binding}):null;
   const same=(a,b)=>!!a&&!!b&&['windowId','tabId','accountId','documentId','url','epoch'].every(k=>a[k]===b[k]);
   const isCurrent=b=>!closed&&same(b,binding);
@@ -39,6 +41,30 @@
    const tabs=all.filter(t=>safeUrl(t.url)||safeUrl(t.pendingUrl));
    if(tabs.length!==1)throw error(tabs.length?'CENTER_ACCOUNT_AMBIGUOUS':'CENTER_ACCOUNT_NOT_FOUND');
    const t=tabs[0];if(t.status==='loading'||!safeUrl(t.url)||(t.pendingUrl!==undefined&&t.pendingUrl!==t.url))throw error('CENTER_ACCOUNT_NOT_READY');return {windowId,tabId:t.id,url:t.url};
+  }
+  async function recoverCompactWindow(m,sender){
+   const prior=desktopWindow;
+   if(!prior||prior.attempted||prior.inFlight||m.documentId!==prior.documentId||
+      sender.tab.id!==prior.tabId||sender.tab.windowId!==prior.windowId||sender.url!==prior.url||
+      sender.tab.url!==prior.url||senderDocument(sender)!==prior.browserDocumentId||
+      !Number.isSafeInteger(m.width)||m.width<1600||m.width>8192||
+      !Number.isSafeInteger(m.height)||m.height<1000||m.height>8192||
+      typeof api.windows.update!=='function')return {ok:false};
+   const valid=()=>!closed&&desktopWindow===prior&&
+    (tabEpoch.get(prior.tabId)||0)===prior.tabEpoch&&(windowEpoch.get(prior.windowId)||0)===prior.windowEpoch;
+   if(!valid())return {ok:false};
+   prior.inFlight=true;
+   try{
+    const [win,tabs]=await Promise.all([api.windows.get(prior.windowId),api.tabs.query({windowId:prior.windowId})]);
+    const tab=Array.isArray(tabs)&&tabs.length===1?tabs[0]:null;
+    if(!valid()||win?.id!==prior.windowId||win.type!=='normal'||win.state!=='normal'||win.focused!==false||
+       !Number.isFinite(win.width)||win.width>=1280||tab?.id!==prior.tabId||tab.windowId!==prior.windowId||
+       tab.url!==prior.url||tab.status!=='complete'||tab.active!==true||tab.discarded||
+       (tab.pendingUrl!==undefined&&tab.pendingUrl!==tab.url))return {ok:false};
+    prior.attempted=true;
+    const resized=await api.windows.update(prior.windowId,{width:m.width,height:m.height});
+    return {ok:resized?.id===prior.windowId&&Number(resized.width)>=1440};
+   }finally{prior.inFlight=false;}
   }
   const sameCandidate=(a,b)=>a&&b&&a.windowId===b.windowId&&a.tabId===b.tabId&&a.url===b.url;
   async function probe(candidate,expectedDocument=null){
@@ -81,7 +107,10 @@
     }
     await assertMigrationCurrent();check();
     browserDocumentId=two.browserDocumentId;
-    binding=Object.freeze({windowId,tabId:a.tabId,accountId:two.account,documentId:two.documentId,url:a.url,epoch:++epoch});const result=snapshot();for(const f of boundHooks){try{Promise.resolve(f(result)).catch(()=>{})}catch{}}return {ok:true,tab:{...result,id:result.tabId}};
+    binding=Object.freeze({windowId,tabId:a.tabId,accountId:two.account,documentId:two.documentId,url:a.url,epoch:++epoch});
+    desktopWindow={windowId,tabId:a.tabId,url:a.url,documentId:two.documentId,browserDocumentId,
+     tabEpoch:tabEpoch.get(a.tabId)||0,windowEpoch:windowEpoch.get(windowId)||0,attempted:false,inFlight:false};
+    const result=snapshot();for(const f of boundHooks){try{Promise.resolve(f(result)).catch(()=>{})}catch{}}return {ok:true,tab:{...result,id:result.tabId}};
    })();autoFlight={windowId,promise};try{return await promise}finally{if(autoFlight?.promise===promise)autoFlight=null}
   }
   async function popup(m,sender){
@@ -209,6 +238,9 @@
     return;
    }
    if(!isActiveSender(sender))return;
+   if(m?.type==='cor3-center-compact-window'&&exact(m,['type','documentId','width','height'])&&HEX.test(m.documentId)){
+    recoverCompactWindow(m,sender).then(respond,()=>respond({ok:false}));return true;
+   }
    if (m?.type === 'cor3-center-page-ready' && exact(m,['type','documentId']) && HEX.test(m.documentId)) {
     if ((!profile && (typeof expectedAccount !== 'string' || !ACCOUNT.test(expectedAccount))) || sender.tab.url !== sender.url) {
      respond({ok:false,code:'CENTER_ACCOUNT_NOT_READY'});

@@ -199,6 +199,8 @@
    linear-gradient(var(--task-accent),var(--task-accent)) center 65%/6px 1px no-repeat;
  }
  #jobProgress{margin:3px 0 8px;color:#c0d5df;font-size:12px;font-variant-numeric:tabular-nums}
+ #jobTiming{margin:0 0 8px;color:#a7bfcc;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
+ #jobTiming>span:not([hidden]){display:block}
  #jobBar{display:block;width:100%;height:5px;margin:0 0 8px;border:0;border-radius:8px;overflow:hidden;background:#2b4657;appearance:none}
  #jobBar::-webkit-progress-bar{background:#2b4657}
  #jobBar::-webkit-progress-value{background:var(--task-accent);border-radius:8px}
@@ -555,6 +557,7 @@
   <section id="jobCard" class="job-card" aria-labelledby="jobHeading">
    <h2 id="jobHeading" data-i18n-key="c3.heading.contracts">市场委托</h2>
    <p id="jobProgress" role="status" aria-live="polite" data-i18n-key="c3.label.current-progress-is-unconfirmed">当前进度未确认</p>
+   <p id="jobTiming" hidden><span id="jobBatchTime" hidden></span><span id="jobCurrentTime" hidden></span></p>
    <progress id="jobBar" aria-label="本轮任务进度" data-i18n-aria-label-key="c3.label.market-batch-progress" max="1" value="0" hidden></progress>
    <div class="job-actions"><button id="runJobs" class="primary" aria-describedby="runJobsReason" disabled data-i18n-key="c3.label.run-one-market-batch">运行一轮市场任务</button><button id="stopJobs" hidden data-i18n-key="c3.label.stop-this-batch">停止本轮</button></div>
    <small id="runJobsReason"></small>
@@ -1412,6 +1415,7 @@
   if(!drone&&view.mercRetryAt>Date.now())return c3Copy('c3.copy.insufficient-credits-next-check','余额不足，下次检查：{value1}',{value1:date(view.mercRetryAt)});
   if(drone&&evidence?.none)return c3Copy('workflow.dispatch.noDrone','上次游戏读数没有无人机');
   if(drone&&evidence?.repair)return c3Copy('workflow.dispatch.repair','等待维修');
+  if(drone&&evidence?.charging?.target)return c3Copy('workflow.dispatch.chargeNeeded','等待充电 · 当前 {current}，任务需要 {target}',evidence.charging);
   if(drone&&evidence?.charging)return c3Copy('workflow.dispatch.charging','等待充电（{current}/{max}）',evidence.charging);
   const owner=drone?'auto-drone':'auto-send';
   if(queue?.active===owner&&!queue.blocked)return c3Copy('workflow.dispatch.checking','正在检查派遣条件');
@@ -1578,10 +1582,42 @@
   return executor==='idle'?'':c3Copy("c3.copy.checking-market-batch-status","正在核对市场任务状态");
  }
  function jobProgress(batch){
+  if(batch.phase==='complete'&&batch.total===0&&!batch.unreadMarkets?.length)
+   return batch.heldCount>0?c3Copy("c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed","上轮有任务结果未确认"):c3Copy("c3.copy.no-pending-tasks-in-this-refresh","本次刷新没有待执行任务");
   const review=c3Copy("c3.copy.batch-unconfirmed-check-status","本轮未确认，请查看状态");
   const phases={queued:c3Copy("c3.copy.this-batch-is-queued","本轮已排队{value1}",{value1:batch.waitingFor?c3Copy('c3.job.waitingFor',' · 等待 {owner}',{owner:batch.waitingFor}):''}),reconnecting:batch.code==='CENTER_STORE_TIMEOUT'?errors.CENTER_STORE_TIMEOUT:c3Copy("c3.copy.rechecking-the-connection-execution-is-not-confirmed","连接正在重新核对；执行结果尚未确认"),'waiting-minigame':c3Copy("c3.copy.a-timed-puzzle-is-active-market-tasks-are-waiting","限时小游戏进行中，市场任务等待"),refreshing:c3Copy("c3.copy.refreshing-markets","正在刷新市场…"),starting:c3Copy("c3.copy.starting-tasks","正在启动任务…"),'waiting-ack':c3Copy("c3.copy.waiting-for-the-executor-this-batch-still-holds-the-endpoint","等待执行器确认；端点仍由本轮占用"),finishing:c3Copy("c3.copy.checking-this-batch-s-results","正在核对本轮结果"),running:batch.leaseExpired?c3Copy("c3.copy.endpoint-lease-timed-out-waiting-for-this-batch-to-finish","端点占用已超时，等待本轮结束确认"):c3Copy("c3.copy.running","正在执行"),cancelling:c3Copy("c3.copy.stopping-after-the-current-step-finishes","正在停止，等待当前步骤结束"),complete:batch.summary&&(batch.summary.failed||batch.summary.skipped)?c3Copy("c3.copy.batch-finished-check-the-results","本轮已结束，请核对明细"):batch.unreadMarkets?.length?c3Copy("c3.copy.batch-finished-some-markets-were-not-read","本轮已结束，部分市场未读取"):batch.ready?c3Copy("c3.copy.batch-complete-you-can-continue-the-story","本轮已完成，可继续主线"):c3Copy("c3.copy.batch-complete-waiting-for-the-current-operation","本轮已完成，等待当前操作结束"),cancelled:batch.ready?c3Copy("c3.copy.batch-stopped-you-can-continue-other-work","本轮已停止，可继续其他事项"):c3Copy("c3.copy.stopped-waiting-for-the-current-operation","已停止，等待当前操作结束"),blocked:batch.code==='CENTER_STORE_TIMEOUT'?review:errors[batch.code]||review,unconfirmed:c3Copy("c3.copy.some-results-are-unconfirmed-check-tasks-and-logs","部分结果未确认，请核对任务与日志")};
   const phase=batch.executorActive?'running':batch.phase;
   return (phases[phase]||phase)+(batch.total?' · '+(batch.processed??batch.done)+' / '+batch.total:'')+(batch.current?' · '+batch.current:'')+(batch.summary?c3Copy("c3.copy.succeeded-failed-skipped"," · 成功 {value1} / 失败 {value2} / 跳过 {value3}",{value1:batch.summary.done,value2:batch.summary.failed,value3:batch.summary.skipped}):'');
+ }
+ const jobClockFormats=new Map();
+ function jobClockTime(at){
+  const tag=formatTag('zh-CN');
+  if(!jobClockFormats.has(tag))jobClockFormats.set(tag,new Intl.DateTimeFormat(tag,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'Asia/Shanghai'}));
+  return jobClockFormats.get(tag).format(at);
+ }
+ function renderJobTiming(batch,now=Date.now()){
+  const valid=at=>Number.isSafeInteger(at)&&at>0&&at<=now;
+  const batchAt=batch?.batchStartedAt;
+  const currentAt=batch?.executorActive||['running','cancelling'].includes(batch?.phase)?batch?.currentStartedAt:null;
+  const batchLine=el('jobBatchTime'),currentLine=el('jobCurrentTime');
+  batchLine.hidden=!valid(batchAt);
+  currentLine.hidden=!valid(currentAt);
+  el('jobTiming').hidden=batchLine.hidden&&currentLine.hidden;
+  if(batchLine.hidden)setText(batchLine,'');
+  else setLocalized(batchLine,()=>{
+   batchLine.title=date(batchAt);
+   return c3Copy('c3.job.batchStarted','本轮开始 {time}',{time:jobClockTime(batchAt)});
+  });
+  if(currentLine.hidden)setText(currentLine,'');
+  else {
+   const seconds=Math.floor((now-currentAt)/1000),hours=Math.floor(seconds/3600);
+   const parts=[Math.floor(seconds%3600/60),seconds%60].map(value=>String(value).padStart(2,'0'));
+   if(hours)parts.unshift(String(hours));
+   setLocalized(currentLine,()=>{
+    currentLine.title=date(currentAt);
+    return c3Copy('c3.job.currentElapsed','当前委托 {time} 开始 · 已运行 {elapsed}',{time:jobClockTime(currentAt),elapsed:parts.join(':')});
+   });
+  }
  }
  function renderResultTitle(jobs){
   setLocalized(el('resultTitle'),()=>jobs?.batch?c3Copy("c3.label.batch-results","本轮明细"):c3Copy("c3.copy.recent-task-history","最近任务记录 · {value1}",{value1:date(jobs?.recent?.at)}));
@@ -1597,7 +1633,7 @@
    el('autoMarket').checked=jobs.autoEnabled;
    setLocalized(el('autoMarketState'),()=>{
     const a=jobs.autoStatus, phases={
-    waiting:a?.code==='PAGE_QUEUE_UNREAD'?c3Copy("c3.copy.queue-state-is-unconfirmed-waiting-for-a-fresh-read","当前队列尚未确认，等待重新读取"):jobs.batch?.source==='manual'?c3Copy("c3.copy.automatic-scheduling-is-waiting-for-the-manual-batch","自动调度等待手动批次结束"):c3Copy("c3.copy.waiting-for-the-timed-activity-or-current-task","等待限时操作或当前任务结束"),
+    waiting:a?.code==='PAGE_QUEUE_UNREAD'?c3Copy("c3.copy.queue-state-is-unconfirmed-waiting-for-a-fresh-read","当前队列尚未确认，等待重新读取"):a?.owner==='manual-batch'?c3Copy("c3.copy.automatic-scheduling-is-waiting-for-the-manual-batch","自动调度等待手动批次结束"):c3Copy("c3.copy.waiting-for-the-timed-activity-or-current-task","等待限时操作或当前任务结束"),
     'waiting-permission':a?.code==='CENTER_STORE_TIMEOUT'?c3Copy("c3.copy.background-read-timed-out-retrying","后台读取超时，正在重试…"):c3Copy("c3.copy.waiting-for-current-page-permission","等待当前页面许可"),
     submitted:c3Copy("c3.copy.the-refreshed-batch-is-queued","刷新后的一轮已加入队列"),
     empty:c3Copy("c3.copy.no-pending-tasks-in-this-refresh","本次刷新没有待执行任务"),
@@ -1612,6 +1648,7 @@
   const review=['active','queued','unverified'].includes(jobs?.executor)||['unconfirmed','blocked'].includes(batch?.phase);
   el('jobCard').dataset.phase=active?'active':review?'review':'idle';
   setLocalized(el('jobProgress'),()=>jobStatusText(jobs));
+  renderJobTiming(batch);
   if(updateNotice&&batch&&['running','complete','cancelled','blocked','unconfirmed'].includes(batch.phase)&&previousBatch?.phase!==batch.phase)setText(el('notice'),'');
   setLocalized(el('stopJobs'),()=>batch?.phase==='queued'?c3Copy("c3.copy.cancel-queued-batch","取消排队"):c3Copy("c3.label.stop-this-batch","停止本轮"));
   const rows=renderJobResults(jobs);
@@ -1631,7 +1668,7 @@
   const nextResultsKey=JSON.stringify([formatTag('zh-CN'),scope?.accountId,scope?.documentId,!!active,rows]);
   if(resultsKey!==nextResultsKey){
    resultsKey=nextResultsKey;
-   const statusLabels={pending:c3Copy("c3.copy.waiting","等待"),running:c3Copy("c3.copy.running-2","执行中"),done:c3Copy("c3.copy.succeeded","成功"),failed:c3Copy("c3.copy.failed","失败"),skipped:c3Copy("c3.copy.skipped","跳过"),bugged:c3Copy("c3.copy.skipped","跳过"),unknown:c3Copy("c3.copy.unconfirmed","未确认"),unconfirmed:c3Copy("c3.copy.outcome-unconfirmed","结果未确认"),'start-unconfirmed':c3Copy("c3.copy.start-unconfirmed","未确认启动")};
+   const statusLabels={pending:c3Copy("c3.copy.waiting","等待"),running:c3Copy("c3.copy.running-2","执行中"),done:c3Copy("c3.copy.succeeded","成功"),failed:c3Copy("c3.copy.failed","失败"),skipped:c3Copy("c3.copy.skipped","跳过"),bugged:c3Copy("c3.copy.skipped","跳过"),unknown:c3Copy("c3.copy.unconfirmed","未确认"),unconfirmed:c3Copy("c3.copy.outcome-unconfirmed","结果未确认"),'not-started':c3Copy("c3.copy.not-started","未开始"),'start-unconfirmed':c3Copy("c3.copy.start-unconfirmed","未确认启动")};
    const list=el('jobResults');
    list.replaceChildren();
    for(const item of rows){
@@ -1737,12 +1774,17 @@
    return;
   }
   verifyVisibleScope();
-  if(!panel.hidden){if(stale)showLiveJobsDuringRead(status);return;}
+  if(!panel.hidden){
+   if(stale)showLiveJobsDuringRead(status);
+   else if(host.dataset.view==='tasks')renderJobTiming(samePageScope(status.scope,current?.scope)?status.batch:null);
+   return;
+  }
   const {scope,queue,batch,connection}=status;
   setLocalized(el('droneAvailability'),()=>c3Copy("c3.copy.open-operations-to-see-drone-status","展开操作页查看无人机"));
   setLocalized(el('identity'),()=>scope?c3Copy('c3.account.status','{account} · {status}',{account:scope.accountId,status:status.allowed?c3Copy("c3.copy.page-automation-allowed","页面许可开"):c3Copy("c3.copy.automation-paused","自动操作暂停")}):(identityLabels[connection]||c3Copy("c3.copy.account-binding-is-not-confirmed-yet","当前账号绑定尚未确认")));
   showQueue(queue);
   setLocalized(el('jobProgress'),()=>batch?jobProgress(batch):queue?c3Copy("c3.copy.no-batch-active","当前无单轮任务"):c3Copy("c3.label.current-progress-is-unconfirmed","当前进度未确认"));
+  renderJobTiming(batch);
   // Paint the newly visible controls from live status while their full read is pending.
   renderJobResults({batch,recent:samePageScope(scope,current?.scope)?current.jobs?.recent:null},scope);
   shell.setTaskStatus?.(batch,Boolean(queue));
@@ -2003,6 +2045,7 @@
     el('queue').dataset.tone='wait';
     setLocalized(el('queue'),()=>c3Copy('c3.job.staleQueue','操作状态暂未确认；保留上次读数\n{reading}',{reading:queueText(shown.queue)}));
     setLocalized(el('jobProgress'),()=>c3Copy('c3.job.staleProgress','最近读到：{reading}',{reading:jobStatusText(shown.jobs)}));
+    renderJobTiming(null);
    }
    if(reason==='PAGE_RECHECKING')setText(el('notice'),'');
    else setCopy(el('notice'),'c3.copy.recovering-the-read-automatically-do-not-restart-the-task-or-refresh','正在自动恢复读取，请勿重复启动或刷新游戏');
@@ -2028,6 +2071,7 @@
   });
   shell.setTaskStatus?.(null);
   setCopy(el('jobProgress'),'c3.label.current-progress-is-unconfirmed','当前进度未确认');
+  renderJobTiming(null);
   el('jobBar').hidden=el('resultDetails').hidden=true;
   resultsKey=marketScope=null;
   marketRows.clear();

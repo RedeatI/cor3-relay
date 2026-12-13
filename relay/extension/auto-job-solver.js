@@ -127,15 +127,15 @@
   function detectHackType(pollMs) {
     pollMs = pollMs || 5e3;
     return new Promise(function(resolve) {
-      var elapsed = 0;
-      var interval = 200;
+      const deadline = Date.now() + pollMs;
+      const interval = 200;
       function check() {
         if (document.querySelector('[data-component-name="WallBoard"]') || document.querySelector('[data-component-name="IceWallBreakApplication"]') || document.querySelector('[data-sentry-component="IceWallBreakApplication"]')) return resolve("ice-wall");
-        if (document.querySelector('[data-sentry-component="ConfigHackApplication"]')) return resolve("decrypt");
+        if (document.querySelector('[data-sentry-component="ConfigHackApplication"], [data-component-name="ConfigHackApplication"]')) return resolve("decrypt");
         if (document.querySelector('[data-component-name="SimpleDecryptApplication"]') || document.querySelector('[data-sentry-component="SimpleDecryptApplication"]')) return resolve("simple-decrypt");
-        elapsed += interval;
-        if (elapsed >= pollMs) return resolve(null);
-        safeTimeout(check, interval);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return resolve(null);
+        safeTimeout(check, Math.min(interval, remaining));
       }
       check();
     });
@@ -143,16 +143,34 @@
   function isHackMinigameOpen() {
     return globalThis.Cor3PageLifetime.timedWindows().length>0;
   }
-  function waitForHackMinigameClose(waitMs) {
+  function waitForHackMinigameClose(waitMs, aborted) {
     waitMs = waitMs || 12e4;
     return new Promise(function(resolve) {
-      var elapsed = 0;
-      var interval = 300;
+      const deadline = Date.now() + waitMs;
+      let timer, observer;
+      function finish(closed) {
+        observer?.disconnect();
+        if (timer !== undefined) safeClearTimeout(timer);
+        resolve(closed);
+      }
       function check() {
-        if (!isHackMinigameOpen()) return resolve(true);
-        elapsed += interval;
-        if (elapsed >= waitMs) return resolve(false);
-        safeTimeout(check, interval);
+        if (aborted?.()) return finish(false);
+        if (!isHackMinigameOpen()) return finish(true);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return finish(false);
+        timer = safeTimeout(check, Math.min(1000, remaining));
+      }
+      // A hidden tab may get a timer only once per minute. Observe removal of
+      // the actual window, without polling the entire desktop on every change.
+      if (typeof MutationObserver === 'function') {
+        const windows = globalThis.Cor3PageLifetime.timedWindows();
+        observer = new MutationObserver(() => {
+          if (windows.some(node => !node.isConnected) && !isHackMinigameOpen()) finish(true);
+        });
+        for (const node of windows) {
+          const shell = node.closest?.('[data-component-name="ApplicationWindow"]') || node;
+          if (shell.parentNode) observer.observe(shell.parentNode, {childList:true});
+        }
       }
       check();
     });
@@ -244,7 +262,17 @@
       }
       if (isHackMinigameOpen()) {
         logFn("Waiting for hack minigame dialog to close...");
-        await waitForHackMinigameClose(3e4);
+        let closed = await waitForHackMinigameClose(3e4, abortFlagFn);
+        // A live challenge may legitimately outlast the initial solver wait.
+        if (!closed && !abortFlagFn?.() && isHackMinigameOpen())
+          closed = await waitForHackMinigameClose(180000, abortFlagFn);
+        if (!closed && !abortFlagFn?.()) {
+          // Never send a completion or start another job through a live timed dialog.
+          state.dialogDeferred = true;
+          state.abortFlag = true;
+          logFn("Timed dialog still open; waiting for a fresh market check", "warn");
+          throw new Error("Aborted");
+        }
       }
     };
   }
@@ -260,8 +288,8 @@
   function waitForMinigameWindow(graceMs) {
     graceMs = graceMs || 5e3;
     return new Promise(function(resolve) {
-      var elapsed = 0;
-      var interval = 500;
+      const deadline = Date.now() + graceMs;
+      const interval = 500;
       function poll() {
         const open = globalThis.Cor3PageLifetime.timedWindows();
         if (open.length) {
@@ -271,12 +299,12 @@
           else resolve('timed-game');
           return;
         }
-        elapsed += interval;
-        if (elapsed >= graceMs) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
           resolve(null);
           return;
         }
-        safeTimeout(poll, interval);
+        safeTimeout(poll, Math.min(interval, remaining));
       }
       poll();
     });
@@ -816,6 +844,7 @@
   // src/auto-job-solver/state.js
   var state = {
     jobQueue: [],
+    batchStartedAt: null,
     running: false,
     abortFlag: false,
     tokenExpired: false,
@@ -1092,7 +1121,7 @@
     return idx >= 0 ? idx : JOB_TYPE_PRIORITY.length;
   }
   function updateTracker() {
-    window.postMessage({ type: "COR3_AUTOJOB_TRACKER_UPDATE", tracker: state.jobQueue,runTicket:state.runTicket }, location.origin);
+    window.postMessage({ type: "COR3_AUTOJOB_TRACKER_UPDATE", tracker: state.jobQueue,runTicket:state.runTicket,batchStartedAt:state.batchStartedAt }, location.origin);
   }
   function saveCompletedResultsIncremental() {
     var results = state.jobQueue.filter(function(j) {
@@ -1117,7 +1146,7 @@
   function signalDone() {
     state.running = false;
     state._currentJobRef = null;
-    window.postMessage({ type: "COR3_AUTOJOB_DONE", tokenExpired: state.tokenExpired,runTicket:state.runTicket }, location.origin);
+    window.postMessage({ type: "COR3_AUTOJOB_DONE", tokenExpired: state.tokenExpired,runTicket:state.runTicket,dialogDeferred:state.dialogDeferred===true }, location.origin);
   }
   async function fetchMapData(forceRefresh) {
     if (!forceRefresh && state._cachedMapData) return state._cachedMapData;
@@ -2818,6 +2847,8 @@
         return ta - tb;
       });
       log("Auto Job Solver started \u2014 processing " + state.jobQueue.length + " job(s)");
+      state.batchStartedAt = Date.now();
+      updateTracker();
       var lockedJobs = state.solverSettings && state.solverSettings.lockedJobs;
       if (lockedJobs && lockedJobs.length > 0) {
         var now = Date.now();
@@ -2885,6 +2916,7 @@
           if (state.abortFlag) break;
           var cj = completedJobs[c];
           cj.status = "running";
+          cj.executionStartedAt = Date.now();
           updateTracker();
           try {
             if (cj.marketKey === "dark") {
@@ -2949,6 +2981,7 @@
           }
         }
         job.status = "running";
+        job.executionStartedAt = Date.now();
         state._currentJobRef = job;
         updateTracker();
         try {
@@ -3168,7 +3201,8 @@
       if (event.source !== window || event.origin !== location.origin) return;
       if (event.data && event.data.type === "COR3_AUTOJOB_START") {
         if (!masterAllowed() || state.running) return;
-        state.abortFlag=false;state.runTicket=event.data.runTicket;
+        state.abortFlag=false;state.dialogDeferred=false;state.runTicket=event.data.runTicket;
+        state.batchStartedAt = null;
         state.jobQueue = event.data.jobs || [];
         state.solverSettings = event.data.settings || {};
         window.postMessage({type:'COR3_AUTOJOB_ACCEPTED',runTicket:state.runTicket},location.origin);

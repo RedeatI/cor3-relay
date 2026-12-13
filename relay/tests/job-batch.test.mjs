@@ -9,6 +9,41 @@ function fixture({canObserve=false}={}){let at=10000,valid=true,busy=false,scope
  return {factory,manager,data,calls,reads,sleepers,scope:()=>scope,queue:q,refresh,receipt:()=>receipt,holdRefresh:x=>refreshHeld=x,timeoutReads:x=>monitorTimeouts=x,deny:x=>denied=x,busy:x=>busy=x,revoke:()=>valid=false,next:async(ms,fn)=>{if(fn)fn();const p=sleepers.shift();if(!p)throw Error('no sleep pending');at+=ms??p.ms;p.r();await flush();},now:()=>at};
 }
 test('one click refreshes, starts one batch, reports completion and never schedules another run',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq','startAutoJobs']);assert.equal(f.calls[1].extra.settings.skipFinalRefresh,true);assert.equal(f.manager.status(f.scope()).phase,'running');await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;f.data.autoJobsTracker[0].status='done';});assert.equal(f.manager.status(f.scope()).phase,'complete');assert.equal(f.manager.status(f.scope()).ready,true);assert.equal(f.calls.length,2);});
+test('actual batch time comes from the executor and the current clock follows the job attempt',async()=>{
+ const f=fixture();
+ f.data.marketData.jobs.push({id:'job2',name:'Data Download',relatedServers:[{id:'fixture-server',serverName:'Fixture'}]});
+ await f.manager.begin(f.scope());
+ await flush();
+ const execution=f.receipt().execution;
+ assert.equal(f.manager.status(f.scope()).batchStartedAt,null);
+ assert.equal(f.manager.status(f.scope()).currentStartedAt,null);
+ await f.next(1000,()=>{
+  execution.acceptedAt=f.now();
+  execution.batchStartedAt=f.now();
+  f.data.autoJobsTracker[0].executionStartedAt=f.now()+250;
+ });
+ const first=f.manager.status(f.scope());
+ assert.equal(first.batchStartedAt,execution.batchStartedAt);
+ assert.equal(first.currentStartedAt,first.batchStartedAt+250);
+ await f.next(1000,()=>{
+  f.data.autoJobsTracker[0].status='done';
+  Object.assign(f.data.autoJobsTracker[1],{status:'running',executionStartedAt:f.now()});
+ });
+ const second=f.manager.status(f.scope());
+ assert.equal(second.current,'Data Download');
+ assert.ok(second.currentStartedAt>first.currentStartedAt);
+ assert.equal(second.batchStartedAt,first.batchStartedAt);
+ await f.next(1000,()=>{
+  execution.finishedAt=f.now();
+  f.data.autoJobsRunning=false;
+  f.queue.active=null;
+  f.data.autoJobsTracker[1].status='done';
+ });
+ const done=f.manager.status(f.scope());
+ assert.equal(done.phase,'complete');
+ assert.equal(done.batchStartedAt,first.batchStartedAt);
+ assert.equal(done.currentStartedAt,null);
+});
 test('busy operations and minigames queue a single batch without consuming refresh timeout',async()=>{for(const mode of ['queue','mini']){const f=fixture();if(mode==='queue')f.queue.active='auto-daily';else f.busy(true);await f.manager.begin(f.scope());await flush();assert.equal(f.manager.status(f.scope()).phase,'queued');assert.equal(f.calls.length,1);await f.next(180000);assert.equal(f.manager.status(f.scope()).phase,'queued');await assert.rejects(f.manager.begin(f.scope()),/RUNNING/);f.queue.active=null;f.busy(false);f.refresh();await f.next();assert.equal(f.manager.status(f.scope()).phase,'running');assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);}});
 test('recurring Auto Finish is refused without changing settings',async()=>{const f=fixture();f.data.autoFinishAllJobsEnabled=true;await assert.rejects(f.manager.begin(f.scope()),/PAGE_JOB_LOOP_ENABLED/);assert.equal(f.calls.length,0);assert.equal(f.data.autoFinishAllJobsEnabled,true);});
 test('a standalone job occupying or waiting for the endpoint cannot be started again from the task panel',async()=>{
@@ -25,6 +60,16 @@ test('a standalone job occupying or waiting for the endpoint cannot be started a
 test('double-clicks cannot start two batches',async()=>{const f=fixture();const a=f.manager.begin(f.scope()),b=f.manager.begin(f.scope());await a;await assert.rejects(b,/RUNNING/);await flush();assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);f.revoke();await f.next();});
 test('empty selections remain empty; they cannot silently enable every job type',async()=>{const f=fixture();assert.equal(f.factory.resolveTypes([]).length,0);await assert.rejects(f.manager.begin(f.scope(),[]),/TYPES_EMPTY/);assert.equal(f.calls.length,0);});
 test('fresh taken jobs win over open rows, preventing another deposit',()=>{const f=fixture(),row={id:'job1',name:'File Decryption',status:'TAKEN',canComplete:true};f.data.marketData.recentJobs=[row];f.data.marketDataUpdatedAt=10000;const result=f.factory.collect(f.data,['File Decryption'],10000,10000);assert.equal(result.jobs.length,1);assert.equal(result.jobs[0].alreadyTaken,true);assert.equal(result.jobs[0].canComplete,true);assert.equal(result.jobs[0].serverId,null);});
+test('a manual refresh identifies held offers without submitting them',async()=>{
+ const f=fixture();
+ f.data.autoJobsUnconfirmedIds=['job1','absent'];
+ await f.manager.begin(f.scope());
+ await flush();
+ const batch=f.manager.status(f.scope());
+ assert.equal(batch.phase,'complete');
+ assert.equal(batch.heldCount,1);
+ assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq']);
+});
 test('fresh claim-only jobs bypass stale completion history and minigame locks, but retain selection and expiry rules',()=>{const f=fixture(),row={id:'job1',name:'File Decryption',status:'TAKEN',canComplete:true};f.data.marketData.jobs=[];f.data.marketData.recentJobs=[row];f.data.marketDataUpdatedAt=10000;f.data.autoJobsCompletedResults=[{jobId:'job1',status:'done'}];f.data.autoJobsLockedJobs=[{jobId:'job1',lockExpiresAt:new Date(20000).toISOString()}];assert.equal(f.factory.collect(f.data,['File Decryption'],10000,10000).jobs.length,1);assert.equal(f.factory.collect(f.data,['Data Download'],10000,10000).jobs.length,0);row.isExpired=true;assert.equal(f.factory.collect(f.data,['File Decryption'],10000,10000).jobs.length,0);});
 test('stale markets, completed history, locks and disabled types are excluded',()=>{const f=fixture();assert.equal(f.factory.collect(f.data,null,10000,10000).jobs.length,0);f.data.marketDataUpdatedAt=10000;f.data.autoJobsCompletedResults=[{jobId:'job1',status:'done'}];assert.equal(f.factory.collect(f.data,null,10000,10000).jobs.length,0);f.data.autoJobsCompletedResults=[];f.data.autoJobsLockedJobs=[{jobId:'job1',lockExpiresAt:new Date(20000).toISOString()}];assert.equal(f.factory.collect(f.data,null,10000,10000).jobs.length,0);f.data.autoJobsLockedJobs=[];assert.equal(f.factory.collect(f.data,['Data Upload'],10000,10000).jobs.length,0);});
 test('account revocation abandons the batch and cannot start a different account task',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();f.revoke();await f.next();assert.equal(f.manager.status(f.scope()).phase,'cancelled');assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);});
@@ -397,6 +442,10 @@ test('expired batch persists its uncertain job before stopping the exact executo
  await c.recoverExpiredJobBatch();
  assert.deepEqual(writes,[]);
  timed=false;
+ execution.lastProgressAt=now-1000;
+ await c.recoverExpiredJobBatch();
+ assert.deepEqual(writes,[]);
+ now+=60000;
  afterSave=()=>{current={...scope,documentId:'new-doc'};};
  await c.recoverExpiredJobBatch();
  assert.deepEqual(sent,[]);
@@ -411,7 +460,8 @@ test('expired batch persists its uncertain job before stopping the exact executo
  afterSave=null;
  await c.recoverExpiredJobBatch();
  await c.recoverExpiredJobBatch();
- assert.deepEqual(writes.at(-1),{autoJobsUnconfirmedIds:['previous','advanced-during-save']});
+ assert.deepEqual(writes.at(-1).autoJobsUnconfirmedIds,['previous','advanced-during-save']);
+ assert.ok(Number.isFinite(writes.at(-1).autoJobsUnconfirmedAt));
  assert.deepEqual(sent,[{type:'COR3_AUTOJOB_STOP',runTicket:'market-ticket',recovery:true}]);
 });
 test('a cached success for the same job cannot complete a new execution without its own tracker',async()=>{
@@ -470,4 +520,66 @@ test('executor rejects a stop for a different ticket and stops issuing commands 
  stop('active');assert.throws(()=>c.sendCmd('late-command'),/Aborted/);
  assert.deepEqual(commands,['ordinary-game-command']);
  assert.equal(state.abortFlag,true);
+});
+
+test('hidden page timer throttling cannot stretch the 30 second dialog grace into 100 timer wakeups',async()=>{
+ const code=src('auto-job-solver.js');
+ let now=0,timers=[];
+ const c=vm.createContext({Date:{now:()=>now},Cor3PageLifetime:{timedWindows:()=>[{}]},safeTimeout:fn=>timers.push(fn),safeClearTimeout(){}});
+ vm.runInContext(code.slice(code.indexOf('  function isHackMinigameOpen('),code.indexOf('  function formatMinigameLockError(')),c);
+ const wait=c.waitForHackMinigameClose(30000);
+ now=61000;timers.shift()();
+ assert.equal(timers.length,0);
+ assert.equal(await wait,false);
+});
+
+test('closing the timed window wakes a throttled job and disposes the scoped observer and timer',async()=>{
+ const code=src('auto-job-solver.js');
+ const node={isConnected:true,parentNode:{}};
+ let notify,removed=0,clear=0;
+ const c=vm.createContext({Cor3PageLifetime:{timedWindows:()=>node.isConnected?[node]:[]},
+  MutationObserver:class{constructor(cb){notify=cb}observe(){}disconnect(){removed++}},
+  safeTimeout:()=>17,safeClearTimeout:id=>{assert.equal(id,17);clear++}});
+ vm.runInContext(code.slice(code.indexOf('  function isHackMinigameOpen('),code.indexOf('  function formatMinigameLockError(')),c);
+ const wait=c.waitForHackMinigameClose(30000);
+ notify();assert.equal(removed,0);
+ node.isConnected=false;notify();assert.equal(await wait,true);
+ assert.equal(removed,1);assert.equal(clear,1);
+});
+
+
+test('a terminal receipt overrides stale offers and duplicate accepted rows, including malformed or foreign rows',()=>{
+ const f=fixture(),m=f.data.marketData;f.data.marketDataUpdatedAt=10000;
+ const row=id=>({id,name:'File Decryption'});
+ m.jobs=[row('expired'),row('failed'),row('valid'),{...row('other'),marketId:'another'},null,{...row('already'),status:'TAKEN'}];
+ m.recentJobs=[{...row('expired'),status:'EXPIRED'},{...row('failed'),status:'TAKEN'},{...row('failed'),status:'FAILED'}];
+ const result=f.factory.collect(f.data,undefined,10000,10000);
+ assert.deepEqual(Array.from(result.jobs,j=>[j.jobId,j.alreadyTaken]),[['valid',false],['already',true]]);
+});
+test('a claim-only admission cannot change into a new take between reads',async()=>{
+ const f=fixture();
+ f.data.marketDataUpdatedAt=10000;f.data.marketReadProofs={home:{documentId:'doc',status:'ok',at:10000}};
+ await f.manager.beginAfterRefresh(f.scope(),{after:10000,markets:['home'],jobIds:['job1'],claimOnlyIds:['job1']});
+ await flush();assert.equal(f.calls.length,0);
+});
+
+test('toolbar and legacy worker load the shared market selector before use and match the batch collector',()=>{
+ for(const [file,entry] of [['popup.html','src="popup.js"'],['center-worker.js',"'background.js'"]]){
+  const body=src(file);assert.ok(body.includes('job-batch.js')&&body.indexOf('job-batch.js')<body.indexOf(entry));
+ }
+ const f=fixture(),m=f.data.marketData,worker=src('background.js'),popup=src('popup.js');
+ const c=vm.createContext({ServerMap:class{isReady(){return false}},FALLBACK_SERVER_PRIORITY:[],FALLBACK_PATH_MAP:{},MARKET_IDS:{home:'home-id'}});
+ vm.runInContext(src('job-batch.js'),c);
+ vm.runInContext(worker.slice(worker.indexOf('  var SUPPORTED_JOB_TYPES_BG'),worker.indexOf('  var _scheduleAutoFinishDebounceTimer')),c);
+ vm.runInContext(popup.slice(popup.indexOf('  function marketJobRows('),popup.indexOf('  function marketJobTable(')),c);
+ const row=(id,status)=>({id,status,name:'File Decryption'});
+ m.jobs=[row('x'),row('taken'),row('fresh')];
+ m.recentJobs=[row('x','FAILED'),row('taken','TAKEN')];const original=JSON.stringify(m);
+ f.data.marketDataUpdatedAt=10000;
+ const summary=jobs=>Array.from(jobs,j=>[j.jobId,j.alreadyTaken]);
+ const expected=[['taken',true],['fresh',false]];
+ assert.deepEqual(Array.from(c.marketJobRows(m).current,x=>[x.job.id,x.status==='taken']),expected);
+ assert.deepEqual(summary(c.collectJobsBg(m)),expected);
+ assert.deepEqual(summary(f.factory.collect(f.data,undefined,10000,10000).jobs),expected);
+ assert.equal(JSON.stringify(m),original);
 });

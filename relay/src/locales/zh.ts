@@ -10,6 +10,16 @@ import { popupChinese } from './popup-pack.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': '本轮开始 {time}',
+    'c3.job.currentElapsed': '当前委托 {time} 开始 · 已运行 {elapsed}',
+    'popup.marketJobsCurrent': '当前委托',
+    'popup.marketJobsHistory': '委托历史',
+    'popup.marketJobsShowMore': '显示更多',
+    'popup.marketJobAvailable': '可接取',
+    'popup.marketJobTaken': '已接取',
+    'popup.marketJobReady': '待交付',
+    'popup.marketJobFailed': '失败',
+    'popup.marketJobCompleted': '已完成',
     ...workflowMessages.zh,
     ...expeditionFeedback.zh,
     ...reviewCopy.zh,

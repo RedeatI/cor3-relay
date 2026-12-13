@@ -1088,8 +1088,8 @@
         return type === "dark" ? "__cor3DarkMarketCache" : type === "soyuz" ? "__cor3SoyuzMarketCache" : type === "usol" ? "__cor3UsolMarketCache" : "__cor3HomeMarketCache";
       }, marketMsgType = function(type) {
         return type === "dark" ? "COR3_WS_DARK_MARKET" : type === "soyuz" ? "COR3_WS_SOYUZ_MARKET" : type === "usol" ? "COR3_WS_USOL_MARKET" : "COR3_WS_MARKET";
-      }, postMarketUpdate = function(type, cache) {
-        window.postMessage({ type: marketMsgType(type), market: cache }, location.origin);
+      }, postMarketUpdate = function(type, cache, receipt) {
+        window.postMessage({ type: marketMsgType(type), market: cache, ...receipt }, location.origin);
       };
       var mktAction = payload.event ? payload.event.action : null;
       var mkt = payload.data.market;
@@ -1143,7 +1143,7 @@
         if (typeof nextReset === "string" && nextReset) cache.nextJobsResetAt = nextReset;
         const jobsReadId = marketJobsReadSerial = Math.max(Date.now(), marketJobsReadSerial + 1);
         cache.relayJobsReadId = jobsReadId;
-        postMarketUpdate(jobsType, cache);
+        postMarketUpdate(jobsType, cache, { jobsReadId, hasRecentJobs: Array.isArray(recentJobs) && typeof nextReset === "string" && !!nextReset });
         window.postMessage({ type: "COR3_MARKET_FETCH_COMPLETE", marketId: request.marketId, marketType: jobsType, jobsReadId }, location.origin);
         request.marketObserver?.confirm(jobsReadId);
       }

@@ -11,6 +11,42 @@ function fixture(persistAccount=false,recovery=undefined){let n=0,delay=null;con
  const call=(m,s=popup)=>new Promise(resolve=>{let handled=false,responded=false;const respond=v=>{responded=true;resolve(v)};for(const f of api.runtime.onMessage.listeners){if(f(m,s,respond)===true)handled=true}if(!handled&&!responded)resolve(undefined)});
  const bind=(windowId=10)=>call({type:'cor3-center-auto-bind',windowId});return {api,binding,records,calls,timers,popup,call,bind,data,writes,F:context.Cor3CenterMigrationFactory,onWrite:f=>writeHook=f,delay:f=>delay=f,loadRedactor(){vm.runInNewContext(readFileSync(new URL('../extension/run-log.js',import.meta.url),'utf8'),context);},loadStore(){api.storage.onChanged=event();Object.assign(context,{chrome:api,Cor3CenterBinding:binding});vm.runInNewContext(readFileSync(new URL('../extension/center-store.js',import.meta.url),'utf8'),context);}};}
 test('default background stays unbound and never selects a first tab',async()=>{const f=fixture();assert.equal(await f.binding.resolve(),null);assert.equal(f.calls.length,0);f.binding.close()});
+test('a compact report can restore only the original background window, once, without admitting the account',async()=>{
+ const f=fixture(true),tab=f.records.get(1),updates=[];
+ tab.active=true;
+ let win={id:10,type:'normal',state:'normal',width:1024,height:720,focused:false};
+ f.api.windows.get=async()=>({...win});
+ f.api.windows.update=async(id,change)=>{updates.push([id,{...change}]);return {...win,...change};};
+ assert.equal((await f.bind()).ok,true);
+ const sender={id:'fixture',frameId:0,tab:{...tab},url:tab.url};
+ const request={type:'cor3-center-compact-window',documentId:tab.documentId,width:1600,height:1000};
+ f.binding.revoke();
+ assert.equal((await f.call({...request,documentId:'99'.repeat(16)},sender)).ok,false);
+ win.focused=true;
+ assert.equal((await f.call(request,sender)).ok,false);
+ win.focused=false;
+ f.records.set(3,{id:3,windowId:10,url:'about:blank',status:'complete'});
+ assert.equal((await f.call(request,sender)).ok,false);
+ f.records.delete(3);
+ assert.equal((await f.call(request,sender)).ok,true);
+ assert.equal((await f.call(request,sender)).ok,false);
+ assert.deepEqual(updates,[[10,{width:1600,height:1000}]]);
+ assert.equal(f.binding.snapshot(),null);
+ assert.equal((await f.binding.admission(sender,tab.documentId)).allowed,false);
+ f.binding.close();
+});
+
+test('an old document cannot resize a game window after navigation',async()=>{
+ const f=fixture(true),tab=f.records.get(1);
+ tab.active=true;
+ f.api.windows.get=async()=>({id:10,type:'normal',state:'normal',width:1024,height:720,focused:false});
+ f.api.windows.update=async()=>assert.fail('old document attempted to resize');
+ await f.bind();
+ f.api.tabs.onUpdated.emit(tab.id,{status:'loading'},tab);
+ const request={type:'cor3-center-compact-window',documentId:tab.documentId,width:1600,height:1000};
+ assert.equal((await f.call(request,{id:'fixture',frameId:0,tab,url:tab.url})).ok,false);
+ f.binding.close();
+});
 test('scoped store gets two fresh proofs and rejects foreign senders without probing',async()=>{
  const f=fixture(true);await f.bind();f.loadStore();const tab=f.records.get(1);
  const sender={id:'fixture',tab,frameId:0,url:tab.url};

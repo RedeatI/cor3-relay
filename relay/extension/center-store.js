@@ -7,6 +7,7 @@
  const serialize=fn=>{const next=writeTail.then(fn,fn);writeTail=next.catch(()=>{});return next;};
  const helper='helperMode';
  const dailyLockTtlMs=10*60*1000;
+ const interruptedJobHoldMs=60000;
  const enabledDefaults=Object.freeze(['autoDecryptEnabled','autoIceWallEnabled','autoSimpleDecryptEnabled','autoUpdateMarkets','autoDailyHackEnabled','autoRunMarketJobsEnabled']);
  const consoleKey='cor3_console_logs',errorKey='cor3_errors';
  const redactErrors=value=>root.Cor3RunLog?.errorRows(value)??[];
@@ -275,30 +276,102 @@
     await raw.set({[lockKey]:{owner:value.owner,tabId:b.tabId,documentId:b.documentId,startedAt:now}});
     return {acquired:true};
    }
+   if(op==='recordMarketJobs'){
+    if(internal||ui||child||!marketKeys.includes(value?.key)||!Array.isArray(value.market?.jobs)||
+       !Array.isArray(value.market.recentJobs)||value.jobsReadId!==value.market.relayJobsReadId||
+       !Number.isSafeInteger(value.jobsReadId)||value.jobsReadId<1)throw Error('CENTER_STORE_KEYS');
+    const key=prefix+value.key,proofKey=prefix+'marketReadProofs',heldKey=prefix+'autoJobsUnconfirmedIds';
+    const observedKey=prefix+'autoJobsUnconfirmedAt',seenKey=prefix+'autoMarketJobsSeenV1';
+    const dispatchKey=prefix+'autoJobsDispatch',runningKey=prefix+'autoJobsRunning';
+    const historyKey=prefix+'autoJobsCompletedResults',trackerKey=prefix+'autoJobsTracker';
+    const state=await raw.get([proofKey,heldKey,observedKey,dispatchKey,runningKey]);
+    if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+    const market=value.market,marketName=['home','dark','soyuz','usol'][marketKeys.indexOf(value.key)];
+    const previous=state[proofKey]?.[marketName];
+    if(previous?.documentId===b.documentId&&previous.jobsReadId>=value.jobsReadId)return {saved:false};
+    const at=value.jobsReadId,now=Date.now();
+    if(at>now+1000||now-at>45000)return {saved:false};
+    const proof={status:'ok',at,documentId:b.documentId,jobsReadId:at};
+    const patch={
+     [key]:market,[key+'UpdatedAt']:at,[key+'SummaryV1']:summarize(market),
+     [proofKey]:{...state[proofKey],[marketName]:proof}
+    };
+    if(marketName!=='home')patch[prefix+value.key.replace(/Data$/,'Available')]=true;
+    const held=state[heldKey],reset=Date.parse(market.nextJobsResetAt),heldAt=state[observedKey];
+    let reopened=0;
+    // A complete later list can prove the job remained available. A conflicting
+    // recent job, pending dispatch, or recorded result keeps its protection.
+    if(value.hasRecentJobs===true&&reset>now&&Array.isArray(held)&&held.length&&
+       !state[dispatchKey]&&state[runningKey]!==true&&(!Number.isFinite(heldAt)||at-heldAt>=interruptedJobHoldMs)){
+     const related=await raw.get([seenKey,historyKey,trackerKey]);
+     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+     const blocked=new Set(market.recentJobs.map(row=>row?.id));
+     for(const key of [historyKey,trackerKey]){
+      for(const row of Array.isArray(related[key])?related[key]:[]){
+       if(['done','failed','skipped','bugged'].includes(row?.status))blocked.add(row.jobId);
+      }
+     }
+     const remove=new Set(held);
+     const open=new Set(market.jobs.filter(row=>{
+      if(!row||!remove.has(row.id)||blocked.has(row.id)||row.isCompleted||row.isExpired||
+         (row.status!=null&&row.status!=='OPEN'&&row.status!=='AVAILABLE'))return false;
+      const deadline=new Date(row.expiresAt||row.deadline).getTime();
+      return !Number.isFinite(deadline)||deadline>now;
+     }).map(row=>row.id));
+     if(open.size){
+      const coverage=related[seenKey],entry=coverage?.[marketName];
+      reopened=open.size;
+      patch[heldKey]=held.filter(id=>!open.has(id));
+      if(entry?.reset===market.nextJobsResetAt&&Array.isArray(entry.ids)){
+       patch[seenKey]={...coverage,[marketName]:{...entry,ids:entry.ids.filter(id=>!open.has(id))}};
+      }
+     }
+    }
+    await raw.set(patch);
+    return {saved:true,reopened};
+   }
    if(op==='reconcileJobs'||op==='marketJobRun'){
     const action=op==='marketJobRun'?value?.action:'reconcile';
     if(internal||child||(ui!==(action==='prune')))throw Error('CENTER_STORE_UNBOUND');
     const runningKey=prefix+'autoJobsRunning', documentKey=prefix+'autoJobsRunDocumentId';
     const dispatchKey=prefix+'autoJobsDispatch', trackerKey=prefix+'autoJobsTracker';
     const historyKey=prefix+'autoJobsCompletedResults', heldKey=prefix+'autoJobsUnconfirmedIds';
-    const keys=action==='reconcile'?[runningKey,documentKey,dispatchKey,heldKey]:
+    const keys=action==='reconcile'?[runningKey,documentKey,dispatchKey,heldKey,prefix+'autoJobsUnconfirmedAt']:
       action==='prune'?[dispatchKey,historyKey,trackerKey]:
-      action==='results'?[dispatchKey,historyKey]:[dispatchKey,heldKey];
+      action==='results'?[dispatchKey,historyKey,heldKey]:action==='finish'?[dispatchKey,heldKey,trackerKey]:[dispatchKey,heldKey];
     const state=await raw.get(keys);
     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
     const dispatch=state[dispatchKey];
     if(action==='reconcile'){
+     // A reload can discard the delayed read while the recovery hold is in effect.
+     // Re-arm only for the explicit unstarted tail still awaiting a market receipt.
+     const heldAt=state[prefix+'autoJobsUnconfirmedAt'];
+     if(!dispatch&&state[runningKey]!==true&&Number.isFinite(heldAt)&&
+        Array.isArray(state[heldKey])&&state[heldKey].length){
+      const rows=(await raw.get([trackerKey]))[trackerKey];
+      if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+      const held=new Set(state[heldKey]);
+      if(Array.isArray(rows)&&rows.some(row=>row?.status==='not-started'&&held.has(row.jobId)))
+       return {cleared:false,recheckAt:Math.max(Date.now()+5000,heldAt+interruptedJobHoldMs)};
+     }
      if((dispatch?.documentId===b.documentId&&value?.inactive!==true)||
        (!dispatch&&(state[runningKey]!==true||state[documentKey]===b.documentId)))
       return {cleared:false};
      const patch={[runningKey]:false,[documentKey]:null,[dispatchKey]:null,[prefix+'autoJobsQueue']:[]};
+     let recheckAt=null;
      if(Array.isArray(dispatch?.jobIds)){
       const succeeded=new Set(Array.isArray(dispatch.completedIds)?dispatch.completedIds:[]);
       const held=Array.isArray(state[heldKey])?state[heldKey]:[];
-      patch[heldKey]=[...new Set([...held,...dispatch.jobIds.filter(id=>!succeeded.has(id))])];
+      const unresolved=dispatch.jobIds.filter(id=>!succeeded.has(id));
+      patch[heldKey]=[...new Set([...held,...unresolved])];
+      if(unresolved.length){
+       const interruptedAt=Date.now();
+       patch[prefix+'autoJobsUnconfirmedAt']=interruptedAt;
+       recheckAt=interruptedAt+interruptedJobHoldMs;
+      }
      }
      await raw.set(patch);
-     return {cleared:true};
+     return {cleared:true,recheckAt};
     }
     if(action==='prune'){
      const cutoffs=value.cutoffs;
@@ -330,12 +403,29 @@
     if(action==='finish'){
      if(dispatch&&!matches)return {finished:false};
      const patch={[dispatchKey]:null,[runningKey]:false,[documentKey]:null};
-     if(matches&&Array.isArray(dispatch.jobIds)&&dispatch.jobIds.includes(value.unknownId)){
+     const admitted=new Set(matches&&Array.isArray(dispatch.jobIds)?dispatch.jobIds:[]);
+     const protect=new Set(admitted.has(value.unknownId)?[value.unknownId]:[]);
+     // Coverage was claimed for the whole pool. Only a fresh complete market
+     // observation may reopen the untouched tail after an automatic stop.
+     if(matches&&value.recoverPending===true&&Array.isArray(state[trackerKey])){
+      const completed=new Set(dispatch.completedIds||[]);
+      patch[trackerKey]=state[trackerKey].map(row=>{
+       if(row?.status!=='pending'||row.executionStartedAt!=null||row.alreadyTaken||row.takeConfirmed||
+          row.canComplete||!admitted.has(row.jobId)||completed.has(row.jobId)||protect.has(row.jobId))return row;
+       protect.add(row.jobId);
+       return {...row,status:'not-started'};
+      });
+     }
+     let recheckAt;
+     if(protect.size){
       const held=Array.isArray(state[heldKey])?state[heldKey]:[];
-      patch[heldKey]=[...new Set([...held,value.unknownId])];
+      patch[heldKey]=[...new Set([...held,...protect])];
+      const at=Date.now();
+      patch[prefix+'autoJobsUnconfirmedAt']=at;
+      if(value.recoverPending===true)recheckAt=at+interruptedJobHoldMs;
      }
      await raw.set(patch);
-     return {finished:true};
+     return {finished:true,recheckAt};
     }
     if(action==='results'){
      if(!matches||!Array.isArray(dispatch.jobIds)||!Array.isArray(value.jobs))return {saved:false};
@@ -350,7 +440,12 @@
       if(row.status==='done')completed.add(row.jobId);
       changed=true;
      }
-     if(changed)await raw.set({[historyKey]:[...history.values()],[dispatchKey]:{...dispatch,completedIds:[...completed]}});
+     if(changed){
+      const patch={[historyKey]:[...history.values()],[dispatchKey]:{...dispatch,completedIds:[...completed]}};
+      const held=state[heldKey];
+      if(Array.isArray(held)&&held.some(id=>completed.has(id)))patch[heldKey]=held.filter(id=>!completed.has(id));
+      await raw.set(patch);
+     }
      return {saved:changed};
     }
     throw Error('CENTER_STORE_OPERATION');
@@ -472,7 +567,7 @@
   const subscriberChanges=changeViews(mapped);
   for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(),'local');}catch{}
  });
- root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),reconcileJobs:v=>call('reconcileJobs',v),marketJobRun:v=>call('marketJobRun',v),onChanged:events});
+ root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),recordMarketJobs:v=>call('recordMarketJobs',v),reconcileJobs:v=>call('reconcileJobs',v),marketJobRun:v=>call('marketJobRun',v),onChanged:events});
 })(globalThis);
 
 

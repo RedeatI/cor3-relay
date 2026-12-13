@@ -438,11 +438,18 @@ test('a jobs reply follows its own socket request even if a different market was
  c.publish('market',{event:{action:'get.jobs'},data:{jobs:[{id:'synthetic-home'}]}},first);
  assert.equal(sent.at(-1).marketType,'home');
  assert.equal(sent.at(-1).jobsReadId,sent.at(-2).market.relayJobsReadId);
+ assert.equal(sent.at(-2).jobsReadId,sent.at(-1).jobsReadId);
+ assert.equal(sent.at(-2).hasRecentJobs,false);
  assert.equal(browser.__cor3HomeMarketCache.jobs[0].id,'synthetic-home');
  assert.equal(browser.__cor3UsolMarketCache.jobs.length,0);
  const current=browser.__cor3HomeMarketCache.relayJobsReadId;
  c.publish('market',{event:{action:'get.options'},data:{market:{id:ids.home,marketName:'CORE'}}},second);
  assert.equal(browser.__cor3HomeMarketCache.relayJobsReadId,current);
+ assert.equal(sent.at(-1).jobsReadId,undefined);
+
+ request(first,ids.home);
+ c.publish('market',{event:{action:'get.jobs'},data:{jobs:[],recentJobs:[],nextJobsResetAt:'2026-12-09T00:00:00Z'}},first);
+ assert.equal(sent.at(-2).hasRecentJobs,true);
 
  request(first,ids.home);
  request(first,ids.usol);

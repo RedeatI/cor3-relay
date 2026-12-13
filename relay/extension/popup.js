@@ -2352,12 +2352,49 @@
     const projection = globalThis.Cor3LoadoutDetails;
     if (projection?.marketFitKind?.(lot)) observeCenterRead(showMarketFitPreview(popup, lot, projection));
   }
+  function marketJobRows(market, now = Date.now()) {
+    return globalThis.Cor3JobBatchFactory.marketJobRows(market, now, undefined, true);
+  }
+  function marketJobTable(rows) {
+    const statusLabels = {
+      available: ["popup.marketJobAvailable", "Available", "var(--accent-cyan)"],
+      taken: ["popup.marketJobTaken", "Accepted", "var(--accent-orange)"],
+      ready: ["popup.marketJobReady", "Ready to turn in", "var(--accent-green)"],
+      failed: ["popup.marketJobFailed", "Failed", "var(--accent-red)"],
+      completed: ["popup.marketJobCompleted", "Completed", "var(--accent-green)"],
+      expired: ["popup.expired", "Expired", "var(--text-muted)"],
+    };
+    let html = `<table class="market-job-table"><thead><tr>
+      <th scope="col" data-i18n-key="popup.job">Job</th><th scope="col" data-i18n-key="popup.server2">Server</th>
+      <th scope="col" data-i18n-key="c3.tabs.status">Status</th><th scope="col" data-i18n-key="popup.rewardPenalty">Reward/Penalty</th>
+      </tr></thead><tbody>`;
+    const format = value => _escapeMarkupValue(Number(value).toLocaleString(popupLocaleTag()));
+    for (const { job, status } of rows) {
+      const [key, fallback, color] = statusLabels[status];
+      const name = job.name || job.id || "—";
+      const server = job.relatedServers?.[0]?.serverName || "—";
+      const amounts = [];
+      if (status === "failed" || status === "expired") {
+        if (job.reputationPenalty > 0) amounts.push(`⭐ −${format(job.reputationPenalty)}`);
+        else if (job.deposit > 0) amounts.push(`💰 −${format(job.deposit)}`);
+      } else {
+        if (job.rewardCredits > 0) amounts.push(`💰 ${format(job.rewardCredits)}`);
+        if (job.deposit > 0 && status !== "completed") amounts.push(`(−${format(job.deposit)})`);
+        if (job.rewardReputation > 0) amounts.push(`⭐ ${format(job.rewardReputation)}`);
+      }
+      html += `<tr><td>${_escapeMarkupValue(name)}</td><td>${_escapeMarkupValue(server)}</td>
+        <td style="color:${color}" data-i18n-key="${key}">${fallback}</td><td>${amounts.join(" · ") || "—"}</td></tr>`;
+    }
+    return html + "</tbody></table>";
+  }
   function renderMarketInto(container, data, labelPrefix, idPrefix) {
     var openSections = Object.create(null);
     container.querySelectorAll(".expandable-header.open").forEach((hdr) => {
       var key = hdr.getAttribute("data-expand") || hdr.id;
       if (key) openSections[key] = true;
     });
+    const currentWasOpen = container.querySelector(".market-job-current")?.open === true;
+    const historyWasOpen = container.querySelector(".market-job-history")?.open === true;
     _clearEl(container);
     if (!data || !data.market) {
       container.replaceChildren(_noData(["popup.noMarketDataAvailable", "No market data available."], ["popup.makeSureYouHaveTheCor3GgTab", "Make sure you have the cor3.gg tab open."]));
@@ -2382,17 +2419,12 @@
       html += `<span data-i18n-key="popup.marketReputationMax">Max level</span>: ${flag(rep.isMaxLevel)}`;
       html += `</div>`;
     }
-    const jobs = Array.isArray(md.jobs) ? md.jobs.filter(job => job && typeof job === "object") : [];
-    const recentJobs = Array.isArray(md.recentJobs) ? md.recentJobs.filter(job => job && typeof job === "object") : [];
+    const { current: currentJobs, history: jobHistory } = marketJobRows(md);
     const lots = Array.isArray(md.lots) ? md.lots.filter(lot => lot && typeof lot === "object") : [];
-    const jobCount = jobs.length;
-    const availableJobs = jobs.filter((j) => !j.isCompleted && !j.isExpired).length;
     if (md.nextJobsResetAt) {
       const remaining = formatTimeRemaining(md.nextJobsResetAt);
       const timer = popupMessage("popup.jobsResetRemaining", { remaining }, `⏳ Jobs Reset: ${remaining}`);
       html += `<div class="${_escapeMarkupValue(idPrefix)}-reset-timer" style="font-size:11px;color:var(--accent-orange);margin-bottom:8px;">${_escapeMarkupValue(timer)}</div>`;
-    } else if (jobCount > 0) {
-      html += `<div style="font-size:11px;color:var(--accent-orange);margin-bottom:8px;"><span data-i18n-key="popup.jobs2">Jobs:</span> ${_escapeMarkupValue(availableJobs)}/${_escapeMarkupValue(jobCount)}</div>`;
     }
     html += `<div class="expandable-header" id="${_escapeMarkupValue(idPrefix)}ItemsToggle"><span class="expand-arrow">▶</span><span class="expand-label"><span data-i18n-key="popup.itemsList">Items List (</span>${lots.length})</span></div>`;
     html += `<div class="expandable-body" id="${_escapeMarkupValue(idPrefix)}ItemsBody">`;
@@ -2491,85 +2523,39 @@
       html += "<div class=\"no-decisions\" data-i18n-key=\"popup.noItemsInMarket\">No items in market.</div>";
     }
     html += `</div>`;
-    const openJobs = jobs.filter((j) => !j.isCompleted && !j.isExpired).map((j) => ({ ...j, _status: "OPEN" }));
-    const recentActive = recentJobs.filter((j) => j.status === "TAKEN" || j.status === "FAILED").map((j) => ({ ...j, _status: j.status === "FAILED" ? "FAILED" : "IN PROGRESS" }));
-    const completedJobs = jobs.filter((j) => j.isCompleted || j.isExpired).map((j) => ({ ...j, _status: j.isCompleted ? "COMPLETED" : "EXPIRED" }));
-    const allJobsList = [...openJobs, ...recentActive, ...completedJobs];
-    const activeJobCount = openJobs.length + recentActive.length;
-    html += `<div class="expandable-header" id="${_escapeMarkupValue(idPrefix)}JobsToggle"><span class="expand-arrow">▶</span><span class="expand-label"><span data-i18n-key="popup.jobsList">Jobs List (</span>${_escapeMarkupValue(activeJobCount)}/${_escapeMarkupValue(allJobsList.length)})</span></div>`;
-    html += `<div class="expandable-body" id="${_escapeMarkupValue(idPrefix)}JobsBody">`;
-    if (allJobsList.length > 0) {
-      allJobsList.sort((a, b) => {
-        const sA = (a.relatedServers && a.relatedServers[0] ? a.relatedServers[0].serverName : "") || "";
-        const sB = (b.relatedServers && b.relatedServers[0] ? b.relatedServers[0].serverName : "") || "";
-        return sA.localeCompare(sB);
-      });
-      html += `<table style="width:100%;font-size:10px;border-collapse:collapse;margin-bottom:4px;">`;
-      html += `<tr style="color:var(--text-dim);border-bottom:1px solid var(--border);"><th style="text-align:left;padding:3px 4px;" data-i18n-key="popup.job">Job</th><th style="text-align:left;padding:3px 4px;" data-i18n-key="popup.server2">Server</th><th style="text-align:center;padding:3px 4px;" data-i18n-key="c3.tabs.status">Status</th><th style="text-align:right;padding:3px 4px;" data-i18n-key="popup.rewardPenalty">Reward/Penalty</th></tr>`;
-      for (const job of allJobsList) {
-        const dimStyle = job._status === "COMPLETED" || job._status === "EXPIRED" ? "opacity:0.5;" : "";
-        const jobName = job.name || job.id || "Unknown";
-        const serverName = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].serverName : "N/A";
-        let rewardStr = "--";
-        let rewardColor = "var(--accent-green)";
-        const isFailed = job._status === "FAILED" || job._status === "EXPIRED";
-        if (isFailed) {
-          if (job.reputationPenalty > 0) {
-            rewardStr = `<span style="color:var(--accent-red,#f38ba8);">\u2B50 -${_escapeMarkupValue(job.reputationPenalty.toLocaleString(popupLocaleTag()))}</span>`;
-            rewardColor = "var(--accent-red, #f38ba8)";
-          } else if (job.deposit > 0) {
-            rewardStr = `<span style="color:var(--accent-red,#f38ba8);">\u{1F4B0} -${_escapeMarkupValue(job.deposit.toLocaleString(popupLocaleTag()))}</span>`;
-            rewardColor = "var(--accent-red, #f38ba8)";
-          }
-        } else {
-          if (job.rewardCredits) {
-            rewardStr = `\u{1F4B0} ${_escapeMarkupValue(job.rewardCredits.toLocaleString(popupLocaleTag()))}`;
-            if (job.deposit) rewardStr += ` <span style="color:var(--accent-red,#f38ba8);">(-${_escapeMarkupValue(job.deposit.toLocaleString(popupLocaleTag()))})</span>`;
-          }
-          if (job.rewardReputation) {
-            rewardStr += ` \xB7 \u2B50 ${_escapeMarkupValue(job.rewardReputation)}`;
-          }
-        }
-        let statusColor, statusIcon;
-        switch (job._status) {
-          case "OPEN":
-            statusColor = "var(--accent-blue, #89b4fa)";
-            statusIcon = "\u{1F539}";
-            break;
-          case "IN PROGRESS":
-            statusColor = "var(--accent-orange, #fab387)";
-            statusIcon = "\u{1F504}";
-            break;
-          case "FAILED":
-            statusColor = "var(--accent-red, #f38ba8)";
-            statusIcon = "\u274C";
-            break;
-          case "COMPLETED":
-            statusColor = "var(--accent-green, #a6e3a1)";
-            statusIcon = "\u2705";
-            break;
-          case "EXPIRED":
-            statusColor = "var(--text-dim, #6c7086)";
-            statusIcon = "\u23F0";
-            break;
-          default:
-            statusColor = "var(--text-dim)";
-            statusIcon = "\u2014";
-            break;
-        }
-        html += `<tr style="${dimStyle}border-bottom:1px solid var(--border);">`;
-        html += `<td style="padding:3px 4px;color:var(--text-secondary);">${_escapeMarkupValue(jobName)}</td>`;
-        html += `<td style="padding:3px 4px;color:var(--text-muted);">${_escapeMarkupValue(serverName)}</td>`;
-        html += `<td style="padding:3px 4px;text-align:center;color:${_escapeMarkupValue(statusColor)};font-size:9px;">${_escapeMarkupValue(statusIcon)} ${_escapeMarkupValue(job._status)}</td>`;
-        html += `<td style="padding:3px 4px;text-align:right;color:${_escapeMarkupValue(rewardColor)};">${rewardStr}</td>`;
-        html += `</tr>`;
-      }
-      html += `</table>`;
+    html += `<details class="market-job-current"${currentWasOpen ? " open" : ""}>
+      <summary><span data-i18n-key="popup.marketJobsCurrent">Current jobs</span> (${currentJobs.length})</summary>`;
+    if (currentJobs.length > 0) html += marketJobTable(currentJobs);
+    else if (Array.isArray(md.jobs) || Array.isArray(md.recentJobs)) {
+      html += '<div class="no-decisions" data-i18n-key="popup.noJobsAvailable">No jobs available.</div>';
     } else {
-      html += "<div class=\"no-decisions\" data-i18n-key=\"popup.noJobsAvailable\">No jobs available.</div>";
+      html += '<div class="no-decisions" data-i18n-key="popup.noJobsAvailableClickToRefreshMarketData">No jobs available. Click 🔄 to refresh market data.</div>';
     }
-    html += `</div>`;
+    html += `</details>`;
+    if (jobHistory.length > 0) {
+      html += `<details class="market-job-history"${historyWasOpen ? " open" : ""}>
+        <summary><span data-i18n-key="popup.marketJobsHistory">Job history</span> (${jobHistory.length})</summary>
+        <div class="market-job-history-rows"></div>
+        <button type="button" class="market-job-more" data-i18n-key="popup.marketJobsShowMore" hidden>Show more</button>
+      </details>`;
+    }
     _setTrustedMarkup(container, html);
+    const history = container.querySelector(".market-job-history");
+    if (history) {
+      const list = history.querySelector(".market-job-history-rows");
+      const more = history.querySelector(".market-job-more");
+      let shown = 0;
+      const showNext = () => {
+        if (shown >= jobHistory.length) return;
+        shown = Math.min(shown + 15, jobHistory.length);
+        _setTrustedMarkup(list, marketJobTable(jobHistory.slice(0, shown)));
+        more.hidden = shown === jobHistory.length;
+        if (more.hidden && document.activeElement === more) history.querySelector("summary").focus();
+      };
+      history.addEventListener("toggle", () => { if (history.open && !shown) showNext(); });
+      more.addEventListener("click", showNext);
+      if (history.open) showNext();
+    }
     container.querySelectorAll(".expandable-header").forEach((hdr) => {
       var key = hdr.getAttribute("data-expand") || hdr.id;
       if (key && openSections[key]) {
@@ -2597,8 +2583,8 @@
     const cleanupBtnMap = { home: "cleanupCoreMarketBtn", dark: "cleanupDarkMarketBtn", soyuz: "cleanupSoyuzMarketBtn", usol: "cleanupUsolMarketBtn" };
     const cleanupBtn = document.getElementById(cleanupBtnMap[idPrefix]);
     if (cleanupBtn) {
-      const failedJobs = recentJobs.filter((j) => j.status === "FAILED");
-      cleanupBtn.style.display = failedJobs.length > 0 ? "" : "none";
+      const hasFailedJobs = Array.isArray(md.recentJobs) && md.recentJobs.some(job => job?.status === "FAILED");
+      cleanupBtn.style.display = hasFailedJobs ? "" : "none";
     }
   }
   function renderMarket(data) {
@@ -5087,12 +5073,9 @@
       setPopupMessage(timerDiv, "popup.jobsResetRemaining", { remaining }, `⏳ Jobs Reset: ${remaining}`);
       container.appendChild(timerDiv);
     }
-    const openJobs = (data.jobs || []).filter((j) => !j.isCompleted && !j.isExpired);
-    const takenJobs = (data.recentJobs || []).filter((j) => j.status === "TAKEN");
-    for (const tj of takenJobs) {
-      tj._isTaken = true;
-    }
-    const availableJobs = [...openJobs, ...takenJobs];
+    const rows = globalThis.Cor3JobBatchFactory.marketJobRows(data, Date.now(), MARKET_IDS2[marketKey]).current;
+    const availableJobs = rows.map(row => row.job);
+    const accepted = new Set(rows.filter(row => row.status !== "available").map(row => row.job.id));
     if (availableJobs.length === 0) {
       const noJobsDiv = document.createElement("div");
       noJobsDiv.className = "auto-jobs-no-jobs";
@@ -5126,7 +5109,7 @@
       const label = document.createElement("span");
       label.className = "job-type-label";
       label.textContent = typeName;
-      const takenCount = jobs.filter((j) => j._isTaken).length;
+      const takenCount = jobs.filter((j) => accepted.has(j.id)).length;
       const buggedCount = jobs.filter((j) => isJobBugged(j)).length;
       const count = document.createElement("span");
       count.className = "job-type-count";
@@ -5164,7 +5147,7 @@
     selectAllLabel.className = "job-type-label";
     selectAllLabel.setAttribute("for", selectAllCb.id);
     setPopupMessage(selectAllLabel, "popup.selectAll", {}, "Select All");
-    const totalTaken = takenJobs.length;
+    const totalTaken = accepted.size;
     const selectAllCount = document.createElement("span");
     selectAllCount.className = "job-type-count";
     if (totalTaken > 0) {
@@ -5400,56 +5383,28 @@
       autoJobsStartBtn.className = "auto-jobs-btn-start stop";
       const { marketData, darkMarketData, soyuzMarketData, usolMarketData } = await Cor3CenterStore.get(["marketData", "darkMarketData", "soyuzMarketData", "usolMarketData"]);
       const jobsToRun = [];
-      const seenTakenJobIds = /* @__PURE__ */ new Set();
-      for (const marketKey of ["home", "dark", "soyuz", "usol"]) {
-        const md = marketKey === "home" ? marketData : marketKey === "dark" ? darkMarketData : marketKey === "usol" ? usolMarketData : soyuzMarketData;
+      const seenJobIds = new Set();
+      const markets = { marketData, darkMarketData, soyuzMarketData, usolMarketData };
+      const at = Date.now();
+      for (const [marketKey, meta] of Object.entries(globalThis.Cor3JobBatchFactory.markets)) {
+        const md = markets[meta.key];
         if (!md) continue;
-        const selectedTypes = autoJobsSelectedTypes[marketKey] || [];
-        if (selectedTypes.length === 0) continue;
-        const openJobs = (md.jobs || []).filter((j) => !j.isCompleted && !j.isExpired && selectedTypes.includes(j.name));
-        const takenJobs = (md.recentJobs || []).filter((j) => j.status === "TAKEN" && selectedTypes.includes(j.name));
-        for (const job of openJobs) {
-          const serverName = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].serverName : "None";
-          const serverId = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].id : job.conditions && job.conditions.serverConfigId ? job.conditions.serverConfigId : null;
+        const rows = globalThis.Cor3JobBatchFactory.marketJobRows(md, at, meta.id).current;
+        for (const { job, status } of rows) {
+          const alreadyTaken = status !== "available";
+          const owner = alreadyTaken ? resolveRecentJobMarket(job, marketKey, markets) : marketKey;
+          if (seenJobIds.has(job.id) || !autoJobsSelectedTypes[owner]?.includes(job.name)) continue;
+          seenJobIds.add(job.id);
+          const server = job.relatedServers?.[0];
           jobsToRun.push({
-            jobId: job.id,
-            name: job.name,
-            type: job.name,
-            serverName,
-            serverId,
-            marketId: MARKET_IDS2[marketKey],
-            marketKey,
-            rewardCredits: job.rewardCredits,
-            rewardReputation: job.rewardReputation,
+            jobId: job.id, name: job.name, type: job.name,
+            serverName: server?.serverName || "None",
+            serverId: server?.id || job.conditions?.serverConfigId || null,
+            marketId: MARKET_IDS2[owner], marketKey: owner,
+            rewardCredits: job.rewardCredits, rewardReputation: job.rewardReputation,
             deposit: job.deposit || 0,
-            conditions: job.conditions ? job.conditions.items || job.conditions : [],
-            alreadyTaken: false,
-            canComplete: false,
-            status: "pending"
-          });
-        }
-        for (const job of takenJobs) {
-          if (seenTakenJobIds.has(job.id)) continue;
-          seenTakenJobIds.add(job.id);
-          const trueMarketKey = resolveRecentJobMarket(job, marketKey, { marketData, darkMarketData, soyuzMarketData, usolMarketData });
-          const serverName = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].serverName : "None";
-          const serverId = job.relatedServers && job.relatedServers[0] ? job.relatedServers[0].id : job.conditions && job.conditions.serverConfigId ? job.conditions.serverConfigId : null;
-          if (!selectedTypes.includes(job.name) && trueMarketKey !== marketKey) continue;
-          jobsToRun.push({
-            jobId: job.id,
-            name: job.name,
-            type: job.name,
-            serverName,
-            serverId,
-            marketId: MARKET_IDS2[trueMarketKey],
-            marketKey: trueMarketKey,
-            rewardCredits: job.rewardCredits,
-            rewardReputation: job.rewardReputation,
-            deposit: job.deposit || 0,
-            conditions: job.conditions ? job.conditions.items || job.conditions : [],
-            alreadyTaken: true,
-            canComplete: !!job.canComplete,
-            status: "pending"
+            conditions: job.conditions?.items || job.conditions || [],
+            alreadyTaken, canComplete: status === "ready", status: "pending"
           });
         }
       }
@@ -5739,7 +5694,7 @@
         const completed = completedMap[jobId];
         if (completed) return { status: completed.status, reward: completed.reward, error: completed.error, lockExpiresAt: completed.lockExpiresAt || null, maintenanceEndsAt: completed.maintenanceEndsAt || null };
         const tracked = trackerMap[jobId];
-        if (tracked && tracked.status && tracked.status !== "pending") {
+        if (tracked && tracked.status && tracked.status !== "pending" && tracked.status !== "not-started") {
           const status = tracked.status === "running" && !trackerIsRunning ?
             (fallbackStatus === "done" ? "done" : "unconfirmed") : tracked.status;
           return { status, reward: tracked.reward || null, error: tracked.error || null, lockExpiresAt: tracked.lockExpiresAt || null, maintenanceEndsAt: tracked.maintenanceEndsAt || null };
@@ -5769,7 +5724,7 @@
       }
       for (const tj of autoJobsTracker) {
         if ((tj.marketKey || "home") !== ms.key || seenIds.has(tj.jobId)) continue;
-        const resolved = resolveStatus(tj.jobId, tj.status === "pending" ? "open" : tj.status || "open");
+        const resolved = resolveStatus(tj.jobId, ["pending","not-started"].includes(tj.status) ? "open" : tj.status || "open");
         allJobs.push({ id: tj.jobId, name: tj.name, type: tj.type || tj.name, serverName: tj.serverName || "None", status: resolved.status, reward: resolved.reward, error: resolved.error, lockExpiresAt: resolved.lockExpiresAt, maintenanceEndsAt: resolved.maintenanceEndsAt });
         seenIds.add(tj.jobId);
       }

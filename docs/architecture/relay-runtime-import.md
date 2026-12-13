@@ -117,7 +117,9 @@ The sender records the market identity once, including when the request is
 encoded as MessagePack.
 Automatic market rounds compare the current document's verified jobs receipt
 with the list it identifies. Options and lot updates preserve the jobs
-revision in their merged cache. The page wakes the scheduler after the receipt
+revision in their merged cache. The store writes each correlated jobs snapshot
+and its receipt together. A transport timeout is logged and leaves the last
+verified jobs revision intact. The page wakes the scheduler after the receipt
 is persisted and again when the matching refresh ticket releases the endpoint.
 The scheduler still waits for timed activity, respects explicit off settings
 and retains a reservation when dispatch is uncertain.
@@ -129,8 +131,16 @@ marker, including while a batch is being admitted. A confirmed missing prerequis
 rules out repeated attempts through the same node. Independent alternatives
 remain eligible. If every path is ruled out for missing software, the batch
 records that reason and skips the job.
+When the next complete market reply confirms a held job is still available,
+the store may clear its hold and coverage for that market. A recent interruption
+must first age by one minute. A pending dispatch, a matching recent game entry
+or a recorded terminal outcome retains the hold. Releasing a hold does not
+submit a job. Normal queue, account and market admission checks still apply.
 When the batch still holds an expired endpoint lease, the panel shows this
 state and waits for completion acknowledgement before allowing another batch.
+The executor supplies its actual batch start and the start of the current
+job attempt on the existing ticketed tracker. The panel computes elapsed
+time locally. Queue and refresh timestamps cannot start that clock.
 An account's recent job tracker remains historical even when the previous
 document's batch flag is reconciled. Incomplete rows in history or a finished
 batch are shown as unconfirmed. Only the current scoped queue and batch decide
@@ -279,6 +289,19 @@ document and window for three minutes before it is eligible for recovery.
 The watchdog checks page permissions and independent Daily, maintenance and
 valuable-item activity again after asynchronous page verification. The
 stalled market batch can resume from its existing receipt after a reload.
+
+When page binding is restored and an interrupted dispatch still has unresolved
+offers, Relay schedules one jobs-only market read after the existing hold
+expires, provided market refresh and automatic market jobs are enabled.
+Only the fresh, complete game list may release a protected offer. A manual
+batch that finds only protected offers reports unconfirmed results.
+Automatic admission may continue from a later verified market read when the
+previous batch stopped before requesting an executor.
+
+A verified game desktop that shrinks into the compact layout can request a
+window size recovery. The background accepts it only for the same previously
+bound document, in an unfocused normal browser window with that single game tab.
+Resizing leaves game admission revoked until the normal identity probe succeeds.
 The last connection recovery is kept in tab session storage and enforces a
 ten-minute interval between connection reloads across documents. Routine
 idle and read recovery keep their existing limits.
@@ -290,8 +313,11 @@ the page cannot safely recreate keeps the tab open. A refresh returns to the
 current game page. Calibration attempts and payments remain user-initiated.
 
 The ICE Wall solver observes rendered board changes and the round counter.
-Timers remain a fallback for deadlines. The solver confirms a round advance
-before progressing and does not replay clicks when the outcome is unknown.
+The visible game clock bounds both glyph matching and acknowledgement waits,
+with finite fallbacks while the clock is unavailable. The solver confirms a
+round advance before progressing and does not replay clicks when the outcome
+is unknown. A repeated target in reused SVGs requires changed glyphs at
+previously revealed positions to distinguish a redeal from the old board.
 
 Standalone market reads with a confirmed expired lease use the existing
 three-minute recovery check and page reload permission. Active batches and
@@ -887,3 +913,37 @@ the expired-loot release behavior from `3eae066`. Partial and full success
 enter the existing reward flow. Only a confirmed terminal state in the
 authoritative active list releases a stale payment hold for a row that is
 still present. A partial update or unfamiliar status keeps the hold.
+
+### Interrupted market rounds and expedition observations (2.4.21)
+
+An automatic stop can release the remaining offers only after a matching executor
+finish. The account store checks dispatch membership, prior execution, claim and
+completion evidence. It marks untouched offers as not started and holds them for
+a later full market receipt. The existing minimum hold and recent-job conflict
+checks apply before coverage is removed. A user stop never requests continuation.
+Timed game windows retain priority. Their close waits use wall time and a scoped
+removal observer so background throttling cannot multiply the timer budget.
+
+An authoritative RUNNING expedition with a nested mercenary and goalConfigId
+can confirm the matching destination. Contradictory identifiers stay unresolved.
+
+### Market admission and dispatch feedback (2.4.22)
+
+The existing batch module owns a pure projection of current offers and history.
+The worker, toolbar and page load it before evaluating selections. Only the
+table keeps historical rows for display. A terminal result supersedes an open
+copy, and an accepted job keeps its accepted state. A server-confirmed ready
+row may still be shown after the offer deadline, but automation continues to
+require an unexpired row.
+
+Within one market reset, the scheduler admits only new IDs or newly verified
+claim-only transitions. The coverage record tracks those transitions separately.
+The second read may drop a changed claim but cannot turn it into a new take.
+A matching successful result retires its own uncertainty hold in the same
+serialized write. Sibling offers, unknown replies and other documents retain
+their existing protection.
+
+Drone charge feedback uses a fresh battery and quoted mission costs. A pinned
+route reports its selected cost. Automatic selection reports the lowest
+reachable threshold only when no quoted mission is affordable. Missing options
+do not imply a zero-cost mission. The selector and dispatch settings are unchanged.

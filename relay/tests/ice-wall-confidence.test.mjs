@@ -15,6 +15,7 @@ test('a single partly revealed candidate cannot exclude an entirely unrevealed p
 function puzzle({duplicate=false}={}) {
  const selectors = {
   counter: '[data-sentry-element="SidebarCounterStyled"]',
+  clock: '[data-sentry-element="TimerBoxesStyled"]',
   preview: '[data-component-name="TargetPreview"]',
   board: '[data-component-name="WallBoard"]'
  };
@@ -22,8 +23,9 @@ function puzzle({duplicate=false}={}) {
  const timers = new Map(), clicks = [], statuses = [];
  const observers = new Set();
  const counter = { textContent: '0/3' };
+ let clock = null;
  const app = { innerText:"", querySelector(selector) {
-  return ({[selectors.counter]:counter,[selectors.preview]:preview,[selectors.board]:board})[selector] ?? null;
+  return ({[selectors.counter]:counter,[selectors.clock]:clock,[selectors.preview]:preview,[selectors.board]:board})[selector] ?? null;
  }};
  function region(signature, offset, owner) {
   const shapes = [0,1,2].map((shape,index) => {
@@ -94,8 +96,14 @@ function puzzle({duplicate=false}={}) {
   },
   start:()=>ctx.runIceWallSolver(),
   setCount:(completed,total=3)=>{counter.textContent=completed+'/'+total},
+  setClock:textContent=>{clock={textContent}},
   setTarget:signature=>{preview=region(signature,0,'preview')},
   setBoard:(signature,owner)=>{board=signature === undefined ? null : region(signature,10,owner)},
+  paintBoard:(signature,owner,retainOldGlyphs=false)=>{
+   const oldSide=retainOldGlyphs?board.querySelectorAll():region(40,10,'replacement').querySelectorAll();
+   const newSide=region(signature,20,owner).querySelectorAll();
+   board.querySelectorAll=()=>[...oldSide,...newSide];
+  },
   stop:()=>{active=false}
  };
 }
@@ -132,7 +140,7 @@ test('an advanced counter cannot reuse the old preview while the board is being 
 
 test('a late counter acknowledgement does not cause a retry', async()=>{
  const f=puzzle(),run=f.start();
- await f.advance(2200);
+ await f.advance(7200);
  assert.equal(f.clicks.length,1);
  f.setCount(1);
  f.setTarget(30);
@@ -146,10 +154,63 @@ test('a late counter acknowledgement does not cause a retry', async()=>{
 
 test('no counter acknowledgement stops the puzzle without a second click', async()=>{
  const f=puzzle(),run=f.start();
- await f.advance(5000);
+ await f.advance(16000);
  await run;
  assert.equal(f.clicks.length,1);
  assert.equal(f.statuses.at(-1).message,'Round did not advance; stopping this attempt');
+});
+
+test('a round can finish revealing after the former 45-second deadline', async()=>{
+ const f=puzzle();
+ f.setBoard(null,'hidden');
+ f.setClock('0M00S');
+ const run=f.start();
+ await f.advance(500);
+ assert.equal(f.clicks.length,0);
+ f.setClock('1M25S');
+ await f.advance(50000);
+ assert.equal(f.clicks.length,0);
+ assert.equal(f.statuses.some(entry=>entry.level==='error'),false);
+ f.setClock('0M35S');
+ f.setBoard(10,'late reveal');
+ await f.render();
+ assert.deepEqual(f.clicks.map(click=>click.owner),['late reveal']);
+ f.setCount(3);
+ await f.render();
+ await run;
+ assert.equal(f.statuses.at(-1).state,'complete');
+});
+
+test('a visible timer expiring prevents another click even if a match appears simultaneously', async()=>{
+ const f=puzzle();
+ f.setBoard(null,'hidden');
+ f.setClock('0M03S');
+ const run=f.start();
+ await f.advance(1000);
+ f.setClock('0M00S');
+ f.setBoard(10,'expired');
+ await f.render();
+ await run;
+ assert.equal(f.clicks.length,0);
+ assert.equal(f.statuses.at(-1).message,'No reliable glyph match before the deadline');
+ assert.equal(f.timers.size,0);
+});
+
+test('an acknowledgement can arrive after the no-clock fallback while the game still has time', async()=>{
+ const f=puzzle();
+ f.setClock('1M45S');
+ const run=f.start();
+ await f.advance(21000);
+ assert.equal(f.clicks.length,1);
+ f.setCount(1);
+ f.setTarget(30);
+ f.setBoard(30,'second');
+ await f.render();
+ assert.deepEqual(f.clicks.map(click=>click.owner),['first','second']);
+ f.stop();
+ await f.advance(200);
+ await run;
+ assert.equal(f.timers.size,0);
 });
 
 test('an ending event by itself never marks a round complete', async()=>{
@@ -187,6 +248,20 @@ test('the next round may deal the same shapes after replacing the preview and bo
  await run;
 });
 
+test('a repeated target can use recycled SVGs after the board is actually redealt', async()=>{
+ const f=puzzle(),run=f.start();
+ await f.advance(100);
+ f.setCount(1);
+ f.paintBoard(10,'more reveals',true);
+ await f.render();
+ assert.deepEqual(f.clicks.map(click=>click.owner),['first']);
+ f.paintBoard(10,'new board');
+ await f.render();
+ assert.deepEqual(f.clicks.map(click=>click.owner),['first','new board']);
+ f.stop();
+ await f.advance(200);
+ await run;
+});
 
 test('two fully matching groups no longer stop the first round at zero', async()=>{
  const f=puzzle({duplicate:true});
@@ -218,7 +293,7 @@ test('an existing mismatch and an unconfirmed click do not trigger an alternate 
  const f=puzzle({duplicate:true});
  f.app.innerText='EVENT LOG\n13:24 Glyph mismatch!';
  const run=f.start();
- await f.advance(5000);
+ await f.advance(16000);
  await run;
  assert.deepEqual(f.clicks.map(click=>click.owner),['first']);
  assert.equal(f.statuses.at(-1).message,'Round did not advance; stopping this attempt');

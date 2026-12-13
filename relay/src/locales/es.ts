@@ -6,6 +6,16 @@ import type { MessageId } from './en.ts';
 import { expeditionFeedback } from './expedition-feedback-pack.ts';
 
 export const messages = {
+    'c3.job.batchStarted': 'Lote iniciado a las {time}',
+    'c3.job.currentElapsed': 'Contrato actual desde las {time} · {elapsed} transcurridos',
+    'popup.marketJobsCurrent': 'Contratos actuales',
+    'popup.marketJobsHistory': 'Historial de contratos',
+    'popup.marketJobsShowMore': 'Mostrar más',
+    'popup.marketJobAvailable': 'Disponible',
+    'popup.marketJobTaken': 'Aceptado',
+    'popup.marketJobReady': 'Listo para entregar',
+    'popup.marketJobFailed': 'Fallido',
+    'popup.marketJobCompleted': 'Completado',
     ...workflowMessages.es,
     ...expeditionFeedback.es,
     ...reviewCopy.es,
@@ -693,6 +703,7 @@ export const messages = {
     "c3.copy.some-equipment-required-by-this-preset-is-unavailable": "Algunos equipos requeridos por este preset no están disponibles",
     "c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed": "Algunos trabajos en el lote anterior no están confirmados",
     "c3.copy.some-results-are-unconfirmed-check-tasks-and-logs": "Algunos resultados no están confirmados. Compruebe las tareas y los registros.",
+    "c3.copy.not-started": "Sin iniciar",
     "c3.copy.start-unconfirmed": "Inicio sin confirmar",
     "c3.copy.starting-tasks": "Inicio de tareas...",
     "c3.copy.startup-read-recovery": "Recuperación de startups",

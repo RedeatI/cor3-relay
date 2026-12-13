@@ -58,7 +58,7 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.15',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.22',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
   let cachedScope=null,equipmentView=null,cacheReadSequence=0;
   const heavyFields=Object.freeze({
@@ -216,10 +216,13 @@
     droneState.none=droneStatus(options)==='none';
     droneState.repair=options?.drone?.isRepairing===true||durability===0||(durability!==null&&drone.repairEnabled===true&&
      root.Cor3ExpeditionPriority?.droneNeedsRepair?.(options.drone,battery,drone)===true);
-    droneState.charging=drone.fullChargeOnly===true&&battery&&current<max?battery:null;
+    const target=battery&&!drone.fullChargeOnly&&!droneState.flight&&!droneState.none&&!droneState.repair
+     ?root.Cor3ExpeditionPriority?.droneChargeTarget?.(options,drone):null;
+    droneState.charging=drone.fullChargeOnly===true&&battery&&current<max?battery:
+     Number.isFinite(target)?{current,max,target}:null;
    }
    const mercFlight=fresh(data.expeditionsDataUpdatedAt)&&Array.isArray(data.expeditionsData)&&
-    data.expeditionsData.some(row=>id(row?.id)&&['PREPARING','IN_PROGRESS'].includes(row.status));
+    data.expeditionsData.some(row=>id(row?.id)&&['PREPARING','IN_PROGRESS','RUNNING'].includes(row.status));
    return {mercFlight,drone:droneState};
   }
   function jobsView(data,scope,live){
