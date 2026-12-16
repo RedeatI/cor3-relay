@@ -52,8 +52,8 @@
    blocked?message('runtime.blocked',`等待：${blocked}`,{reason:blocked}):'',
    message('runtime.dailyNext',`Daily 下次：${daily}`,{time:daily}),
    ...entries.map(x=>{
-    const text=language?.logText?.(x.code,x.message)??x.message;
-    return `${localTime(x.at,true)} ${text===x.message&&x.code?x.code+' ':''}${text}`;
+    const text=language?.logText?.(x.code,x.message,undefined,x.mailCounts,true)??[x.code,x.message].filter(Boolean).join(" ");
+    return `${localTime(x.at,true)} ${text}`;
    })
   ].filter(Boolean).join('\n');
  }

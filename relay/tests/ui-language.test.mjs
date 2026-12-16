@@ -290,3 +290,22 @@ test('the legacy helper-only row is gone and the saved pause remains available b
  assert.ok(!html.includes('id="uiLanguageSettings"'));
  assert.match(html,/<span id="helperModeLabel" data-i18n-key="popup.pauseAutomation">暂停自动化<\/span>/);
 });
+
+test('read, daily and wake events follow the game language and distinguish outcomes',()=>{
+ for(const locale of ['en','zh','de','fr','es','ja','ru']){
+  const {language}=fixture(locale);
+  const log=(code,message)=>language.logText(code,message,undefined,undefined,true);
+  assert.equal(log('event.unknown','detail'),'event.unknown detail');
+  const queued=language.message('runtime.event.queued');
+  assert.equal(log('queue.queued',queued),queued);
+  for(const [code,raw] of [['read.ok','READ_COMPLETE'],['read.loading','READ_STARTED'],['daily.schedule.next','Next daily hack check scheduled']]){
+   assert.ok(log(code,raw));assert.notEqual(log(code,raw),raw);assert.notEqual(log(code,raw),code);
+  }
+  assert.notEqual(log('read.loading','READ_STARTED'),log('read.loading','READ_RESUMED'));
+  assert.notEqual(log('read.partial','MARKET_DATA_TIMEOUT'),log('read.partial','MERC_DATA_TIMEOUT'));
+  assert.notEqual(log('daily.auto.api','Daily claim state parsed'),log('daily.auto.api','Daily claim API failed — will retry later'));
+  assert.equal(log('daily.auto.api','additional detail'),'daily.auto.api additional detail');
+  assert.equal(language.logText('daily.auto.api','additional detail'),'additional detail');
+  assert.match(log('market.heartbeat.gap','后台检查间隔 125 秒，已恢复'),/125/);
+ }
+});

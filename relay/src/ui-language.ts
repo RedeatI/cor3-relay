@@ -58,6 +58,23 @@ const unknownActivity: Record<keyof typeof activityLabels, MessageId> = {
 };
 
 const logLabels: Readonly<Record<string, MessageId>> = {
+    'read.loading': 'runtime.event.read.loading',
+    'read.ok': 'runtime.event.read.ok',
+    'read.blocked': 'runtime.event.read.blocked',
+    'read.partial': 'runtime.event.read.partial',
+    'read.cancelled': 'runtime.event.read.cancelled',
+    'read.unavailable': 'runtime.event.read.unavailable',
+    'daily.session.ready': 'runtime.event.daily.session.ready',
+    'daily.session.wait': 'runtime.event.daily.session.wait',
+    'daily.session.retry': 'runtime.event.daily.session.retry',
+    'daily.schedule.next': 'runtime.event.daily.schedule.next',
+    'daily.schedule.retry': 'runtime.event.daily.schedule.retry',
+    'daily.schedule.skip': 'runtime.event.daily.schedule.skip',
+    'daily.lock.busy': 'runtime.event.daily.lock.busy',
+    'daily.toggle.disable': 'runtime.event.daily.toggle.disable',
+    'daily.auto.skip': 'runtime.event.daily.auto.skip',
+    'daily.auto.inject': 'runtime.event.daily.auto.inject',
+    'stash.sort.unconfirmed': 'popup.sortUnknown',
     'market.auto.idle': 'c3.copy.waiting-for-new-tasks-from-any-market',
     'market.auto.off': 'c3.copy.automatic-batches-are-off',
     'market.auto.waiting': 'c3.copy.waiting-for-the-timed-activity-or-current-task',
@@ -104,7 +121,31 @@ export function create(initialGameLanguage?: Language) {
         fallback: string,
         target = language,
         mailCounts?: { pending?: unknown; eligible?: unknown },
+        includeUnknownCode = false,
     ): string {
+        // Older pages reuse one event code for several outcomes. Keep unknown messages intact.
+        if (code === 'read.loading' && fallback === 'READ_RESUMED') return uiCatalog.format(target, 'runtime.event.read.resumed');
+        if (typeof code === 'string' && code.startsWith('read.')) {
+            if (fallback === 'MARKET_DATA_TIMEOUT') return uiCatalog.format(target, 'runtime.event.read.marketTimeout');
+            if (fallback === 'MERC_DATA_TIMEOUT') return uiCatalog.format(target, 'runtime.event.read.mercTimeout');
+        }
+        if (code === 'daily.auto.api') {
+            if (fallback === 'Daily claim state parsed') return uiCatalog.format(target, 'runtime.event.daily.checked');
+            if (fallback?.startsWith('Daily claim API failed')) return uiCatalog.format(target, 'runtime.event.daily.session.retry');
+        }
+        if (code === 'daily.auto.token') {
+            if (fallback === 'No bearer token yet') return uiCatalog.format(target, 'runtime.event.daily.session.wait');
+            if (fallback?.startsWith('Current page session found')) return uiCatalog.format(target, 'runtime.event.daily.checking');
+        }
+        if (code === 'daily.auto.start') {
+            if (fallback === 'Daily hack start already in progress') return uiCatalog.format(target, 'runtime.event.daily.starting');
+            if (fallback === 'Skipped: autoDailyHackEnabled is off') return uiCatalog.format(target, 'runtime.event.daily.toggle.disable');
+            if (fallback === 'Skipped: Helper-Only Mode is enabled') return uiCatalog.format(target, 'runtime.event.daily.assist');
+        }
+        if (code === 'market.heartbeat.gap') {
+            const seconds = /^后台检查间隔 ([0-9]+) 秒，已恢复$/.exec(fallback)?.[1];
+            if (seconds) return uiCatalog.format(target, 'runtime.event.heartbeat', { seconds });
+        }
         if (code === 'expedition-mail.state') {
             const parts = [uiCatalog.format(target, 'runtime.event.expeditionMailState')];
             const counts = [
@@ -119,8 +160,9 @@ export function create(initialGameLanguage?: Language) {
             return parts.join(' · ');
         }
         if (typeof code === 'string' && Object.hasOwn(logLabels, code)) return uiCatalog.format(target, logLabels[code]!);
-        if (typeof fallback === 'string' && fallback.trim()) return fallback;
-        return typeof code === 'string' && /^[a-z][a-z0-9.-]{0,63}$/.test(code) ? code : '';
+        const key = typeof code === 'string' && /^[a-z][a-z0-9.-]{0,63}$/.test(code) ? code : '';
+        if (typeof fallback !== 'string' || !fallback.trim()) return key;
+        return includeUnknownCode && key && key !== fallback ? key + ' ' + fallback : fallback;
     }
     function activity(kind: keyof typeof activityLabels, code: unknown): string {
         const labels: Readonly<Record<string, MessageId>> = activityLabels[kind];

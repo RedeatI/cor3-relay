@@ -58,7 +58,7 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.4.22',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.5.0',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
   let cachedScope=null,equipmentView=null,cacheReadSequence=0;
   const heavyFields=Object.freeze({
@@ -235,7 +235,7 @@
    }));
    return {
     autoEnabled:data.autoRunMarketJobsEnabled!==false,autoStatus:autoMarket?.status()||null,
-    types:factory.resolveTypes(data.autoFinishAllJobTypes),batch:same(live,scope)?jobBatch.status(scope):null,
+    types:factory.resolveTypes(data.autoFinishAllJobTypes),batch:same(live,scope)?jobBatch.status(scope,data.autoJobsRunning?null:tracker,data.autoJobsTrackerUpdatedAt):null,
     executor:factory.executorStatus(live,scope,data.autoJobsRunning),reportedRunning:data.autoJobsRunning===true,
     recent:{at:Number(data.autoJobsTrackerUpdatedAt)||null,rows,
      unconfirmed:tracker.some(x=>x?.status==='running'||x?.status==='pending')},
@@ -302,7 +302,7 @@
    applyNumberSettings(input,patch,kind==='merc'?decisionNumbers:droneNumbers);
    if(Object.hasOwn(input,'goal')){
     const selected=input.goal;
-    if(typeof selected!=='string'||root.Cor3ExpeditionGoals?.normalize(selected)!==selected)throw error('PAGE_SETTING_INVALID');
+    if(typeof selected!=='string'||(!(kind==='merc'&&selected==='market-highest')&&root.Cor3ExpeditionGoals?.normalize(selected)!==selected))throw error('PAGE_SETTING_INVALID');
     patch.goal=selected;
    }
    if(!Object.keys(input).length)return {phase:'saved'};
@@ -691,7 +691,7 @@
     return {phase:'saved'};
    },
    async saveAutoReload(value,s){await check(s,true);if(typeof value!=='boolean')throw error('PAGE_SETTING_INVALID');await store.set({pageAutoReloadEnabled:value});await check(s,true);return {phase:'saved'};},
-saveAutoMarket,startAutoMarket:()=>autoMarket?.start(),wakeAutoMarket:delay=>autoMarket?.wake(delay),stopAutoMarket:()=>autoMarket?.stop(),onJobsState:fn=>{const off=jobBatch?.subscribe(fn),offQueue=root.Cor3NetworkRuntime?.subscribe?.(()=>jobBatch?.publish());return()=>{off?.();offQueue?.();};},runJobs:(selection,scope)=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.begin(scope,selection);},stopJobs:scope=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.stop(scope);},saveMerc:(x,s)=>save('merc',x,s),saveDrone:(x,s,location)=>save('drone',x,s,location)});
+saveAutoMarket,startAutoMarket:()=>autoMarket?.start(),catchUpAutoMarket:()=>autoMarket?.catchUp?.(),wakeAutoMarket:delay=>autoMarket?.wake(delay),stopAutoMarket:()=>autoMarket?.stop(),onJobsState:fn=>{const off=jobBatch?.subscribe(fn),offQueue=root.Cor3NetworkRuntime?.subscribe?.(()=>jobBatch?.publish());return()=>{off?.();offQueue?.();};},runJobs:(selection,scope)=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.begin(scope,selection);},stopJobs:scope=>{if(!jobBatch)throw error('PAGE_JOB_UNAVAILABLE');return jobBatch.stop(scope);},saveMerc:(x,s)=>save('merc',x,s),saveDrone:(x,s,location)=>save('drone',x,s,location)});
  }
  root.Cor3InPageControlsFactory=Object.freeze({create,keys:KEYS,cacheMs:CACHE_MS,cachePolicy:CACHE_POLICY});
 })(globalThis);

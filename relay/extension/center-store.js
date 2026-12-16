@@ -313,15 +313,43 @@
      }
      const remove=new Set(held);
      const open=new Set(market.jobs.filter(row=>{
-      if(!row||!remove.has(row.id)||blocked.has(row.id)||row.isCompleted||row.isExpired||
+      if(!row||!remove.has(row.id)||blocked.has(row.id)||row.isCompleted||row.isExpired||(row.marketId&&row.marketId!==market.market?.id)||
          (row.status!=null&&row.status!=='OPEN'&&row.status!=='AVAILABLE'))return false;
       const deadline=new Date(row.expiresAt||row.deadline).getTime();
       return !Number.isFinite(deadline)||deadline>now;
      }).map(row=>row.id));
+     // The latest market snapshot can also settle a stale, interrupted
+     // tracker. Preserve the original batch timestamp and never infer a
+     // result from an absent row or turn a TAKEN job into an offer.
+     const tracker=related[trackerKey];
+     if(Array.isArray(tracker)){
+      const terminal=new Map(),conflicts=new Set();
+      for(const row of market.recentJobs){
+       if(!remove.has(row?.id))continue;
+       if(row.marketId&&row.marketId!==market.market?.id){conflicts.add(row.id);continue;}
+       const result=row.status==='COMPLETED'?'done':row.status==='FAILED'?'failed':null;
+       if(!result||(terminal.has(row.id)&&terminal.get(row.id)!==result))conflicts.add(row.id);
+       else terminal.set(row.id,result);
+      }
+      const settled=new Set();
+      const updated=tracker.map(row=>{
+       if(!row||!['pending','running','not-started'].includes(row.status)||
+          (row.marketKey&&row.marketKey!==marketName)||conflicts.has(row.jobId))return row;
+       if(terminal.has(row.jobId)){
+        settled.add(row.jobId);
+        return {...row,status:terminal.get(row.jobId),error:null};
+       }
+       if(open.has(row.jobId)&&row.status==='pending'&&row.executionStartedAt==null&&!row.alreadyTaken&&!row.takeConfirmed&&!row.canComplete)
+        return {...row,status:'not-started'};
+       return row;
+      });
+      if(updated.some((row,i)=>row!==tracker[i]))patch[trackerKey]=updated;
+      if(settled.size)patch[heldKey]=held.filter(id=>!settled.has(id));
+     }
      if(open.size){
       const coverage=related[seenKey],entry=coverage?.[marketName];
       reopened=open.size;
-      patch[heldKey]=held.filter(id=>!open.has(id));
+      patch[heldKey]=(patch[heldKey]||held).filter(id=>!open.has(id));
       if(entry?.reset===market.nextJobsResetAt&&Array.isArray(entry.ids)){
        patch[seenKey]={...coverage,[marketName]:{...entry,ids:entry.ids.filter(id=>!open.has(id))}};
       }
@@ -351,7 +379,8 @@
       const rows=(await raw.get([trackerKey]))[trackerKey];
       if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
       const held=new Set(state[heldKey]);
-      if(Array.isArray(rows)&&rows.some(row=>row?.status==='not-started'&&held.has(row.jobId)))
+      if(Array.isArray(rows)&&rows.some(row=>held.has(row?.jobId)&&
+         (row.status==='not-started'||(row.status==='pending'&&row.executionStartedAt==null&&!row.alreadyTaken&&!row.takeConfirmed&&!row.canComplete))))
        return {cleared:false,recheckAt:Math.max(Date.now()+5000,heldAt+interruptedJobHoldMs)};
      }
      if((dispatch?.documentId===b.documentId&&value?.inactive!==true)||

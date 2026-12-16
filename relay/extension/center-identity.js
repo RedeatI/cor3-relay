@@ -6,7 +6,7 @@
  const clock=()=>root.performance?.now?.()??Date.now();
  const stableCheckMs=60000,unreadyCheckMs=15000,firstRetryMs=2000,maxRetryMs=30000;
  let documentId=null,last=null,hard=false,historyParked=false,observedIdentity=null,scanTimer=null,nextBindingRepair=0;
- let desktop=null,resizeTimer=null,lastResizeAttempt=0;
+ let desktop=null,resizeTimer=null,lastResizeAttempt=0,temporaryZoom=0,layoutFlight=false;
  const bad=(code,count=0)=>({code,count});
  function inspect(){try{
   if(hard||historyParked)return bad('CENTER_IDENTITY_REVOKED');
@@ -25,19 +25,40 @@
   try{Promise.resolve(api.runtime.sendMessage({type:'cor3-center-revoked',documentId:old})).catch(()=>{})}catch{}
  }
  function refresh(){const current=inspect();if(current.code){invalidate(current.code);return current;}if(last&&(last.account!==current.account||last.url!==current.url))invalidate();if(!documentId){documentId=nonce();schedule();}last=current;return {...current,documentId};}
+ function layoutBusy(){
+  return !root.Cor3PageLifetime||root.Cor3PageLifetime.timedWindows().length||
+   !!root.document.querySelector?.('dialog[open],[role="timer"],[aria-modal="true"]');
+ }
+ function requestLayout(message){
+  layoutFlight=true;
+  lastResizeAttempt=clock()||1;
+  Promise.resolve().then(()=>api.runtime.sendMessage(message)).then(result=>{
+   if(hard||historyParked||!result?.ok)return;
+   if(message.type==='cor3-center-restore-zoom')temporaryZoom=0;
+   else if(result.zoom>=0.5&&result.zoom<=0.8)temporaryZoom=result.zoom;
+   resize();
+  }).catch(()=>{}).finally(()=>{layoutFlight=false;});
+ }
  function recoverCompactWindow(current){
+  if(layoutFlight)return;
+  if(temporaryZoom){
+   // Use the native window width, not the larger CSS viewport produced by zoom.
+   if(current.documentId&&current.documentId===announced&&root.outerWidth>=1440&&
+      root.screen?.availWidth>=1440&&!layoutBusy())
+    requestLayout({type:'cor3-center-restore-zoom',documentId:current.documentId,zoom:temporaryZoom});
+   return;
+  }
+  if(lastResizeAttempt&&clock()-lastResizeAttempt<15000)return;
   if(current.code!=='CENTER_IDENTITY_SELECTOR_MISSING'||!desktop||
      desktop.url!==root.location.href||root.innerWidth>=1200||!(root.outerWidth>0&&root.outerWidth<1280)||
-     !root.document.getElementById?.('app')||!root.Cor3PageLifetime||
-     root.Cor3PageLifetime.timedWindows().length||
-     root.document.querySelector?.('dialog[open],[role="timer"],[aria-modal="true"]')||
-     lastResizeAttempt&&clock()-lastResizeAttempt<15000)return;
-  lastResizeAttempt=clock()||1;
+     !root.document.getElementById?.('app')||layoutBusy())return;
   const {availWidth,availHeight}=root.screen||{};
   const width=Math.max(1600,Math.min(desktop.width,availWidth||desktop.width));
   const height=Math.max(1000,Math.min(desktop.height,availHeight||desktop.height));
-  try{Promise.resolve(api.runtime.sendMessage({type:'cor3-center-compact-window',documentId:desktop.documentId,
-   width:Math.round(width),height:Math.round(height)})).catch(()=>{})}catch{}
+  const collapsed=desktop.availWidth>=1440&&availWidth>=800&&availWidth<1280&&root.innerWidth>=800&&root.innerHeight>=480;
+  requestLayout({type:'cor3-center-compact-window',documentId:desktop.documentId,
+   width:Math.round(width),height:Math.round(height),
+   ...(collapsed?{compactWidth:Math.floor(root.innerWidth)}:{})});
  }
  let announced=null, announcementFlight=false, nextAttempt=0, retryMs=firstRetryMs, noticeSequence=0, reconnectRequested=false,cancelAnnouncement=null;
  let connection={code:'CENTER_ACCOUNT_NOT_READY'};
@@ -62,7 +83,7 @@
   Promise.race([request,timeout]).then(result=>{
    if(sequence!==noticeSequence||hard||historyParked)return;
    connection={code:result?.ok?'CENTER_CONNECTED':result?.code||'CENTER_RECEIVER_UNAVAILABLE'};
-   if(result?.ok){announced=id;resetRetry();rememberDesktop(current);}else retry();
+   if(result?.ok){announced=id;resetRetry();rememberDesktop(current);if(temporaryZoom)resize();}else retry();
   },()=>{
    if(sequence===noticeSequence&&!hard&&!historyParked){connection={code:'CENTER_RECEIVER_UNAVAILABLE'};retry();}
   }).finally(()=>{clearTimeout(deadline);announcementFlight=false;cancelAnnouncement=null;if(reconnectRequested&&!hard&&!historyParked){reconnectRequested=false;announced=null;resetRetry();check();}else schedule();});
@@ -70,8 +91,10 @@
  function rememberDesktop(current){
   if(current.documentId!==announced||!(root.innerWidth>=1440)||!(root.outerWidth>=1440&&root.outerWidth<=8192)||
      !(root.outerHeight>=600&&root.outerHeight<=8192))return;
-  desktop={documentId:current.documentId,url:current.url,width:root.outerWidth,height:root.outerHeight};
-  lastResizeAttempt=0;
+  const availWidth=root.screen?.availWidth;
+  if(desktop?.documentId===current.documentId&&desktop.availWidth>=1440&&availWidth<1280)return;
+  desktop={documentId:current.documentId,url:current.url,width:root.outerWidth,height:root.outerHeight,availWidth};
+  if(!temporaryZoom)lastResizeAttempt=0;
  }
  function check(){if(!hard&&!historyParked){const current=refresh();rememberDesktop(current);recoverCompactWindow(current);announce(current);schedule();}}
  function resize(){

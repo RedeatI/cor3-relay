@@ -372,3 +372,48 @@ test('a market refresh keeps its cache and waits for the matching market timesta
     assert.equal(loads, 1);
     assert.equal(f.messages.length, 1);
 });
+
+const panel25=readFileSync(new URL('../extension/popup.js',import.meta.url),'utf8').replaceAll('\r','');
+function panelBlock(start,end){
+ const i=panel25.indexOf(start),j=panel25.indexOf(end,i+1);
+ assert.ok(i>=0&&j>i);return panel25.slice(i,j);
+}
+test('warehouse search constrains batch sales and fresh data cannot substitute a hidden item',async()=>{
+ const first={id:'a',name:'Water',tier:'COMMON',canSell:true,sellPrice:60};
+ const other={...first,id:'b',name:'Energy'};
+ const search={value:'wAt'},stash={items:[first,other]};
+ const c=vm.createContext({document:{getElementById:()=>search},invBatchRarity:null,invBatchTag:null,
+ _stashData:stash,_sorting:false,_invBatchSelling:true,setTimeout:fn=>fn(),
+ Cor3CenterUi:{send:async()=>({success:true})},Cor3CenterStore:{get:async()=>({stashData:stash,stashDataUpdatedAt:Date.now()})}});
+ vm.runInContext(panelBlock('  function stockQuery()', '  function filterStock()')+panelBlock('  function inventoryBatchMatches()', '  function saleNotice('),c);
+ const selected=c.saleSnapshot(c.inventoryBatchMatches());
+ assert.equal(selected,JSON.stringify([['a',1,60]]));
+ assert.equal(await c.checkSaleStock({id:1},selected),true);
+ first.sellPrice++;assert.equal(await c.checkSaleStock({id:1},selected),false);
+ first.sellPrice--;search.value='Energy';assert.equal(await c.checkSaleStock({id:1},selected),false);
+ search.value='';assert.equal(c.inventoryBatchMatches().length,2);
+});
+test('stopping a refresh lets the pending read settle and skips subsequent modules',async()=>{
+ const nodes=new Map(),getElementById=id=>{
+  if(!nodes.has(id))nodes.set(id,{dataset:{},classList:{add(){},remove(){}},setAttribute(){},removeAttribute(){},addEventListener(k,fn){this[k]=fn;}});
+  return nodes.get(id);
+ };
+ let release,extra=0;
+ const c=vm.createContext({document:{getElementById},refreshAllBtn:getElementById('refreshAllBtn'),isRefreshing:false,
+ fetchDailyOps:()=>new Promise(resolve=>{release=resolve;}),onLangChange(){},popupMessage:k=>k,
+ observeCenterRead(){},refreshAllTimestamps(){},humanDelay:async()=>{}});
+ for(const k of ['refreshMarket1Only','refreshMarket2Only','refreshMarket3Only','refreshMarket4Only','refreshExpeditionsOnly','refreshInventoryOnly','refreshMercenariesOnly','refreshArchivedOnly','refreshLoadoutOnly'])c[k]=async()=>{extra++;};
+ vm.runInContext(panelBlock('  const sequence=[','  // src/popup/auto-refresh.js'),c);
+ const work=c.refreshAllBtn.click();getElementById('stopRefresh').click();
+ assert.equal(c.refreshAllBtn.disabled,true);release(false);await work;
+ assert.equal(c.refreshAllBtn.disabled,false);assert.equal(extra,0);
+ assert.match(getElementById('refreshStep').textContent,/dailyOps2/);
+});
+test('mercenary wakeups handle a fast receipt, listener teardown and timeout without polling',async()=>{
+ let listener,timer;
+ const c=vm.createContext({setTimeout:fn=>{timer=fn;},clearTimeout(){},Cor3CenterStore:{get:async()=>({}),
+ onChanged:{addListener:fn=>listener=fn,removeListener:fn=>{assert.equal(listener,fn);listener=null;}}}});
+ vm.runInContext(panelBlock('  function waitForStorageKey(', '  function updateSelectAllState('),c);
+ const read=c.waitForStorageKey('ready');listener({ready:{newValue:true}},'local');assert.equal(await read,true);assert.equal(listener,null);
+ const missed=c.waitForStorageKey('ready');timer();assert.equal(await missed,false);assert.equal(listener,null);
+});

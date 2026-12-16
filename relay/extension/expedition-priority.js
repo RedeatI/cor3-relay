@@ -24,7 +24,7 @@
   function normalizeMercPriority(raw) {
     const s = raw || {};
     return {
-      goal: goals?.normalize(s.goal) ?? "default",
+      goal: s.goal === "market-highest" ? s.goal : goals?.normalize(s.goal) ?? "default",
       autoChooseMerc: bool(s.autoChooseMerc, false),
       // false = existing 4-tier policy
       autoChooseUsolFirst: bool(s.autoChooseUsolFirst, true),
@@ -150,24 +150,31 @@
       }
       return quoteMemo.get(key);
     }
+    const highest = p.goal === "market-highest";
     const available = [];
     for (const merc of list) {
       if (!merc || merc.status !== "AVAILABLE" || typeof merc.id !== "string" || !merc.id || !Object.hasOwn(quotes, quoteKey(merc))) continue;
-      if ((p.ignoreEliteMerc && merc._isElite) || (p.locationConfigId && merc._locationUnavailable)) continue;
+      if (((highest || p.ignoreEliteMerc) && merc._isElite) || (p.locationConfigId && merc._locationUnavailable)) continue;
       const config = quotes[quoteKey(merc)];
       if (!config || typeof config !== "object") continue;
       const candidate = { merc, config };
-      if (maxTotalCost !== null || p.goal === "sprint") {
+      if (maxTotalCost !== null || highest || p.goal === "sprint") {
         const cost = quote(candidate);
         if (!cost.explicit || (maxTotalCost !== null && cost.total > maxTotalCost)) continue;
       }
       if (merc.id === p.mercenaryId) return { id: merc.id, merc, reason: "manual", warning: "",
-        ...(p.goal === "sprint" ? {quotedTotal: quote(candidate).total} : {}) };
+        ...(highest || p.goal === "sprint" ? {quotedTotal: quote(candidate).total} : {}) };
       available.push(candidate);
     }
     const warning = p.mercenaryId ? MANUAL_FALLBACK_WARNING : "";
     if (available.length === 0) return { id: null, merc: null, reason: "no-candidate", warning };
     const compare = (a, b) => compareMerc(a, b, p, quote);
+    if (highest) {
+      const first = p.autoChooseUsolFirst ? "usol" : "home";
+      const rank = candidate => (candidate.merc._market === "usol" ? "usol" : "home") === first ? 0 : 1;
+      const winner = bestBy(available, (a,b) => rank(a)-rank(b) || quote(b).total-quote(a).total || compare(a,b));
+      return {id:winner.merc.id,merc:winner.merc,reason:"market-highest",quotedTotal:quote(winner).total,warning};
+    }
     const preferred = goals?.select(p.goal, available, candidate => {
       if (p.goal === "sprint") {
         const duration = own(candidate.config, "durationSeconds");
@@ -279,8 +286,11 @@
   function droneNeedsRepair(drone, battery, rawPriority) {
     const p = normalizeDronePriority(rawPriority);
     const battCur = Number.isFinite(battery?.current) ? battery.current : 100;
-    const needsDurabilityRepair = drone.durability <= p.repairDurabilityThreshold;
-    const needsLowBatteryRepair = p.repairOnLowBattery && battCur < p.lowBatteryThreshold && drone.durability < drone.maxDurability;
+    const durability = Number(drone.durability), maximum = Number(drone.maxDurability);
+    if (drone.durability == null || !Number.isFinite(durability) || durability < 0 || durability >= 100 ||
+        (Number.isFinite(maximum) && maximum > 0 && durability >= maximum)) return false;
+    const needsDurabilityRepair = durability <= p.repairDurabilityThreshold;
+    const needsLowBatteryRepair = p.repairOnLowBattery && battCur < p.lowBatteryThreshold && durability < maximum;
     return !!(needsDurabilityRepair || needsLowBatteryRepair);
   }
   function resolveDecisionOverrides(rawPriority, expeditionRiskScore, isVeteranExpedition) {

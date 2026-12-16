@@ -574,6 +574,7 @@
   function mercExpeditionStatus(entry) {
     const status = typeof entry?.status === 'string' ? entry.status.trim().toUpperCase().replace(/[ -]+/g, '_') : '';
     switch (status) {
+      case 'EVENT': return 'occupied';
       case 'FAILED': case 'FAILURE': case 'EXPIRED': case 'DEATH': case 'DEAD': case 'LOST':
       case 'ABANDONED': case 'CANCELED': case 'CANCELLED': case 'ARCHIVED':
         return 'closed';
@@ -583,6 +584,44 @@
       default:
         return 'occupied';
     }
+  }
+  function verifyEmptyMercSlot(task,merc) {
+    let settled=false;
+    function close(){
+      settled=true;
+      window.removeEventListener('message',receive);
+      clearTimeout(timer);
+    }
+    function finish(empty){
+      if(settled)return;
+      close();
+      if(!task.valid()||!autoSendInProgress)return;
+      if(empty&&cor3AutomationAllowed()&&!timedActivityRunning()){
+        requestCoreMercQuotes(task,merc);
+        return;
+      }
+      mercClaimReadAt=Date.now()+60000;
+      expeditionLog('mercenary-read-unconfirmed');
+      finishMercQuoteRound(task);
+    }
+    function receive(event){
+      if(event.origin!==location.origin||event.source!==window||event.data?.type!=='COR3_WS_EXPEDITIONS')return;
+      const {expeditions,authoritative,partial}=event.data;
+      if(!Array.isArray(expeditions))return;
+      if(expeditions.some(entry=>mercExpeditionStatus(entry)!=='closed'&&!_collectedExpeditionIds.has(entry?.id))){
+        close();
+        if(task.valid()&&autoSendInProgress)finishMercQuoteRound(task);
+        return;
+      }
+      if(authoritative===true&&partial===false)finish(true);
+    }
+    const timer=setTimeout(()=>finish(false),10000);
+    window.addEventListener('message',receive);
+    task.onRelease(()=>{
+      close();
+      if(mercLaunchTask===task)mercLaunchTask=null;
+    });
+    window.postMessage({type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true},location.origin);
   }
   function setInitialFetchDone(v) {
     _initialFetchDone = v;
@@ -694,7 +733,7 @@
             console.log("[COR3 Helper] Auto-send: merc refresh skipped (no longer active or another automation took over)");
             return;
           }
-          requestCoreMercQuotes(task,merc);
+          verifyEmptyMercSlot(task,merc);
         }, mercDelay);
         return;
       }
@@ -1395,6 +1434,7 @@
   var _dronePendingAction = null;
   var lastAutoLaunch = null;
   var refusedAutoLaunch = null;
+  var fullRepairReceipt = null;
   const recentDroneFlights = new Set();
   const droneHealthWarning = {code:"drone-health-waiting"};
   const droneDestroyedWarning = {code:"drone-destroyed"};
@@ -1457,6 +1497,7 @@
     recentDroneFlights.clear();
     _droneRateLimit = null;
     lastAutoLaunch = refusedAutoLaunch = null;
+    fullRepairReceipt = null;
     _clearDronePending();
   }
   function droneAmount(value) {
@@ -1537,6 +1578,7 @@
     } else if (recentDroneFlights.has(flight.id)) return;
     rememberDroneFlight(flight.id);
     lastAutoLaunch = refusedAutoLaunch = null;
+    fullRepairReceipt = null;
     expeditionLog("drone-launched");
     Cor3CenterStore.set(patch).catch(()=>{});
   }
@@ -1627,7 +1669,7 @@
             !sameDroneScope(optionsRead, scope) || optionsAge < 0 || optionsAge >= 60000) return;
         const options = optionsRead.data;
         const drone = options.drone;
-        if (!drone || options.activeMissionId || options.activeMission?.id) return;
+        if (!drone || options.activeMissionId || options.activeMission?.id || options.activeMission?.missionId) return;
         if (drone.isRepairing) {
           if (refusedAutoLaunch?.key === droneHealthKey(drone)) refusedAutoLaunch = null;
           return;
@@ -1640,9 +1682,15 @@
         const durability = droneDurability(drone);
         const healthKey = droneHealthKey(drone);
         const battery = { current: droneAmount(options.battery?.current), max: droneAmount(options.battery?.max) };
-        if (durability !== null && durability >= 0 && cfg.repairEnabled && expeditionRules.droneNeedsRepair(drone, battery, cfg)) {
+        // An already-full receipt outranks repeated stale get.options snapshots.
+        // Permit another repair after wear, without stopping charging or dispatch.
+        if (fullRepairReceipt && (fullRepairReceipt.key !== healthKey ||
+            (durability !== null && durability < fullRepairReceipt.durability))) fullRepairReceipt = null;
+        if (fullRepairReceipt && durability !== null) fullRepairReceipt.durability = Math.max(fullRepairReceipt.durability, durability);
+        if (!fullRepairReceipt && durability !== null && durability >= 0 && cfg.repairEnabled && expeditionRules.droneNeedsRepair(drone, battery, cfg)) {
           expeditionLog("drone-repair");
           const requestId = _setDronePending("repair", scope, durability, drone);
+          _dronePendingAction.healthKey = healthKey;
           window.postMessage({ type: "COR3_REPAIR_DRONE", targetDurability: 100, requestId }, "*");
           return;
         }
@@ -1685,20 +1733,33 @@
       }
     });
   }
-  function checkAutoDroneDecide(eventData) {
+  // Both live pushes and options snapshots may be the sole source of a decision.
+  function checkAutoDroneDecide(eventData, read = null, observedAt = Date.now()) {
+    const active = eventData?.activeMission;
+    const first = value => Array.isArray(value) ? value[0] : value;
+    const candidate = first(eventData?.event) ?? first(eventData?.events) ?? eventData?.decision ??
+      first(active?.event) ?? first(active?.events) ?? active?.decision ?? (read ? active : eventData);
+    const ev = candidate?.event ?? candidate;
+    const flight = consistentDroneId(eventData?.activeMissionId, active?.id, active?.missionId);
+    if (read && !flight) return;
+    const missionId = consistentDroneId(flight, eventData?.missionId, candidate?.missionId, ev?.missionId,
+      eventData?.mission?.missionId, eventData?.mission?.id);
+    if (!missionId || !droneId(ev?.eventId)?.trim() || !Array.isArray(ev.options) ||
+        (ev.isResolvable !== undefined && ev.isResolvable !== true) ||
+        (ev.isResolved !== undefined && ev.isResolved !== false)) return;
+    const choices = ev.options.filter(o => droneId(o?.id)?.trim() && !o.disabled && o.available !== false);
+    if (!choices.length) return;
     const scope = networkScope();
     if (!currentDroneScope(scope)) return;
     Cor3CenterStore.get("autoDrone", (settings) => {
       const cfg = settings.autoDrone || {};
       if (!currentDroneScope(scope) || !cfg.enabled || cfg.paused || cfg.autoDecide === false) return;
-      const ev = eventData?.event;
-      const missionId = eventData?.missionId;
-      if (typeof missionId !== "string" || !missionId || typeof ev?.eventId !== "string" || !ev.eventId ||
-          !ev.isResolvable || ev.isResolved || !Array.isArray(ev.options) || !ev.options.length) return;
+      const age = Date.now() - observedAt;
+      if (age < 0 || age >= 15000 || (read && read !== lastDroneOptionsRead)) return;
       const eventKey = JSON.stringify([missionId, ev.eventId]);
       if (autoDroneResolvedEvents.has(eventKey)) return;
-      const usable = ev.options.filter((o) => o && !o.requiredModuleId);
-      const pool = usable.length > 0 ? usable : ev.options;
+      const usable = choices.filter(o => !o.requiredModuleId);
+      const pool = usable.length > 0 ? usable : choices;
       const risk = decisionRisk(ev.options, eventData.riskScore, eventData.risk, ev.riskScore, ev.risk);
       const best = pickBestOption(pool, true, expeditionRules.resolveDecisionOverrides(cfg, risk, false));
       if (!best) return;
@@ -1728,6 +1789,14 @@
     if (pending?.action !== action || pending.confirmed || !sameDroneScope(pending.scope, scope)) return;
     if (action === "launch" && requestId !== pending.requestId) return;
     const msg = typeof error === "string" ? error : String(error?.message ?? error?.code ?? "unknown error");
+    // A transport timeout does not prove rejection. Keep the pending hold.
+    if (/^(GAME_NO_SOCKET|GAME_TIMEOUT|BRIDGE_TIMEOUT|BRIDGE_TRANSPORT_ERROR|ENDPOINT_COMMAND_FAILED|GAME_SET_ENDPOINT_FAILED|NO_COR3_TAB)$/i.test(error?.code ?? msg) ||
+        /no game websocket|socket disconnected|connection lost|timed? ?out|network error/i.test(msg)) {
+      lastDroneOptionsRead = null;
+      Cor3CenterStore.set({droneWarning:{code:"drone-outcome-unconfirmed",documentId:scope.documentId,at:Date.now()}});
+      scheduleDroneOptionsRefresh(2500);
+      return;
+    }
     _clearDronePending();
     expeditionLog("drone-error");
     if (action === "launch" && /inoperable|zero durability|durability (?:is |at )?0\b/i.test(msg) &&
@@ -1741,6 +1810,12 @@
       return;
     }
     lastDroneOptionsRead = null;
+    if (action === "repair" && /(?:drone[ _-]+)?durability[ _-]+(?:is[ _-]+)?already(?:[ _-]+|$)/i.test(msg) && !/repairing|being repaired|in progress/i.test(msg)) {
+      fullRepairReceipt = {key:pending.healthKey, durability:pending.durability};
+      Cor3CenterStore.set({droneWarning:""});
+      scheduleDroneOptionsRefresh(2500);
+      return;
+    }
     if (isDroneBusyError(msg)) {
       Cor3CenterStore.set({ droneWarning: {code:"drone-action-deferred"} });
       scheduleDroneOptionsRefresh(2500 + Math.floor(Math.random() * 1500));
@@ -1772,16 +1847,19 @@
       scheduleDroneOptionsRefresh(DRONE_PENDING_TIMEOUT_MS);
     } else if (type === "COR3_WS_DRONE_OPTIONS") {
       if (!data || typeof data !== "object" || Array.isArray(data)) return;
-      const optionsRead = { ...scope, at: now, data, stored: false };
+      const at = Number.isFinite(event.data.at) ? event.data.at : now;
+      if (at > now || now - at >= 60000 || (lastDroneOptionsRead?.at <= now && at < lastDroneOptionsRead.at)) return;
+      const optionsRead = { ...scope, at, data, stored: false };
       lastDroneOptionsRead = optionsRead;
       expeditionLog("drone-options");
       const confirmed = reconcileDronePending(scope, data);
       Cor3CenterStore.set({
-        droneData: data, droneDataUpdatedAt: now, droneOptionsReadError: null,
+        droneData: data, droneDataUpdatedAt: at, droneOptionsReadError: null,
         ...(confirmed ? { droneWarning: "" } : {})
       }).then(() => {
         if (!currentDroneScope(scope) || lastDroneOptionsRead !== optionsRead) return;
         optionsRead.stored = true;
+        checkAutoDroneDecide(data, optionsRead, at);
         checkAutoDrone();
       }, () => {
         if (lastDroneOptionsRead === optionsRead) lastDroneOptionsRead = null;
@@ -1852,7 +1930,7 @@
         scheduleDroneOptionsRefresh(1500);
       });
     } else if (type === "COR3_WS_DRONE_EVENT") {
-      checkAutoDroneDecide(data);
+      checkAutoDroneDecide(data, null, Number.isFinite(event.data.at) ? event.data.at : now);
     } else if (type === "COR3_WS_DRONE_REPAIR") {
       acknowledgeDroneRepair(scope, data);
     } else if (type === "COR3_WS_DRONE_ARCHIVED") {
@@ -1963,7 +2041,7 @@
   var MOVE_TIMEOUT_MS = 9e3;
   var MOVE_GAP_MS = 220;
   var PROGRESS_KEY = "stashSortProgress";
-  var _sorting2 = false;
+  var _sorting2 = false, warehouseSaleInProgress = false;
   function setStashSortRunning(active) {
     if (_sorting2 === active) return;
     _sorting2 = active;
@@ -2315,12 +2393,58 @@
     }
     return { ok: true };
   }
+  async function runOfficialSort(step,wait){
+    const state=await step('get.state');
+    if(state.open){
+      await step('close.sorting-table');
+      await wait(5000);
+      if((await step('get.state')).open)throw Error('STASH_TABLE_OPEN');
+    }
+    await step('sort');
+  }
+  function startOfficialSort(scope){
+    const startedAt=Date.now();
+    const valid=()=>sameRecoveryScope(scope,networkScope())&&cor3AutomationAllowed()&&isContextValid()&&
+      !_autoJobsActive&&!globalThis.Cor3PageBusy?.()&&!network().snapshot().active;
+    if(!scope||!valid())return {ok:false};
+    setStashSortRunning(true);
+    const progress={mode:'official',startedAt,done:0,total:1,documentId:scope.documentId,updatedAt:startedAt};
+    const step=action=>new Promise((resolve,reject)=>{
+      if(!valid())return reject(Error('STASH_SCOPE_CHANGED'));
+      const id='relay-sort-'+crypto.randomUUID();
+      const stop=()=>{clearTimeout(timer);window.removeEventListener('message',onReply);};
+      function onReply({source,origin,data}){
+        if(source!==window||origin!==location.origin||data?.type!=='COR3_OFFICIAL_SORT_REPLY'||data.id!==id)return;
+        stop();
+        if(data.ok===true&&sameRecoveryScope(scope,networkScope()))resolve(data);
+        else reject(Error('STASH_UNCONFIRMED'));
+      }
+      const timer=setTimeout(()=>{stop();reject(Error('STASH_UNCONFIRMED'));},action==='sort'?122000:17000);
+      window.addEventListener('message',onReply);
+      window.postMessage({type:'COR3_OFFICIAL_SORT_STEP',action,id},location.origin);
+    });
+    void (async()=>{
+      let ok=false;
+      try{
+        await Cor3CenterStore.set({stashSorting:true,stashSortNotice:null,stashSortProgress:{...progress,phase:'sorting'}});
+        await runOfficialSort(step,ms=>new Promise(resolve=>setTimeout(resolve,ms)));
+        ok=true;
+      }catch{runtimeLog?.log('stash.sort.unconfirmed','Warehouse sort unconfirmed',null,'warn');}
+      finally{
+        setStashSortRunning(false);
+        if(sameRecoveryScope(scope,networkScope()))finishProgress({...progress,phase:ok?'done':'error',done:ok?1:0,error:!ok});
+      }
+    })();
+    return {ok:true};
+  }
   async function startStashSort(mode) {
+    const sortScope=networkScope();
     if (!cor3AutomationAllowed()) return { ok: false, error: "Automation paused. Refresh after enabling to resume." };
     const requestedMode = mode === "smart" ? "smart" : "compact";
     if (_sorting2) return { ok: false, error: "A sort is already running." };
     const local = await new Promise((r) => Cor3CenterStore.get(["stashData", "stashSorting"], r));
-    if (_sorting2 || local?.stashSorting) return { ok: false, error: "A sort is already running." };
+    if (_sorting2 || warehouseSaleInProgress || local?.stashSorting) return { ok: false, error: "A sort is already running." };
+    if(mode==='official')return startOfficialSort(sortScope);
     const stash = local ? local.stashData : null;
     if (!stash || !Array.isArray(stash.items)) {
       return { ok: false, error: "No stash data yet \u2014 refresh the inventory first." };
@@ -2426,7 +2550,7 @@
         return;
       }
       if (request && request.action === "sortStash") {
-        const mode = request.mode === "smart" ? "smart" : "compact";
+        const mode = request.mode === "official" ? "official" : request.mode === "smart" ? "smart" : "compact";
         startStashSort(mode).then((res) => {
           try {
             sendResponse(res);
@@ -2543,17 +2667,19 @@
     } finally { pinnedMarketChecking = false; }
   }
   var autoRefreshIntervalId = null;
-  let marketPollMode = null;
+  let marketPollMode = null, lastMarketPoll = 0, lastMarketPulse = Date.now();
   function syncMarketPolling() {
     const pinned = Object.keys(pinnedMarketKeys).some(name => autoRefreshSettings[name + '_jobs'] === true);
     const mode = cor3AutomationAllowed() ? (_autoUpdateMarkets ? 'all' : pinned ? 'pinned' : null) : null;
     if (mode === marketPollMode) return;
     if (autoRefreshIntervalId !== null) clearInterval(autoRefreshIntervalId);
     marketPollMode = mode;
+    lastMarketPoll = Date.now();
     autoRefreshIntervalId = null;
     if (!mode) return;
     const interval = setInterval(() => {
       if (autoRefreshIntervalId !== interval) return;
+      lastMarketPoll = Date.now();
       if (mode === 'all') void checkMarketRefreshClock();
       else void checkAutoRefresh();
     }, 30000);
@@ -3243,9 +3369,38 @@
     }).catch(() => {
     });
   }
+  function receiveMarketPulse(request,sender,reply){
+    if(sender?.id!==chrome.runtime.id||sender.tab)return;
+    const identity=globalThis.Cor3CenterIdentity, owner=identity?.snapshot();
+    const now=Date.now(), age=now-request.at;
+    if(!owner||!Number.isFinite(age)||age<0||age>15000)return;
+    if(owner.documentId!==request.documentId){reply({obsolete:true});return;}
+    if(request.type==='cor3-market-rebind'){
+      identity.recheckBinding?.(request.documentId);
+      reply({ack:true});return;
+    }
+    if(owner.accountId!==request.accountId||!cor3AutomationAllowed()||!isContextValid())return;
+    const gap=now-lastMarketPulse;
+    lastMarketPulse=now;
+    reply({ack:true});
+    if(gap>100000)runtimeLog?.log('market.heartbeat.gap','后台检查间隔 '+Math.round(gap/1000)+' 秒，已恢复',null,'warn');
+    if(!_initialFetchDone||_autoJobsActive||_seqRefreshRunning||_marketRefreshInProgress||
+       navigator.onLine===false||globalThis.Cor3PageBusy?.())return;
+    const q=network().snapshot();
+    if(q.active||q.blocked||q.queued?.length)return;
+    if(marketPollMode&&now-lastMarketPoll>=45000){
+      lastMarketPoll=now;
+      if(marketPollMode==='all')void checkMarketRefreshClock();
+      else void checkAutoRefresh();
+    }
+    void globalThis.Cor3InPageControls?.catchUpAutoMarket?.();
+  }
   function setupMessageListener() {
     const localPermit=Symbol('inpage-controls');
     const receive=(request,sender,sendResponse,permit)=>{
+      if(request?.type==='cor3-market-pulse'||request?.type==='cor3-market-rebind'){
+        receiveMarketPulse(request,sender,sendResponse);return;
+      }
       if(request?.type==='cor3-daily-wake'){
         if(sender?.id===chrome.runtime.id&&!sender.tab&&request.documentId===globalThis.Cor3CenterIdentity?.snapshot()?.documentId&&cor3AutomationAllowed()){
           checkDailyHackIfDue('alarm');sendResponse({ok:true});
@@ -3334,6 +3489,7 @@
         window.postMessage({ type: "COR3_LEAVE_STASH" }, "*");
         sendResponse({ success: true });
       } else if (request.action === "sellItem") {
+        if(_sorting2||warehouseSaleInProgress){sendResponse({success:false,error:'STASH_BUSY'});return;}
         window.postMessage({ type: "COR3_SELL_ITEM", itemId: request.itemId, quantity: request.quantity || 1, skipStashRefresh: !!request.skipStashRefresh }, "*");
         sendResponse({ success: true });
       } else if (request.action === "batchSellItems") {
@@ -3344,8 +3500,16 @@
           return;
         }
         let bi = 0;
+        if(_sorting2||warehouseSaleInProgress){sendResponse({success:false,error:'STASH_BUSY'});return;}
+        const saleScope=networkScope();
+        warehouseSaleInProgress=true;
         (function sellNextOne() {
+          if(!sameRecoveryScope(saleScope,networkScope())||!cor3AutomationAllowed()||_sorting2){
+            warehouseSaleInProgress=false;
+            sendResponse({success:false,error:'STASH_SCOPE_CHANGED',count:bi});return;
+          }
           if (bi >= items.length) {
+            warehouseSaleInProgress=false;
             sendResponse({ success: true, count: items.length });
             return;
           }
@@ -3827,7 +3991,7 @@
         void observeMercExpeditions(event.data.expeditions, event.data.authoritative === true, event.data.partial === true, now);
         var exps = event.data.expeditions || [];
         var hasActive = exps.some(function(e) {
-          return ['PREPARING','IN_PROGRESS','RUNNING'].includes(e?.status);
+          return mercExpeditionStatus(e)!=='closed';
         });
         if (!hasActive) {
           Cor3CenterStore.get("expeditionLaunchError", function(result) {
@@ -3846,7 +4010,7 @@
         Cor3CenterStore.set({ specialistsData: event.data.data, specialistsDataUpdatedAt: now });
       }
       if (event.data && event.data.type === "COR3_WS_STASH") {
-        Cor3CenterStore.set({ stashData: event.data.stash, stashDataUpdatedAt: now });
+        if(Array.isArray(event.data.stash?.items))Cor3CenterStore.set({ stashData: event.data.stash, stashDataUpdatedAt: now });
       }
       if (event.origin === location.origin && Object.hasOwn(marketCacheEvents, event.data?.type)) {
         const [key, availability] = marketCacheEvents[event.data.type];
@@ -4451,6 +4615,7 @@
     recentDroneFlights.clear();
     _droneRateLimit = null;
     lastAutoLaunch = refusedAutoLaunch = null;
+    fullRepairReceipt = null;
     if (_droneOptionsRefreshTimer) clearTimeout(_droneOptionsRefreshTimer);
     _droneOptionsRefreshTimer = null;
     lastDroneOptionsRead = null;

@@ -84,6 +84,32 @@ test('a cached page drops the old permission and reannounces a fresh identity fo
  assert.equal(f.sent.filter(m=>m.type==='cor3-center-page-ready').length,3);
 });
 
+test('only a collapsed screen requests tab zoom and a timed game delays its restoration',async()=>{
+ const f=fixture(),c=f.windowContext,flush=()=>new Promise(resolve=>setImmediate(resolve));
+ let timed=false;
+ Object.assign(c,{innerWidth:2400,outerWidth:2560,outerHeight:1392,screen:{availWidth:2560,availHeight:1392},
+  Cor3PageLifetime:{timedWindows:()=>timed?[{}]:[]}});
+ c.document.getElementById=()=>({});
+ const send=c.chrome.runtime.sendMessage;
+ c.chrome.runtime.sendMessage=async m=>{const reply=await send(m);return m.type==='cor3-center-compact-window'?{ok:true,zoom:0.64}:reply};
+ await flush();
+ c.screen.availWidth=1024;c.screen.availHeight=720;
+ f.mutate(); // screen change can arrive before the window resize
+ Object.assign(c,{innerWidth:1024,outerWidth:1040,outerHeight:736,innerHeight:635});
+ f.state.nodes=[];f.mutate();await flush();
+ assert.equal(f.sent.find(m=>m.type==='cor3-center-compact-window').compactWidth,1024);
+ c.innerWidth=1600;f.state.nodes=[f.el];f.mutate();await flush();
+ assert.ok(f.snapshot());timed=true;
+ c.outerWidth=2560;c.screen.availWidth=2560;
+ f.mutate();await flush();
+ assert.equal(f.sent.some(m=>m.type==='cor3-center-restore-zoom'),false);
+ timed=false;f.mutate();await flush();
+ const restored=f.sent.filter(m=>m.type==='cor3-center-restore-zoom');
+ assert.equal(restored.length,1);assert.equal(restored[0].zoom,0.64);
+ assert.equal(restored[0].documentId,f.snapshot().documentId);
+ f.mutate();await flush();assert.equal(f.sent.filter(m=>m.type==='cor3-center-restore-zoom').length,1);
+});
+
 test('a desktop that shrinks requests a background resize only after its timed activity is clear',async()=>{
  const f=fixture(),c=f.windowContext,flush=()=>new Promise(resolve=>setImmediate(resolve));
  let timed=true;

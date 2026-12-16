@@ -298,10 +298,19 @@ batch that finds only protected offers reports unconfirmed results.
 Automatic admission may continue from a later verified market read when the
 previous batch stopped before requesting an executor.
 
-A verified game desktop that shrinks into the compact layout can request a
-window size recovery. The background accepts it only for the same previously
-bound document, in an unfocused normal browser window with that single game tab.
-Resizing leaves game admission revoked until the normal identity probe succeeds.
+A verified game desktop that loses its identity on a compact display can
+request layout recovery. Native resizing requires the original single game
+tab in an unfocused window. A maximized window returns to normal before
+resizing, with one retry if the browser clamps the requested size.
+When the available screen itself shrinks from desktop size, a browser with
+document IDs and isolated tab zoom can instead use temporary per-tab zoom.
+The original game document must still be live and unique in its window.
+Unrelated tabs may be selected. Zoom starts only from 100% automatic origin
+settings. The content script retains the applied factor and requests a reset
+after desktop space and verified identity return. Manual changes take priority.
+Timed windows and modal dialogs defer both steps. Layout operations grant
+no account admission and never refresh or resubmit a game action.
+
 The last connection recovery is kept in tab session storage and enforces a
 ten-minute interval between connection reloads across documents. Routine
 idle and read recovery keep their existing limits.
@@ -947,3 +956,48 @@ Drone charge feedback uses a fresh battery and quoted mission costs. A pinned
 route reports its selected cost. Automatic selection reports the lowest
 reachable threshold only when no quoted mission is affordable. Missing options
 do not imply a zero-cost mission. The selector and dispatch settings are unchanged.
+
+### Accepted job details and interrupted history
+
+The executor listens before reading the market, checks the market and job
+identity, and retries missing injection details once without replaying admission.
+Overlapping reads never establish whole-market freshness. An exact TAKEN row
+from the same socket may answer the scoped detail request only. After a quiet
+interval of two response windows, an old missing jobs packet no longer poisons
+new reads. Known rows belonging to a different market are rejected.
+A verified inventory can exclude a single unsupported format or a confirmed
+missing prerequisite before admission. Inconclusive offers remain eligible.
+On reload, protected legacy pending rows re-arm the bounded market read.
+Only a complete, current market receipt after the hold may settle interrupted
+tracker rows or return an untouched offer to scheduling.
+
+### Late batch receipts and unrelated market work
+
+A finished uncertain batch with an exact dispatch list may yield to newer
+verified market reads after the endpoint is idle. Keep previous IDs covered,
+including attempted claims. A new verified delivery can follow a take.
+Watchdog recovery retains its existing interrupted-offer reconciliation.
+The panel may settle a finished uncertain batch from a matching account and
+document tracker dated within the batch lifetime or later only if the entire
+ID set matches, all results are final and no known result conflicts.
+
+### Drone repair feedback
+
+Automatic repair checks the 100 point request target and the reported maximum.
+A durability-already response for a pending repair suppresses unchanged repairs
+on that drone until wear or a confirmed launch. Re-read options and preserve
+charging, dispatch, ordinary repair failures and the explicit pause preference.
+
+### Market heartbeat (2.4.27)
+A one-minute extension alarm checks the bound game document. A lost worker binding allows only a fresh handshake. The page checks sender, identity, age and idle state before revisiting overdue timers through the existing market clock and batch scheduler. No forced navigation or foreground activation. Frozen or discarded pages and system sleep cannot be repaired by a timer.
+
+### Relay 2.5.0 — scoped ports and panel state
+
+The release reviewed upstream v2 through bc0229b. See relay/UPSTREAM-REVIEW.md.
+The existing coordinator still owns writes. A candidate mercenary slot requires a fresh active-list check before quoting. Pending events occupy a slot, archives do not. The optional market-highest goal uses explicit non-elite quotes within the configured market order and budget. A selected eligible mercenary remains preferred. The quote bounds the final payment. A socket change invalidates room membership. Drone push and options events share the same decision guards. Ambiguous results are read back rather than replayed.
+
+The optional manual game sort checks the current stash and closes an open sorting table only after confirmation, waits five seconds and verifies closure before one sort. No automatic sale or mailbox action initiates this path. Batch sale uses the same filter as the visible stock list and requires a newly read matching set of IDs, quantities and prices before dispatch. Acknowledgements of dispatch are not proof of inventory changes.
+
+Popup and side panel shortcuts are local navigation. Stopping a refresh affects only the remaining reads in that popup. Inventory and loadout wait on cache revisions. C3 result filters and per-tab scroll offsets are ephemeral and do not change the executor. Consecutive diagnostic entries within five minutes are grouped only for display; timestamps are available on the count.
+
+Log localization happens at display time. Shared daily event codes are disambiguated by their recorded outcome. Unknown diagnostics retain their code and text in status views. Raw records are unchanged.

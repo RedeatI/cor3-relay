@@ -16,7 +16,7 @@
  const error=code=>Object.assign(Error(code),{code});
  function create({api=root.chrome||root.browser,migration=root.Cor3CenterMigration,profile=root.Cor3CenterProfile,featureDefaults=root.Cor3CenterFeatureDefaults,expectedAccount=root.Cor3BrowserAccount?.accountId,nonce=()=>Array.from(root.crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''),setTimer=setTimeout,clearTimer=clearTimeout}={}){
   let binding=null,browserDocumentId=null,epoch=0,closed=false,autoFlight=null,resolveFlight=null;const pending=new Map(),hooks=new Set(),boundHooks=new Set(),tabEpoch=new Map(),windowEpoch=new Map();
-  // This narrow record can only resize the old window. It grants no page admission.
+  // Layout recovery grants no page admission. Never set zoom at origin scope.
   let desktopWindow=null;
   const snapshot=()=>binding?Object.freeze({...binding}):null;
   const same=(a,b)=>!!a&&!!b&&['windowId','tabId','accountId','documentId','url','epoch'].every(k=>a[k]===b[k]);
@@ -42,6 +42,36 @@
    if(tabs.length!==1)throw error(tabs.length?'CENTER_ACCOUNT_AMBIGUOUS':'CENTER_ACCOUNT_NOT_FOUND');
    const t=tabs[0];if(t.status==='loading'||!safeUrl(t.url)||(t.pendingUrl!==undefined&&t.pendingUrl!==t.url))throw error('CENTER_ACCOUNT_NOT_READY');return {windowId,tabId:t.id,url:t.url};
   }
+  const zoomSupported=()=>['getZoomSettings','setZoomSettings','getZoom','setZoom'].every(k=>typeof api.tabs[k]==='function');
+  const automaticScope=(id,scope)=>api.tabs.setZoomSettings(id,{mode:'automatic',scope});
+  async function zoomGameTab(id,width,valid){
+   const [settings,initial]=await Promise.all([api.tabs.getZoomSettings(id),api.tabs.getZoom(id)]);
+   if(!valid()||settings?.mode!=='automatic'||settings.scope!=='per-origin'||initial!==1)return {ok:false};
+   const zoom=Math.floor(width/16)/100;
+   await automaticScope(id,'per-tab');
+   try{
+    const scoped=await api.tabs.getZoomSettings(id);
+    if(!valid()||scoped?.mode!=='automatic'||scoped.scope!=='per-tab')return {ok:false};
+    await api.tabs.setZoom(id,zoom);
+    return {ok:true,zoom};
+   }catch(e){
+    if(valid())await automaticScope(id,'per-origin');
+    throw e;
+   }
+  }
+  async function restoreZoom(m,sender){
+   const b=snapshot(),valid=()=>matchesTopFrame(sender,m.documentId,b)&&sender.tab.url===b.url;
+   if(!valid()||!zoomSupported()||!Number.isFinite(m.zoom)||m.zoom<0.5||m.zoom>0.8)return {ok:false};
+   const id=b.tabId;
+   const [tab,settings,actual]=await Promise.all([api.tabs.get(id),api.tabs.getZoomSettings(id),api.tabs.getZoom(id)]);
+   if(!valid()||tab.windowId!==b.windowId||tab.url!==b.url||tab.status!=='complete'||tab.discarded||
+      (tab.pendingUrl!==undefined&&tab.pendingUrl!==tab.url))return {ok:false};
+   // A manual zoom change supersedes this one-document adjustment.
+   if(settings?.scope!=='per-tab'||settings.mode!=='automatic'||Math.abs(actual-m.zoom)>0.001)return {ok:true};
+   await api.tabs.setZoom(id,1);
+   if(valid())await automaticScope(id,'per-origin');
+   return {ok:true};
+  }
   async function recoverCompactWindow(m,sender){
    const prior=desktopWindow;
    if(!prior||prior.attempted||prior.inFlight||m.documentId!==prior.documentId||
@@ -49,21 +79,40 @@
       sender.tab.url!==prior.url||senderDocument(sender)!==prior.browserDocumentId||
       !Number.isSafeInteger(m.width)||m.width<1600||m.width>8192||
       !Number.isSafeInteger(m.height)||m.height<1000||m.height>8192||
-      typeof api.windows.update!=='function')return {ok:false};
+      ('compactWidth' in m&&(!Number.isSafeInteger(m.compactWidth)||m.compactWidth<800||m.compactWidth>=1200)))return {ok:false};
+   // A sibling may have opened since binding. Revalidate the whole tab list
+   // now, and only relax the historical window epoch for tab-local zoom.
+   const canZoom=!!m.compactWidth&&zoomSupported()&&!!prior.browserDocumentId;
+   const windowVersion=canZoom?(windowEpoch.get(prior.windowId)||0):prior.windowEpoch;
    const valid=()=>!closed&&desktopWindow===prior&&
-    (tabEpoch.get(prior.tabId)||0)===prior.tabEpoch&&(windowEpoch.get(prior.windowId)||0)===prior.windowEpoch;
+    (tabEpoch.get(prior.tabId)||0)===prior.tabEpoch&&(windowEpoch.get(prior.windowId)||0)===windowVersion;
    if(!valid())return {ok:false};
    prior.inFlight=true;
    try{
     const [win,tabs]=await Promise.all([api.windows.get(prior.windowId),api.tabs.query({windowId:prior.windowId})]);
-    const tab=Array.isArray(tabs)&&tabs.length===1?tabs[0]:null;
-    if(!valid()||win?.id!==prior.windowId||win.type!=='normal'||win.state!=='normal'||win.focused!==false||
-       !Number.isFinite(win.width)||win.width>=1280||tab?.id!==prior.tabId||tab.windowId!==prior.windowId||
-       tab.url!==prior.url||tab.status!=='complete'||tab.active!==true||tab.discarded||
+    const games=Array.isArray(tabs)?tabs.filter(t=>safeUrl(t?.url)||safeUrl(t?.pendingUrl)):[];
+    const tab=games.length===1?games[0]:null;
+    if(!valid()||win?.id!==prior.windowId||win.type!=='normal'||!['normal','maximized'].includes(win.state)||
+       !Number.isFinite(win.width)||win.width<800||win.width>=1280||tab?.id!==prior.tabId||tab.windowId!==prior.windowId||
+       tab.url!==prior.url||tab.status!=='complete'||(!canZoom&&tab.active!==true)||tab.discarded||tab.frozen||
        (tab.pendingUrl!==undefined&&tab.pendingUrl!==tab.url))return {ok:false};
-    prior.attempted=true;
+    if(canZoom){
+     if(m.compactWidth>win.width||prior.resizeAttempts>=2)return {ok:false};
+     prior.resizeAttempts++;
+     const result=await zoomGameTab(prior.tabId,m.compactWidth,valid);
+     prior.attempted=result.ok;
+     return result;
+    }
+    if(win.focused!==false||tabs.length!==1||typeof api.windows.update!=='function'||prior.resizeAttempts>=2)return {ok:false};
+    prior.resizeAttempts++;
+    if(win.state==='maximized'){
+     const normal=await api.windows.update(prior.windowId,{state:'normal'});
+     if(!valid()||normal?.id!==prior.windowId||normal.state!=='normal'||normal.focused!==false)return {ok:false};
+     if(normal.width>=1440){prior.attempted=true;return {ok:true};}
+    }
     const resized=await api.windows.update(prior.windowId,{width:m.width,height:m.height});
-    return {ok:resized?.id===prior.windowId&&Number(resized.width)>=1440};
+    prior.attempted=resized?.id===prior.windowId&&Number(resized.width)>=1440;
+    return {ok:prior.attempted};
    }finally{prior.inFlight=false;}
   }
   const sameCandidate=(a,b)=>a&&b&&a.windowId===b.windowId&&a.tabId===b.tabId&&a.url===b.url;
@@ -109,7 +158,7 @@
     browserDocumentId=two.browserDocumentId;
     binding=Object.freeze({windowId,tabId:a.tabId,accountId:two.account,documentId:two.documentId,url:a.url,epoch:++epoch});
     desktopWindow={windowId,tabId:a.tabId,url:a.url,documentId:two.documentId,browserDocumentId,
-     tabEpoch:tabEpoch.get(a.tabId)||0,windowEpoch:windowEpoch.get(windowId)||0,attempted:false,inFlight:false};
+     tabEpoch:tabEpoch.get(a.tabId)||0,windowEpoch:windowEpoch.get(windowId)||0,resizeAttempts:0,attempted:false,inFlight:false};
     const result=snapshot();for(const f of boundHooks){try{Promise.resolve(f(result)).catch(()=>{})}catch{}}return {ok:true,tab:{...result,id:result.tabId}};
    })();autoFlight={windowId,promise};try{return await promise}finally{if(autoFlight?.promise===promise)autoFlight=null}
   }
@@ -238,7 +287,11 @@
     return;
    }
    if(!isActiveSender(sender))return;
-   if(m?.type==='cor3-center-compact-window'&&exact(m,['type','documentId','width','height'])&&HEX.test(m.documentId)){
+   if(m?.type==='cor3-center-restore-zoom'&&exact(m,['type','documentId','zoom'])&&HEX.test(m.documentId)){
+    restoreZoom(m,sender).then(respond,()=>respond({ok:false}));return true;
+   }
+   if(m?.type==='cor3-center-compact-window'&&(exact(m,['type','documentId','width','height'])||
+      exact(m,['type','documentId','width','height','compactWidth']))&&HEX.test(m.documentId)){
     recoverCompactWindow(m,sender).then(respond,()=>respond({ok:false}));return true;
    }
    if (m?.type === 'cor3-center-page-ready' && exact(m,['type','documentId']) && HEX.test(m.documentId)) {

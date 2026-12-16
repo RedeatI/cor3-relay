@@ -108,7 +108,19 @@
   const net=scope=>{const q=queue();if(!q||!same(q,scope))throw error('PAGE_QUEUE_UNREAD');return q;};
   const proof=ctx=>{const r=receipt();return r?.id===ctx.id&&same(r.scope,ctx.scope)?r:null;};
   const idle=scope=>{const q=net(scope);return !q.active&&!q.queued?.length&&!q.blocked&&!busy();};
-  function snapshot(scope){
+  function snapshot(scope,tracker,trackerAt){
+   // Only a complete match of this document's finished batch can supersede its cached outcome.
+   if(same(state?.scope,scope)&&state.phase==='unconfirmed'&&state.dispatchedIds?.length&&Number.isFinite(trackerAt)&&trackerAt>=state.startedAt&&trackerAt<=now()&&Array.isArray(tracker)&&
+      tracker.length===state.total&&state.total===state.dispatchedIds.length&&idle(scope)){
+    const rows=new Map(tracker.map(row=>[row?.jobId,row]));
+    const results=state.dispatchedIds.map(id=>rows.get(id));
+    if(rows.size===state.total&&results.every(row=>finalResults.has(row?.status))&&
+       (state.results||[]).every(row=>!finalResults.has(row.status)||rows.get(row.jobId)?.status===row.status)){
+     const done=results.filter(row=>row.status==='done').length,failed=results.filter(row=>row.status==='failed').length;
+     state={...state,phase:'complete',done,processed:state.total,summary:{done,failed,skipped:state.total-done-failed},
+      results:results.map(({jobId,name,type,serverName,status,error})=>({jobId,name:name||type||'',serverName:serverName||'',status,error:root.Cor3RunLog?.text(error||'').slice(0,320)||''}))};
+    }
+   }
    if(!same(state?.scope,scope))return null;
    const view={...state,scope:{...state.scope},ready:['complete','cancelled'].includes(state.phase)&&idle(scope),...(state.summary?{summary:{...state.summary}}:{})};
    if(!['reconnecting','blocked','unconfirmed'].includes(state.phase))return view;
@@ -138,7 +150,9 @@
    }
    throw error('PAGE_CHANGED');
   }
-  function finish(ctx,phase,patch={}){update(ctx,{phase,finishedAt:now(),waitingFor:null,...patch});if(active===ctx)active=null;}
+  function finish(ctx,phase,patch={}){
+   if(ctx.dispatchedIds&&['blocked','unconfirmed'].includes(phase)){patch.dispatchedIds=ctx.dispatchedIds;patch.claimOnlyIds=ctx.claimOnlyIds;}
+   update(ctx,{phase,finishedAt:now(),waitingFor:null,...patch});if(active===ctx)active=null;}
   function waiting(ctx,q){update(ctx,{phase:ctx.cancel?'cancelling':'queued',waitingFor:q.blocked||q.active||'queue'});}
   async function once(ctx,action,extra){await confirmed(ctx);if(ctx.cancel&&action!=='cancelJobBatch')return {cancelled:true};try{return await send(action,ctx.scope,{...extra,batchId:ctx.id});}catch(e){
    // A dispatch may have been accepted before its post-check failed. Never repeat it.
@@ -184,6 +198,8 @@
    if(!selected.freshMarkets.length)throw error('PAGE_JOB_REFRESH_UNCONFIRMED');
    update(ctx,{total:selected.jobs.length,markets:selected.freshMarkets,unreadMarkets:(ctx.fresh?ctx.fresh.markets:Object.keys(markets)).filter(x=>!selected.freshMarkets.includes(x))});
    if(!selected.jobs.length){finish(ctx,'complete',{done:0,heldCount:ctx.fresh?0:selected.heldCount,summary:{done:0,failed:0,skipped:0}});return;}
+   ctx.dispatchedIds=selected.jobs.map(job=>job.jobId);
+   ctx.claimOnlyIds=selected.jobs.filter(job=>job.canComplete).map(job=>job.jobId);
    ctx.startRequested=true;
    const accepted=await once(ctx,'startAutoJobs',{jobs:selected.jobs,settings:{skipFinalRefresh:true,singleBatch:true},...(ctx.fresh?{freshMarketRead:{markets:selected.freshMarkets,after:refresh.startedAt}}:{})});if(accepted.cancelled){finish(ctx,'cancelled');return;}
    if(!['started','queued'].includes(accepted.queueResult)||!accepted.networkTicket)throw error('PAGE_JOB_START_UNCONFIRMED');

@@ -152,21 +152,33 @@
   Cor3CenterStore.get("selectedTheme", (data) => {
     applyTheme(data.selectedTheme || "default");
   });
+  function showThemes(open){
+    themeDropdown.classList.toggle('open',open);
+    themeToggleBtn.setAttribute('aria-expanded',String(open));
+  }
+  themeToggleBtn.setAttribute('aria-controls','themeDropdown');
+  showThemes(false);
+  themeDropdown.parentElement.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&themeDropdown.classList.contains('open')){
+      event.stopPropagation();event.preventDefault();showThemes(false);themeToggleBtn.focus();
+    }
+  });
   themeToggleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    themeDropdown.classList.toggle("open");
+    showThemes(!themeDropdown.classList.contains('open'));
   });
   themeOptions.forEach((opt) => {
     opt.addEventListener("click", async (e) => {
       e.stopPropagation();
       const theme = opt.dataset.theme;
       applyTheme(theme);
-      await Cor3CenterStore.set({ selectedTheme: theme });
-      themeDropdown.classList.remove("open");
+      showThemes(false);
+      themeToggleBtn.focus({preventScroll:true});
+      observeCenterRead(Cor3CenterStore.set({selectedTheme:theme}));
     });
   });
   document.addEventListener("click", () => {
-    themeDropdown.classList.remove("open");
+    showThemes(false);
   });
 
   // src/popup/utils.js
@@ -208,26 +220,23 @@
   function humanDelay(min = 400, max = 900) {
     return new Promise((r) => setTimeout(r, min + Math.floor(Math.random() * (max - min))));
   }
-  function waitForStorageKey(key, timeoutMs = 8e3) {
-    return new Promise((resolve) => {
-      let done = false;
-      const poll = setInterval(async () => {
-        const data = await Cor3CenterStore.get(key);
-        if (data[key]) {
-          clearInterval(poll);
-          if (!done) {
-            done = true;
-            resolve(true);
-          }
-        }
-      }, 400);
-      setTimeout(() => {
-        clearInterval(poll);
-        if (!done) {
-          done = true;
-          resolve(false);
-        }
-      }, timeoutMs);
+  function waitForStorageKey(key,timeoutMs=8000){
+    return new Promise(resolve=>{
+      let done=false;
+      function finish(value){
+        if(done)return;
+        done=true;
+        clearTimeout(timer);
+        Cor3CenterStore.onChanged.removeListener(changed);
+        resolve(value);
+      }
+      function changed(changes,area){
+        if(area==='local'&&changes[key]?.newValue)finish(true);
+      }
+      const timer=setTimeout(()=>finish(false),timeoutMs);
+      Cor3CenterStore.onChanged.addListener(changed);
+      // Cover replies received between submitting the read and installing this listener.
+      Cor3CenterStore.get(key).then(data=>{if(data?.[key])finish(true);},()=>finish(false));
     });
   }
   function updateSelectAllState(selectAllCb, checkboxes) {
@@ -344,7 +353,7 @@
     if (st) versionEls.push(st);
     addCard(versionEls);
     const remaining = Array.from(mainView.children).filter(
-      (el) => !wrappedEls.has(el) && el !== headerRow && !el.classList.contains("theme-dropdown") && el !== grid
+      (el) => !wrappedEls.has(el) && el !== headerRow && !el.classList.contains("theme-dropdown") && el.id!=='refreshFeedback' && el !== grid
     );
     for (const el of remaining) {
       if (el.nodeType !== 1) continue;
@@ -357,6 +366,90 @@
     if (headerRow) headerRow.after(grid);
     else mainView.prepend(grid);
   })();
+  // Section shortcuts are created after side-panel cards have moved.
+  function setupSectionNavigation() {
+    const main=document.getElementById('mainView');
+    const top=main?.querySelector('.header-row');
+    if(!top||!document.createElementNS)return;
+    const destinations=[
+      [top,'relay.nav.home','Overview','M3 11 12 3l9 8M5 10v11h5v-7h4v7h5V10'],
+      [document.getElementById('marketsPanelSection'),'relay.nav.market','Markets','M3 20h18M5 16v-4m6 4V8m6 8V4'],
+      [document.getElementById('expModeTabs')?.closest('.section'),'relay.nav.missions','Expeditions','M12 2a10 10 0 1 0 .01 0M16 8l-2.5 5.5L8 16l2.5-5.5Z'],
+      [document.getElementById('inventoryPanelSection'),'relay.nav.stock','Inventory','M3 7l9-4 9 4v11l-9 4-9-4ZM3 7l9 4 9-4m-9 4v11'],
+      [document.getElementById('refreshLoadoutBtn')?.closest('.section'),'relay.nav.gear','Loadout','M4 5h16v12H4ZM8 21h8m-4-4v4']
+    ].filter(([target])=>target);
+    const nav=document.createElement('nav');
+    nav.className='relay-jump';
+    const links=destinations.map(([target,key,label,path])=>{
+      const button=document.createElement('button'),caption=document.createElement('span');
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      const glyph=document.createElementNS(svg.namespaceURI,'path');
+      svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+      glyph.setAttribute('d',path);svg.append(glyph);
+      button.type='button';button.append(svg,caption);nav.append(button);
+      function translate(){
+        setPopupMessage(caption,key,{},label);
+        setPopupAttribute(button,'aria-label',key,{},label);
+        setPopupAttribute(button,'title',key,{},label);
+      }
+      translate();onLangChange(translate);
+      target.tabIndex=-1;
+      button.addEventListener('click',()=>{
+        if(target.id==='inventoryPanelSection'){
+          const toggle=document.getElementById('inventorySectionToggle');
+          if(toggle&&!toggle.classList.contains('open'))toggle.click();
+        }
+        target.focus({preventScroll:true});
+        window.scrollTo({top:target===top?0:Math.max(0,window.scrollY+target.getBoundingClientRect().top-nav.offsetHeight-8)});
+        chosen=target;chosenScroll=window.scrollY;
+        highlight(target);
+      });
+      return {target,button};
+    });
+    top.after(nav);
+    const feedback=document.getElementById('refreshFeedback');
+    if(feedback)nav.after(feedback);
+    let current,frame,chosen,chosenScroll;
+    function highlight(target){
+      if(target===current)return;
+      current=target;
+      for(const item of links){
+        if(item.target===target)item.button.setAttribute('aria-current','location');
+        else item.button.removeAttribute('aria-current');
+      }
+    }
+    function track(){
+      frame=0;
+      if(chosen&&Math.abs(window.scrollY-chosenScroll)<2){highlight(chosen);return;}
+      chosen=null;
+      const edge=nav.offsetHeight+14;
+      let active=top,best=-Infinity;
+      for(const {target} of links){
+        const rect=target.getBoundingClientRect();
+        if(rect.height&&rect.top<=edge&&rect.top>best){active=target;best=rect.top;}
+      }
+      highlight(active);
+    }
+    function schedule(){if(!frame)frame=requestAnimationFrame(track);}
+    window.addEventListener('scroll',schedule,{passive:true});
+    window.addEventListener('resize',schedule);
+    if(typeof ResizeObserver==='function')new ResizeObserver(schedule).observe(main);
+    track();
+    // Use existing click handlers, so keyboard and pointer follow the same settings path.
+    for(const header of main.querySelectorAll('div.expandable-header[id]')){
+      if(header.querySelector('a,button,input,select'))continue;
+      header.tabIndex=0;
+      header.setAttribute('role','button');
+      const sync=()=>header.setAttribute('aria-expanded',String(header.classList.contains('open')));
+      sync();
+      new MutationObserver(sync).observe(header,{attributes:true,attributeFilter:['class']});
+      header.addEventListener('keydown',event=>{
+        if(event.target!==header||!['Enter',' '].includes(event.key))return;
+        event.preventDefault();if(!event.repeat)header.click();
+      });
+    }
+  }
+  setupSectionNavigation();
   if (sidePanelBtn && !sidePanelBtn.hidden) {
     const panelStatus = document.getElementById("sidePanelStatus");
     Cor3CenterUi.panelReady.then(available => {
@@ -534,20 +627,21 @@
       if (!tab) {
         dailyStatusLine.style.display = "";
         dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.noCor3GgTabFound"}, popupMessage("popup.noCor3GgTabFound", undefined, "⚠️ No cor3.gg tab found")));
-        return;
+        return false;
       }
       console.log("[COR3 Helper] Sending fetchDailyOps message to content script");
       const response = await Cor3CenterUi.send(tab.id, { action: "fetchDailyOps" });
       if (response && response.error && (response.error === "token_expired" || response.error.includes("Invalid access token"))) {
         dailyStatusLine.style.display = "";
         dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.accessTokenExpiredPageRefreshRequired"}, popupMessage("popup.accessTokenExpiredPageRefreshRequired", undefined, "⚠️ Access token expired. Page refresh required.")));
-        return;
+        return false;
       }
       if (response && response.data) {
         console.log("[COR3 Helper] Daily ops data received:", response.data);
         await displayDailyOpsData(response.data);
         dailyStatusLine.style.display = "none";
         refreshAllTimestamps();
+        return true;
       } else if (response === void 0) {
         console.log("[COR3 Helper] No response from content script, trying cached data");
         const { dailyOpsData } = await Cor3CenterStore.get("dailyOpsData");
@@ -581,6 +675,7 @@
         dailyStatusLine.replaceChildren(_h("span", { style: "color:var(--accent-red);" , "data-i18n-key": "popup.failedToLoadDailyOps"}, popupMessage("popup.failedToLoadDailyOps", undefined, "⚠️ Failed to load daily ops")));
       }
     }
+    return false;
   }
   async function loadCachedDailyOps() {
     const request = ++dailyCacheRead;
@@ -3429,21 +3524,13 @@
   });
   refreshInventoryBtn.addEventListener("click", () => requestAndLoadInventory());
   async function requestAndLoadInventory() {
-    inventoryContainer.replaceChildren(_noData(["popup.requestingInventoryFromServer", "Requesting inventory from server..."]));
-    spaceInfo.textContent = "-- / --";
+    const inventoryRead=refreshInventoryOnly();
     try {
-      const tab = await getCor3Tab();
-      if (tab) {
-        await Cor3CenterUi.send(tab.id, { action: "requestStash" });
-        await Cor3CenterUi.send(tab.id, { action: "requestSpecialists" });
-      }
-    } catch (e) {
-    }
-    setTimeout(() => {
-      observeCenterRead(loadInventory());
-      observeCenterRead(loadSpecialistTimers());
-      refreshAllTimestamps();
-    }, 2500);
+      const tab=await getCor3Tab();
+      if(tab)await Cor3CenterUi.send(tab.id,{action:'requestSpecialists'});
+    }catch{}
+    await inventoryRead;
+    observeCenterRead(loadSpecialistTimers());
   }
   async function loadInventory() {
     const { stashData } = await Cor3CenterStore.get("stashData");
@@ -3616,14 +3703,32 @@
     };
     specialistClock(Date.now());
   }
+  function stockQuery(){return (document.getElementById('invStockSearch')?.value||'').trim().toLocaleLowerCase();}
+  function stockKeywords(item){return [item.name,item.shortName,item.tier].filter(Boolean).join(' ').toLocaleLowerCase();}
+  function filterStock(){
+    const query=stockQuery();
+    let count=0;
+    for(const row of inventoryContainer.querySelectorAll('.item-card')){
+      row.hidden=!!query&&!row.dataset.stockKeywords.includes(query);
+      if(!row.hidden)count++;
+    }
+    const empty=document.getElementById('invSearchEmpty');
+    if(empty)empty.hidden=!query||count>0;
+  }
+  document.getElementById('invStockSearch')?.addEventListener('input',()=>{filterStock();updateInventoryBatchSell();});
   function renderInventory(data) {
     _clearEl(inventoryContainer);
+    const emptyResult=document.getElementById('invSearchEmpty');
+    if(emptyResult)emptyResult.hidden=true;
+    spaceInfo.textContent=data&&Array.isArray(data.items)?String(data.currentUsage??data.items.length)+' / '+(data.maxCapacity||'?'):'—';
+    const oldTotal=document.getElementById('totalValue');
+    if(oldTotal)oldTotal.textContent='';
     if (!data || !data.items || data.items.length === 0) {
       inventoryContainer.replaceChildren(_noData(["popup.noItemsFound", "No items found."], ["popup.makeSureYouHaveTheCor3GgTab", "Make sure you have the cor3.gg tab open."]));
       spaceInfo.textContent = "-- / --";
       return;
     }
-    const used = data.currentUsage || data.items.length;
+    const used = data.currentUsage ?? data.items.length;
     const max = data.maxCapacity || "?";
     spaceInfo.textContent = `${used} / ${max}`;
     const groups = /* @__PURE__ */ new Map();
@@ -3660,6 +3765,7 @@
     for (const g of sortedGroups) {
       const item = g.first;
       const card = document.createElement("div");
+      card.dataset.stockKeywords=stockKeywords(item);
       const tierClass = "tier-" + (item.tier || "common").toLowerCase();
       card.className = "item-card " + tierClass;
       const tierTagClass = "tier-tag tier-tag-" + (item.tier || "common").toLowerCase();
@@ -3670,6 +3776,7 @@
       const invIdx = invItemMap.length;
       invItemMap.push(item);
       const infoBtn = _h("button", { className: "market-item-info-btn inv-info-btn", dataset: { invIdx: String(invIdx) }, style: "width: 10%;padding-left: 4px;" });
+      setPopupAttribute(infoBtn,'aria-label','popup.details',{},'Details');
       _setTrustedMarkup(infoBtn, '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><g clip-path="url(#mi2)"><path d="M3.759 1.2H12.243c.703 0 1.3.246 1.81.75.502.503.748 1.095.748 1.797v8.495c0 .71-.246 1.305-.748 1.807-.51.505-1.107.751-1.81.751H3.76c-.71 0-1.306-.246-1.809-.749-.502-.502-.749-1.097-.749-1.808V3.747c0-.703.246-1.295.75-1.798.502-.503 1.098-.75 1.808-.75z" stroke="currentColor" stroke-width="0.8"></path><path d="M6.994 3.837h2.002v1.992H6.994V3.837zM6.994 7.124h2.002v5.049H6.994V7.124z" fill="currentColor"></path></g><defs><clipPath id="mi2"><rect width="16" height="16" fill="currentColor"></rect></clipPath></defs></svg>');
       const detailsEl = _h(
         "div",
@@ -3687,7 +3794,7 @@
           "div",
           { className: "item-action-row" },
           _h("div", { className: "item-price" }, "\u{1F4B0} " + item.sellPrice.toLocaleString(popupLocaleTag())),
-          _h("button", { className: "sell-btn", dataset: { itemId: item.id, itemName: item.name }, title: "Sell 1x " + item.name , "data-i18n-key": "popup.sell2"}, popupMessage("popup.sell2", undefined, "💰 Sell"))
+          _h("button", { className: "sell-btn", dataset: { itemId: item.id, itemName: item.name }, title: "1 × " + item.name , "data-i18n-key": "popup.sell2"}, popupMessage("popup.sell2", undefined, "💰 Sell"))
         ));
       }
       const imageUrl = _gameImageUrl(item.imageUrl);
@@ -3695,11 +3802,13 @@
       card.appendChild(detailsEl);
       inventoryContainer.appendChild(card);
     }
+    filterStock();
     inventoryContainer.querySelectorAll(".sell-btn").forEach((btn) => {
       let confirmTimeout = null;
       btn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const itemId = btn.dataset.itemId;
+        if(_sorting||_invBatchSelling)return;
         if (!btn.classList.contains("sell-confirm")) {
           btn.classList.add("sell-confirm");
           setPopupMessage(btn, "popup.confirm", {}, "✓ Confirm");
@@ -3715,8 +3824,20 @@
         btn.textContent = "\u23F3";
         try {
           const tab = await getCor3Tab();
-          if (tab) await Cor3CenterUi.send(tab.id, { action: "sellItem", itemId, quantity: 1 });
+          saleNotice(null);
+          if(!tab||!btn.isConnected||_sorting||_invBatchSelling)throw Error('STASH_CHANGED');
+          const receipt=await Cor3CenterUi.send(tab.id,{action:'sellItem',itemId,quantity:1});
+          if(!receipt?.success)throw Error('SALE_UNCONFIRMED');
+          // A dispatch acknowledgement does not establish an inventory delta.
+          setTimeout(()=>{
+            if(!btn.isConnected)return;
+            saleNotice('popup.saleUnknown');
+            observeCenterRead(refreshInventoryOnly());
+          },5000);
         } catch (err) {
+          saleNotice('popup.saleUnknown');
+          btn.disabled=false;
+          setPopupMessage(btn,'popup.sell2',{},'Sell');
           cor3LogError("popup.js", err, { action: "sellItem" });
         }
       });
@@ -3795,9 +3916,32 @@
     const rarity = invBatchRarity ? invBatchRarity.value : "COMMON";
     const tag = invBatchTag ? invBatchTag.value : "NONE";
     const wantCraft = tag === "CRAFT";
+    const query=stockQuery();
     return _stashData.items.filter(
-      (it) => it.canSell && it.sellPrice && it.sellPrice > 0 && (it.tier || "").toUpperCase() === rarity && !!it.canCraft === wantCraft
+      (it) => (!query||stockKeywords(it).includes(query)) && it.canSell && it.sellPrice && it.sellPrice > 0 && (it.tier || "").toUpperCase() === rarity && !!it.canCraft === wantCraft
     );
+  }
+  function saleSnapshot(items){
+    return JSON.stringify(items.map(item=>[item.id,item.quantity||1,item.sellPrice]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+  }
+  async function checkSaleStock(tab,selection){
+    const before=Date.now();
+    const result=await Cor3CenterUi.send(tab.id,{action:'requestStash'});
+    if(result?.success===false)return false;
+    for(let i=0;i<16&&_invBatchSelling;i++){
+      await new Promise(resolve=>setTimeout(resolve,350));
+      const {stashData,stashDataUpdatedAt}=await Cor3CenterStore.get(['stashData','stashDataUpdatedAt']);
+      if(!Array.isArray(stashData?.items)||!Number.isFinite(stashDataUpdatedAt)||stashDataUpdatedAt<before)continue;
+      _stashData=stashData;
+      return !_sorting&&_invBatchSelling&&selection===saleSnapshot(inventoryBatchMatches());
+    }
+    return false;
+  }
+  function saleNotice(key){
+    const note=document.getElementById('invSaleNotice');
+    if(!note)return;
+    note.hidden=!key;
+    if(key)setPopupMessage(note,key,{},'Check stock before selling.');
   }
   function updateInventoryBatchSell() {
     if (!invBatchCount || !invBatchSellBtn) return;
@@ -3809,7 +3953,7 @@
       setPopupMessage(invBatchCount, "popup.inventoryMatchCount", { count, credits }, `${count} item(s) · 💰 ${credits.toLocaleString(popupLocaleTag())}`);
     }
     if (!_invBatchSelling) {
-      invBatchSellBtn.disabled = count === 0;
+      invBatchSellBtn.disabled = _sorting||count === 0;
       invBatchSellBtn.style.opacity = count === 0 ? "0.4" : "";
       setPopupMessage(invBatchSellBtn, "popup.sell", {}, "Sell");
       invBatchSellBtn.style.borderColor = "var(--accent-green)";
@@ -3836,8 +3980,11 @@
   if (invBatchSellBtn) {
     invBatchSellBtn.addEventListener("click", async () => {
       const matches = inventoryBatchMatches();
-      if (matches.length === 0 || _invBatchSelling) return;
-      if (!invBatchSellBtn.classList.contains("inv-sell-confirm")) {
+      if (matches.length === 0 || _invBatchSelling || _sorting) return;
+      saleNotice(null);
+      const selection=saleSnapshot(matches);
+      if (!invBatchSellBtn.classList.contains("inv-sell-confirm")||invBatchSellBtn.dataset.selection!==selection) {
+        invBatchSellBtn.dataset.selection=selection;
         invBatchSellBtn.classList.add("inv-sell-confirm");
         setPopupMessage(invBatchSellBtn, "popup.confirmSellCount", { count: matches.length }, `Confirm sell ${matches.length}?`);
         invBatchSellBtn.style.borderColor = "var(--accent-orange)";
@@ -3852,25 +3999,27 @@
       invBatchSellBtn.disabled = true;
       setPopupMessage(invBatchSellBtn, "popup.sellingCount", { count: matches.length }, `Selling ${matches.length}…`);
       invBatchSellBtn.style.opacity = "";
-      _invBatchTimer = setTimeout(finishInventoryBatch, 6e4);
+      _invBatchTimer = setTimeout(finishInventoryBatch, Math.max(60000,matches.length*1000+15000));
       try {
         const tab = await getCor3Tab();
         if (!tab) {
           finishInventoryBatch();
           return;
         }
-        try {
-          await Cor3CenterUi.send(tab.id, { action: "requestStash" });
-        } catch (e) {
+        if(!await checkSaleStock(tab,selection)){
+          saleNotice('popup.saleChanged');
+          finishInventoryBatch();
+          return;
         }
-        await new Promise((r) => setTimeout(r, 2e3));
-        await Cor3CenterUi.send(tab.id, {
+        const result=await Cor3CenterUi.send(tab.id, {
           action: "batchSellItems",
           items: matches.map((m) => ({ itemId: m.id, quantity: m.quantity || 1 }))
         });
+        if(!result?.success||result.count!==matches.length)saleNotice('popup.saleUnknown');
         await Cor3CenterUi.send(tab.id, { action: "requestStash" });
         setTimeout(finishInventoryBatch, 1200);
       } catch (err) {
+        saleNotice('popup.saleUnknown');
         console.log("[COR3 Helper] Batch sell error:", err);
         finishInventoryBatch();
       }
@@ -3885,6 +4034,7 @@
   observeCenterRead(loadBatchStash());
 
   // src/popup/inventory-sort.js
+  var officialBtn = document.getElementById("invSortOfficialBtn");
   var smartBtn = document.getElementById("invSortSmartBtn");
   var compactBtn = document.getElementById("invSortCompactBtn");
   var statusEl = document.getElementById("invSortStatus");
@@ -3894,7 +4044,7 @@
   var _confirmMode = null;
   var _confirmTimer = null;
   function setButtonsEnabled(enabled) {
-    [smartBtn, compactBtn].forEach((btn) => {
+    [officialBtn, smartBtn, compactBtn].forEach((btn) => {
       if (!btn) return;
       btn.disabled = !enabled;
       btn.style.opacity = enabled ? "" : "0.45";
@@ -3906,10 +4056,11 @@
       _confirmTimer = null;
     }
     _confirmMode = null;
-    [smartBtn, compactBtn].forEach((btn) => {
+    [officialBtn, smartBtn, compactBtn].forEach((btn) => {
       if (!btn) return;
       btn.classList.remove("inv-sort-confirm");
-      if (btn === smartBtn) setPopupMessage(btn, "popup.smartSort", {}, "Smart Sort");
+      if (btn === officialBtn) setPopupMessage(btn, "popup.officialSort", {}, "Game sort");
+      else if (btn === smartBtn) setPopupMessage(btn, "popup.smartSort", {}, "Smart Sort");
       else setPopupMessage(btn, "popup.compactSort", {}, "Compact Sort");
     });
   }
@@ -3925,10 +4076,17 @@
   }
   function render(progress, sorting, notice) {
     _sorting = !!sorting;
+    if(invBatchSellBtn&&!_invBatchSelling)invBatchSellBtn.disabled=_sorting||!inventoryBatchMatches().length;
+    inventoryContainer?.querySelectorAll('.sell-btn').forEach(button=>{button.disabled=_sorting;});
     setButtonsEnabled(!_sorting);
     if (hintEl) hintEl.style.display = _sorting ? "" : "none";
     if (statusEl) {
-      if (progress && progress.text) {
+      if (progress?.mode==='official') {
+        const key=_sorting?'sorting':progress.phase==='done'?'stockSorted':'sortUnknown';
+        setPopupMessage(statusEl,'popup.'+key,{},key==='sorting'?'Sorting…':key==='stockSorted'?'Sorted':'Check warehouse');
+        statusEl.style.display='';
+        statusEl.style.color=progress.error?'var(--accent-orange)':'var(--accent-cyan)';
+      } else if (progress && progress.text) {
         statusEl.textContent = progress.text;
         statusEl.style.display = "";
         statusEl.style.color = progress.error ? "var(--accent-red)" : progress.phase === "done" ? "var(--accent-green)" : "var(--accent-cyan)";
@@ -3946,13 +4104,15 @@
   }
   async function startSort(mode) {
     if (_sorting) return;
-    const btn = mode === "smart" ? smartBtn : compactBtn;
+    if(_invBatchSelling)return;
+    const btn = mode === "official" ? officialBtn : mode === "smart" ? smartBtn : compactBtn;
     if (!btn) return;
     if (_confirmMode !== mode) {
       resetConfirm();
       _confirmMode = mode;
       btn.classList.add("inv-sort-confirm");
       setPopupMessage(btn, "popup.confirm2", {}, "Confirm?");
+      if(mode==='official')setPopupMessage(btn,'popup.confirmOfficial',{},'Close table and sort?');
       _confirmTimer = setTimeout(resetConfirm, 4e3);
       return;
     }
@@ -3995,6 +4155,7 @@
       if (hintEl) hintEl.style.display = "none";
     }
   }
+  officialBtn?.addEventListener('click',()=>startSort('official'));
   if (smartBtn) {
     smartBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -4624,22 +4785,7 @@
     if (dataRevision === loadoutDataRevision) renderLoadout(loadoutData);
     if (errorRevision === loadoutErrorRevision) renderCachedLoadoutError(storedError);
   }
-  async function refreshLoadout() {
-    try {
-      const tab = await getCor3Tab();
-      if (!tab) throw new Error("No cor3.gg tab");
-      await Cor3CenterUi.send(tab.id, { action: "requestLoadout" });
-      setTimeout(() => {
-        observeCenterRead(loadLoadout());
-        refreshAllTimestamps();
-      }, 3e3);
-    } catch (e) {
-      setTimeout(() => {
-        observeCenterRead(loadLoadout());
-        refreshAllTimestamps();
-      }, 500);
-    }
-  }
+  async function refreshLoadout() { return refreshLoadoutOnly(); }
   refreshLoadoutBtn.addEventListener("click", () => {
     clearLoadoutError();
     refreshLoadout();
@@ -4708,21 +4854,23 @@
     setWarningText(parts.join(" "));
   }
   onLangChange(renderWarning);
-  async function requestMercenaries() {
-    try {
-      const tab = await getCor3Tab();
-      if (!tab) return;
-      await Cor3CenterStore.remove(["coreMercsDone", "usolMercsDone"]);
-      await Cor3CenterUi.send(tab.id, { action: "requestMercenaries" });
-      await waitForStorageKey("coreMercsDone", 3e4);
-      try {
-        await Cor3CenterUi.send(tab.id, { action: "requestUsolMercenaries" });
-      } catch (e) {
+  let mercenaryRead=null;
+  function requestMercenaries(){
+    if(mercenaryRead)return mercenaryRead;
+    mercenaryRead=(async()=>{
+      const tab=await getCor3Tab();
+      if(!tab)return false;
+      await Cor3CenterStore.remove(['coreMercsDone','usolMercsDone']);
+      let complete=true;
+      for(const [action,key] of [['requestMercenaries','coreMercsDone'],['requestUsolMercenaries','usolMercsDone']]){
+        try{
+          const receipt=await Cor3CenterUi.send(tab.id,{action});
+          if(receipt?.success===false||!await waitForStorageKey(key,30000))complete=false;
+        }catch{complete=false;}
       }
-      await waitForStorageKey("usolMercsDone", 3e4).catch(() => {
-      });
-    } catch (e) {
-    }
+      return complete;
+    })().catch(()=>false).finally(()=>{mercenaryRead=null;});
+    return mercenaryRead;
   }
   function applySettingsToUi2(raw) {
     _settings = normalizeSettings(raw);
@@ -6991,81 +7139,71 @@
   var refreshAllBtn = document.getElementById("refreshAllBtn");
   var refreshDailyBtn2 = document.getElementById("refreshDailyBtn");
   var refreshExpeditionsBtn = document.getElementById("refreshExpeditionsBtn");
-  var inventoryContainer2 = document.getElementById("inventoryContainer");
-  var spaceInfo2 = document.getElementById("spaceInfo");
   var isRefreshing = false;
   refreshExpeditionsBtn.addEventListener("click", () => void requestExpeditions());
   async function refreshExpeditionsOnly() {
     if (!await requestExpeditions()) throw Error("EXPEDITION_REFRESH_UNCONFIRMED");
   }
   async function refreshInventoryOnly() {
-    inventoryContainer2.replaceChildren(_noData(["popup.requestingInventory", "Requesting inventory..."]));
-    spaceInfo2.textContent = "-- / --";
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestStash" });
-    } catch (e) {
-    }
-    await waitForStorageKey("stashData", 5e3);
-    await loadInventory();
-    refreshAllTimestamps();
+    return requestCachedRefresh(inventoryContainer,"stashDataUpdatedAt",{action:"requestStash"},loadInventory);
   }
   async function refreshMercenariesOnly() {
-    await requestMercenaries();
+    const received=await requestMercenaries();
     refreshAllTimestamps();
+    return received;
   }
   async function refreshLoadoutOnly() {
-    try {
-      const tab = await getCor3Tab();
-      if (tab) await Cor3CenterUi.send(tab.id, { action: "requestLoadout" });
-    } catch (e) {
-    }
-    await waitForStorageKey("loadoutData", 5e3);
-    await loadLoadout();
-    refreshAllTimestamps();
+    return requestCachedRefresh(loadoutHwContainer,"loadoutUpdatedAt",{action:"requestLoadout"},loadLoadout);
   }
+  const sequence=[
+    ['popup.dailyOps2',fetchDailyOps],['CORE',refreshMarket1Only],['D4RK',refreshMarket2Only],
+    ['SOYUZ',refreshMarket3Only],['USOL',refreshMarket4Only],['popup.expeditions',refreshExpeditionsOnly],
+    ['popup.inventory',refreshInventoryOnly],['popup.mercenaries',refreshMercenariesOnly],
+    ['popup.archivedExpeditions',refreshArchivedOnly],['relay.nav.gear',refreshLoadoutOnly]
+  ];
+  const feedback=document.getElementById('refreshFeedback'),stepText=document.getElementById('refreshStep');
+  const stopRefresh=document.getElementById('stopRefresh'),meter=document.getElementById('refreshProgress');
+  let stopping=false,stepIndex=0,missed=[];
+  function showRefreshStep(){
+    const label=key=>key.includes('.')?popupMessage(key,{},key):key;
+    if(feedback.hidden)return;
+    const message=isRefreshing ? (stepIndex+1)+' / '+sequence.length+' · '+label(sequence[stepIndex][0])
+      :popupMessage('relay.nav.checkRefresh',{},'Check refresh results')+' · '+missed.map(label).join(' · ');
+    stepText.textContent=message;
+  }
+  onLangChange(showRefreshStep);
+  stopRefresh.addEventListener('click',()=>{stopping=true;stopRefresh.disabled=true;});
   refreshAllBtn.addEventListener("click", async () => {
-    if (isRefreshing) return;
-    isRefreshing = true;
+    if(isRefreshing)return;
+    isRefreshing=true;stopping=false;missed=[];
     refreshAllBtn.classList.add("spinning");
-    try {
-      await executeRefreshStep("dailyOps", fetchDailyOps);
-      await humanDelay();
-      await executeRefreshStep("market1", refreshMarket1Only);
-      await humanDelay();
-      await executeRefreshStep("market2", refreshMarket2Only);
-      await humanDelay();
-      await executeRefreshStep("market3", refreshMarket3Only);
-      await humanDelay();
-      await executeRefreshStep("market4", refreshMarket4Only);
-      await humanDelay();
-      await executeRefreshStep("expeditions", refreshExpeditionsOnly);
-      await humanDelay();
-      await executeRefreshStep("inventory", refreshInventoryOnly);
-      await humanDelay();
-      await executeRefreshStep("mercenaries", refreshMercenariesOnly);
-      await humanDelay();
-      await executeRefreshStep("archived", refreshArchivedOnly);
-      await humanDelay();
-      await executeRefreshStep("loadout", refreshLoadoutOnly);
-    } catch (e) {
-      console.log("[COR3 Helper] Refresh All error:", e);
-      cor3LogError("popup.js", e, { action: "refreshAll" });
+    refreshAllBtn.disabled=true;
+    refreshAllBtn.setAttribute('aria-busy','true');
+    feedback.hidden=stopRefresh.hidden=stopRefresh.disabled=meter.hidden=false;
+    feedback.dataset.review='false';
+    meter.max=sequence.length;meter.value=0;
+    try{
+      for(let i=0;i<sequence.length;i++){
+        if(i&&!stopping)await humanDelay();
+        if(stopping)break;
+        stepIndex=i;showRefreshStep();
+        const [name,operation]=sequence[i];
+        try{if(await operation()===false)missed.push(name);}
+        catch(error){missed.push(name);cor3LogError('popup.js',error,{action:'refreshStep-'+name});}
+        meter.value=i+1;
+      }
+    }finally{
+      isRefreshing=false;
+      refreshAllBtn.disabled=false;
+      refreshAllBtn.removeAttribute('aria-busy');
+      refreshAllBtn.classList.remove("spinning");
+      stopRefresh.hidden=meter.hidden=true;
+      feedback.hidden=!missed.length;
+      feedback.dataset.review=String(!!missed.length);
+      showRefreshStep();
+      observeCenterRead(refreshAllTimestamps());
     }
-    refreshAllBtn.classList.remove("spinning");
-    isRefreshing = false;
-    refreshAllTimestamps();
   });
-  async function executeRefreshStep(name, operation) {
-    try {
-      console.log(`[COR3 Helper] Refresh All: Starting ${name}`);
-      await operation();
-      console.log(`[COR3 Helper] Refresh All: Completed ${name}`);
-    } catch (error) {
-      console.log(`[COR3 Helper] Refresh All: Failed ${name}:`, error);
-      cor3LogError("popup.js", error, { action: "refreshStep-" + name });
-    }
-  }
   // src/popup/auto-refresh.js
   async function sendAutoRefreshToContent2() {
     const tab = await getCor3Tab();

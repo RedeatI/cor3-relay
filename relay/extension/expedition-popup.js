@@ -58,6 +58,7 @@
     else node.textContent = fallback;
   };
   const goalLabels = {
+    "market-highest": ["c3.copy.market-highest","Highest price by market (non-elite)"],
     default: ["c3.copy.use-current-rules", "Use current rules"],
     fast: ["c3.copy.prefer-shorter-missions", "Prefer shorter missions"],
     "low-risk": ["c3.copy.prefer-lower-risk", "Prefer lower risk"],
@@ -115,6 +116,8 @@
     setOptions(drone.locationConfigId, locations, droneRules.locationConfigId);
     setOptions(drone.missionId, array(locations.find(loc => loc?.id === droneRules.locationConfigId)?.missions), droneRules.missionId);
     byId("dronePriorityDestinationRow").style.display = droneRules.autoChooseLocation ? "none" : "";
+    merc.autoChooseMerc.disabled ||= mercRules.goal === "market-highest";
+    merc.ignoreEliteMerc.disabled ||= mercRules.goal === "market-highest";
     merc.maxMercCost.disabled ||= !mercRules.applyMercCostLimiter;
     merc.minCredits.disabled ||= !mercRules.pauseBelowCredits;
   }

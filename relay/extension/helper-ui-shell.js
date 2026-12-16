@@ -163,7 +163,7 @@
   let selected='tasks',anchor=restorePosition(null,viewport(win)),point=anchorPoint(anchor,viewport(win)),drag=null,suppressClick=false,savedTimer,wasBusy=false,positionTouched=false,layoutFrame=null,busyFrame=null;
   root.Cor3UiLanguage?.observe?.(shadow);
   const manifest=runtime?.getManifest?.();
-  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.4.22';
+  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.5.0';
   function styles(node,values){for(const [key,value]of Object.entries(values))if(node.style[key]!==value)node.style[key]=value;}
   function place(){
    const view=viewport(win),desired=drag?point:anchorPoint(anchor,view),bounds=layout({...view,...desired});
@@ -184,11 +184,13 @@
    pageTransition?.cancel();
    pageTransition=null;
   }
+  const tabScroll=new Map();
   function show(tab=selected){
    const next=Object.hasOwn(tabNames,tab)?tab:'tasks';
    const previous=selected,wasOpen=!panel.hidden;
    if(wasOpen&&previous===next)return;
    stopPageTransition();
+   if(wasOpen)tabScroll.set(previous,panel.scrollTop);
    if(wasOpen)for(const fn of closed)fn(previous);
    selected=next;
    panel.dataset.view=next;
@@ -205,7 +207,7 @@
    controls.setAttribute('aria-labelledby',next==='operations'?'tabOperations':'tabTasks');
    for(const button of tabs){const active=button.dataset.tab===next;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}
    for(const fn of opened)fn(next);
-   if(previous!==next)panel.scrollTop=0;
+   if(previous!==next)panel.scrollTop=tabScroll.get(next)||0;
    if(!wasOpen){
     if(!panel.hidden){
      gameObserver?.observe(doc.body,{childList:true,subtree:true});
@@ -316,7 +318,7 @@
    observer?.disconnect();gameObserver?.disconnect();doc.removeEventListener('pointerdown',outside,true);doc.removeEventListener('click',outside,true);doc.removeEventListener('keydown',key);win.removeEventListener('resize',resized);win.removeEventListener('pageshow',resized);win.visualViewport?.removeEventListener('resize',resized);win.visualViewport?.removeEventListener('scroll',resized);win.removeEventListener('pagehide',hide);host.remove();
   }
   win.addEventListener('pagehide',hide);
-  let lastBatch=null,lastTaskStatusKnown=false;
+  let lastBatch=null,lastTaskStatusKnown=false,receivedStatus=false;
   function setTaskStatus(batch,known=false){lastBatch=batch||null;lastTaskStatusKnown=known;const phases={queued:'排队','waiting-minigame':'等待',refreshing:'读取',starting:'准备','waiting-ack':'确认',running:'执行',finishing:'核对',reconnecting:'核对',cancelling:'停止',complete:'结束',cancelled:'停止',blocked:'待查',unconfirmed:'待查'},english={queued:'Wait','waiting-minigame':'Wait',refreshing:'Read',starting:'Prep','waiting-ack':'Sync',running:'Run',finishing:'Sync',reconnecting:'Sync',cancelling:'Stop',complete:'Done',cancelled:'Stop',blocked:'Info',unconfirmed:'Info'},full={queued:'Queued','waiting-minigame':'Waiting for puzzle',refreshing:'Reading',starting:'Preparing','waiting-ack':'Waiting for confirmation',running:'Running',finishing:'Verifying',reconnecting:'Reconnecting',cancelling:'Stopping',complete:'Complete',cancelled:'Stopped',blocked:'Needs review',unconfirmed:'Unconfirmed'};
    const language=root.Cor3UiLanguage;
    const chinese=(language?.locale?.()?.id||language?.get?.())==='zh';
@@ -332,7 +334,9 @@
    if(launcher.dataset.caption!==caption)launcher.dataset.caption=caption;
    if(launcher.dataset.wideGlyphs!==String(wideGlyphs))launcher.dataset.wideGlyphs=String(wideGlyphs);
    styles(launcher,{fontSize});
-   const phaseName=copy('c3.launcher.full.'+phase,chinese?(batch&&phases[phase]||'未确认'):full[phase]);
+   if(batch||known)receivedStatus=true;
+   // A newly injected launcher has no outcome to verify until the first queue read.
+   const phaseName=!receivedStatus?copy('c3.launcher.full.refreshing',chinese?'正在读取':'Reading'):copy('c3.launcher.full.'+phase,chinese?(batch&&phases[phase]||'未确认'):full[phase]);
    const openLabel=copy('c3.panel.open',chinese?'打开 COR3 Relay':'Open COR3 Relay');
    const label=!batch&&known?openLabel:batch?.total
     ?copy('c3.launcher.status-progress',chinese?'COR3 Relay：'+phaseName+'，已处理 '+processed+' / '+batch.total:'COR3 Relay: '+phaseName+', processed '+processed+' / '+batch.total,{phase:phaseName,processed,total:batch.total})

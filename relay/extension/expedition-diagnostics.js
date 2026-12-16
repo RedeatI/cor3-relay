@@ -317,6 +317,10 @@
       padding:3px 7px;cursor:pointer;
     }
     .event-filters button[aria-pressed=true] { background:#28505e;border-color:#83c7d3; }
+    .events small {display:inline-block;color:#b6e6f0;font:600 12px system-ui;margin-left:6px;background:#1f3b48;border-radius:8px;padding:1px 6px}
+    .event-filters button {border-radius:16px;min-height:30px;padding:5px 9px}
+    .events li {font-size:13px;line-height:1.5}
+    .events time {font-size:11px}
     .event-filters button:focus-visible { outline:2px solid #9ee2ea;outline-offset:1px; }
     #diagnostic-update:not(:empty) {
       justify-self:start;
@@ -472,7 +476,16 @@
   }
   function renderEvents(rows) {
     eventRows = rows;
-    const visible = (eventFilter === "all" ? rows : rows.filter(row => row.category === eventFilter)).slice(0, 16);
+    const visible=[];
+    for(const entry of rows){
+      if(eventFilter!=='all'&&entry.category!==eventFilter)continue;
+      const last=visible.at(-1);
+      if(last&&entry.category===last.category&&entry.description===last.description&&
+         entry.stale===last.stale&&last.at-entry.at<=300000&&last.at>=entry.at){
+        last.times.push(entry.at);
+      }else if(visible.length<16)visible.push({...entry,times:[entry.at]});
+      else break;
+    }
     const emptyMessage = rows.length ? c3Copy("c3.status.no-events-match-this-filter","当前筛选暂无事件") : c3Copy("c3.label.no-runtime-logs-for-this-page","当前页面暂无运行日志");
     const key = JSON.stringify([eventFilter, emptyMessage, formatTag(), visible]);
     if (eventsKey === key) return;
@@ -481,11 +494,17 @@
     publish(noEvents, emptyMessage);
     eventHistory.hidden = !visible.some(row => row.stale);
     publish(eventHistory, eventHistory.hidden ? "" : c3Copy("c3.status.log-read-unconfirmed-showing-the-last-verified-events","日志读取暂未确认，显示上次记录"));
-    eventsList.replaceChildren(...visible.map(({ at, description }) => {
+    eventsList.replaceChildren(...visible.map(({ at, description, times }) => {
       const row = document.createElement("li");
       const timestamp = textNode("time", time(at));
       timestamp.dateTime = new Date(at).toISOString();
-      row.append(timestamp, textNode("span", description));
+      const body=textNode("span",description);
+      if(times.length>1){
+        const count=textNode('small','×'+times.length);
+        count.title=times.map(stamp=>time(stamp)).join(' · ');
+        body.append(count);
+      }
+      row.append(timestamp,body);
       return row;
     }));
   }
@@ -585,13 +604,13 @@
     const operations = Array.isArray(cached?.operationEvents) ? cached.operationEvents.slice(-24) : [];
     const dailyDescription = entry => {
       if (!label(entry.step) || operations.some(row => row?.code === "daily." + entry.step && Math.abs(row.at - entry.at) <= 1000)) return "";
-      return "Daily " + label(entry.step);
+      return globalThis.Cor3UiLanguage?.logText?.("daily." + entry.step, label(entry.message)) || "Daily " + label(entry.step);
     };
     renderEvents([
       ...recentEvents(operations, 24, entry => {
         const message = label(entry.message);
-        const translated = globalThis.Cor3UiLanguage?.logText?.(entry.code, message, undefined, entry.mailCounts);
-        return translated && translated !== message ? translated : [label(entry.code), message].filter(Boolean).join(" ");
+        const translated = globalThis.Cor3UiLanguage?.logText?.(entry.code, message, undefined, entry.mailCounts, true);
+        return translated || [label(entry.code), message].filter(Boolean).join(" ");
       }, entry => eventCategory(entry.code), !cacheVerified),
       ...recentEvents(cached?.dailyEvents, 5, dailyDescription, () => "daily", !cacheVerified),
       ...recentEvents(currentEntries(), 40, localizedLocalEvent, entry => eventCategory(entry.code, true))

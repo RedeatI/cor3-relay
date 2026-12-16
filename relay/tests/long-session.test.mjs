@@ -196,3 +196,39 @@ test('eight hours of a missing acknowledgement keep the lease until this exact t
     assert.equal(cleanup,1);
     assert.equal(q.snapshot().active,null);
 });
+
+test('market alarm targets one document and only asks to rebind after worker suspension',async()=>{
+ const owner={tabId:8,accountId:'A',documentId:'a'.repeat(32)};
+ let current=owner,bind,revoke,allowed=true;
+ const tab={url:'https://cor3.gg/'},alarms=new Map(),calls=[];
+ const binding={snapshot:()=>current,isCurrent:b=>b===current,onBound:f=>bind=f,onRevoke:f=>revoke=f};
+ const api={alarms:{onAlarm:{addListener(){}},get:k=>alarms.get(k),create:(k,v)=>alarms.set(k,v),clear:k=>alarms.delete(k)},
+ tabs:{get:async()=>tab,sendMessage:async(id,m,opts)=>{assert.equal(id,8);assert.equal(opts.frameId,0);calls.push(m.type);}}};
+ const c=vm.createContext({setTimeout,clearTimeout,Cor3Automation:{allowed:()=>allowed}});
+ vm.runInContext(source('daily-background.js'),c);
+ const {pulse}=c.Cor3MarketPulseFactory.create({api,binding});
+ await bind(owner);await bind(owner);assert.equal(alarms.size,1);
+ const name=[...alarms.keys()][0];assert.equal(alarms.get(name).periodInMinutes,1);
+ tab.frozen=true;await pulse({name});tab.frozen=false;
+ tab.discarded=true;await pulse({name});tab.discarded=false;
+ allowed=false;await pulse({name});allowed=true;
+ await Promise.all([pulse({name}),pulse({name})]);
+ current=null;await pulse({name});await revoke(owner);
+ assert.deepEqual(calls,['cor3-market-pulse','cor3-market-rebind']);assert.equal(alarms.size,0);
+});
+test('market pulse rejects stale messages, wrong identity, busy queues and timed game actions',()=>{
+ const code=source('content.js'),calls=[],owner={accountId:'A',documentId:'D'};
+ const c=vm.createContext({Date:{now:()=>120000},chrome:{runtime:{id:'ext'}},navigator:{onLine:true},
+ Cor3CenterIdentity:{snapshot:()=>owner},cor3AutomationAllowed:()=>true,isContextValid:()=>true,
+ lastMarketPulse:0,lastMarketPoll:0,marketPollMode:'all',runtimeLog:{log:()=>calls.push('gap')},
+ _initialFetchDone:true,_autoJobsActive:false,_marketRefreshInProgress:false,_seqRefreshRunning:false,
+ network:()=>({snapshot:()=>({active:c.active})}),Cor3PageBusy:()=>c.busy,
+ checkMarketRefreshClock:()=>calls.push('clock'),Cor3InPageControls:{catchUpAutoMarket:()=>calls.push('check')}});
+ vm.runInContext(code.slice(code.indexOf('  function receiveMarketPulse'),code.indexOf('  function setupMessageListener')),c);
+ const send=(extra={},sender={id:'ext'})=>c.receiveMarketPulse({...owner,type:'cor3-market-pulse',at:120000,...extra},sender,()=>{});
+ send({at:0});send({accountId:'B'});send({documentId:'X'});send({},{id:'ext',tab:{}});
+ assert.deepEqual(calls,[]);
+ c.active=true;send();c.active=false;c.busy=true;send();c.busy=false;c._autoJobsActive=true;send();
+ assert.deepEqual(calls,['gap']);c._autoJobsActive=false;send();send();
+ assert.deepEqual(calls,['gap','clock','check','check']);
+});

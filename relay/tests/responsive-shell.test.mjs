@@ -52,6 +52,7 @@ test('shell names, direction and language tag consume the typed locale service',
 test('missing batch status is unconfirmed until the caller has a current queue read',()=>{
  const f=fixture(),button=f.shadow.getElementById('launcher');
  assert.equal(button.dataset.phase,'unconfirmed');
+ assert.match(button.title,/读取|Reading/);
  f.shell.setTaskStatus(null,true);
  assert.equal(button.dataset.phase,'idle');
  f.language('en');
@@ -326,4 +327,23 @@ test('Update status uses the shared action styling and keeps keyboard focus visi
  assert.match(controls, /\.operation-actions\s+#state::before\s*\{/);
  assert.match(controls, /\.operation-actions\s+button:not\(:disabled\):hover\s*\{/);
  assert.match(controls, /\.operation-actions\s+button:focus-visible\s*\{/);
+});
+
+test('switching C3 tabs restores independent reading positions',()=>{
+ const {shell,shadow}=fixture(),panel=shadow.getElementById('window');
+ shell.show('tasks');panel.scrollTop=72;shell.show('operations');panel.scrollTop=244;
+ shell.show('status');assert.equal(panel.scrollTop,0);shell.show('tasks');assert.equal(panel.scrollTop,72);
+ shell.show('operations');assert.equal(panel.scrollTop,244);
+});
+test('result filtering resets for a new round and follows the running item',()=>{
+ const text=readFileSync(new URL('../extension/inpage-controls.js',import.meta.url),'utf8');
+ const buttons=['all','review','running'].map(show=>({dataset:{show},setAttribute(){}}));
+ const filters={dataset:{},querySelectorAll:()=>buttons},c=vm.createContext({el:()=>filters,c3Copy:(_,fallback)=>fallback});
+ vm.runInContext(text.slice(text.indexOf(' function updateResultFilters'),text.indexOf(' function renderJobResults')),c);
+ const list={children:['done','running','failed','start-unconfirmed'].map(result=>({dataset:{result}}))};
+ c.updateResultFilters(list,'first');filters.dataset.filter='review';c.updateResultFilters(list,'first');
+ assert.deepEqual(list.children.map(x=>x.hidden),[true,true,false,false]);
+ filters.dataset.filter='running';c.updateResultFilters(list,'first');assert.equal(list.children[1].hidden,false);
+ list.children[1].dataset.result='done';c.updateResultFilters(list,'first');assert.equal(filters.dataset.filter,'all');
+ filters.dataset.filter='review';c.updateResultFilters(list,'new');assert.equal(filters.dataset.filter,'all');
 });

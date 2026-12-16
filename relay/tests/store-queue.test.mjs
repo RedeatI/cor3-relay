@@ -321,3 +321,15 @@ test('a confirmed delivery retires only the matching held job in the serialized 
  await f.marketJobRun({action:'results',ticket:'25',jobs:[{jobId:'claim',status:'done'},{jobId:'other',status:'done'}]});
  assert.deepEqual(Array.from(f.data[key]),['other']);
 });
+test('reload re-arms a legacy interrupted tail and resolves only matching terminal receipts',async()=>{
+ const f=fixture(),at=Date.now(),reset=new Date(at+60000).toISOString();
+ f.data[f.key('autoJobsTracker')]=[{jobId:'a',status:'running'},{jobId:'b',status:'pending'},{jobId:'c',status:'pending'}];
+ f.data[f.key('autoJobsUnconfirmedIds')]=['a','b','c'];
+ f.data[f.key('autoJobsUnconfirmedAt')]=at-65000;
+ f.reload();
+ assert.ok((await f.reconcile()).value.recheckAt>=at);
+ const market={relayJobsReadId:at,jobs:[{id:'b'}],recentJobs:[{id:'a',status:'COMPLETED'},{id:'c',status:'TAKEN'}],nextJobsResetAt:reset};
+ assert.equal((await f.recordMarketJobs({key:'marketData',market,jobsReadId:at,hasRecentJobs:true})).value.reopened,1);
+ assert.deepEqual(Array.from(f.data[f.key('autoJobsTracker')],row=>row.status),['done','not-started','pending']);
+ assert.deepEqual(Array.from(f.data[f.key('autoJobsUnconfirmedIds')]),['c']);
+});

@@ -1,3 +1,12 @@
+# Relay 2.5.0 upstream review
+
+Compared [v2.1.0 through v2.2.4-salta](https://github.com/SaltApocalypse/cor3-helper/compare/b387052...bc0229b). The v2-dev branch pointed at the same head. Relay keeps its separate runtime and ports compatible behavior.
+
+- bc11929, bf1e376, f12ec96, 307b39e — exclude archived history from active slots, retain pending in-mission events, recheck empty slots and offer the optional highest-price non-elite strategy.
+- a6c7894, 7f94e28, a1ec0cb, 4add047 — align drone event processing, invalidate room state across socket changes and reject obsolete decisions. Reuse Relay's lease and confirmation guards.
+- 6065da0, 73a39d8, f7c512c, 26927f0 — manual game sort with table checks, searchable stock, compact inventory layout. No expansion purchase flow exists here. Existing manual smart and compact methods remain available.
+- Branch-directory positioning, release signing experiments and rewrite-only coordinator changes do not fit this distribution. No automatic updater, additional permissions or new runtime dependencies.
+
 # Community feature review for Relay 2.3.34
 
 | Feature reviewed | Relay outcome |

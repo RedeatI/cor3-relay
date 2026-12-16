@@ -8,14 +8,17 @@ function fixture({send,notify,setPending,pickConfig,failUnlisten=false}={}){let 
 }
 const home={marketType:'home',marketId:'home'},remote={marketType:'usol',marketId:'usol',serverId:'server-usol',unreachableType:'COR3_WS_USOL_MARKET_UNREACHABLE'};
 const merc={...home,mercType:'MERC',configType:'CONFIG'};
-function expeditionFixture(expeditions,{blocked=false,enabled=true,autoClaim=true}={}){
- const timers=[],posts=[],finished=[];
+function expeditionFixture(expeditions,{blocked=false,enabled=true,autoClaim=true,confirmation=[]}={}){
+ const timers=[],posts=[],finished=[],listeners=new Set();
  const context=vm.createContext({
   cor3AutomationAllowed:()=>true,autoSendInProgress:false,_initialFetchDone:true,mercLaunchTask:null,
   autoSendExpeditionBlocked:blocked,initialMercsReady:true,_collectedExpeditionIds:new Set(),
   creditFloorBlocks:()=>false,getAutomationActive:()=>({type:'auto-send'}),
-  _broadcastQueueStatus(){},expeditionLog(){},setTimeout:fn=>timers.push(fn),
-  console:{log(){}},location:{origin:'https://cor3.gg'},window:{postMessage:msg=>posts.push(msg)},
+  _broadcastQueueStatus(){},expeditionLog(){},timedActivityRunning:()=>false,clearTimeout(){},setTimeout:fn=>timers.push(fn),
+  console:{log(){}},location:{origin:'https://cor3.gg'},window:{addEventListener:(_,fn)=>listeners.add(fn),removeEventListener:(_,fn)=>listeners.delete(fn),postMessage:msg=>{
+    posts.push(msg);
+    if(msg.requireSnapshot&&confirmation)for(const fn of listeners)fn({source:context.window,origin:context.location.origin,data:{type:'COR3_WS_EXPEDITIONS',authoritative:true,partial:false,expeditions:confirmation}});
+  }},
   Cor3CenterStore:{get:(_key,callback)=>callback({autoSendMerc:{enabled,autoClaim}}),remove(){}},
   _automationFinish:(owner,ticket)=>finished.push([owner,ticket]),
  });
@@ -27,9 +30,18 @@ function expeditionFixture(expeditions,{blocked=false,enabled=true,autoClaim=tru
 }
 test('failed and expired expedition rows no longer block an empty slot',()=>{
  const f=expeditionFixture([{id:'failed',status:'FAILED'},{id:'expired',status:'EXPIRED'}],{blocked:true});
- assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_REQUEST_MERCENARIES']);
+ assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_REQUEST_EXPEDITIONS','COR3_REQUEST_MERCENARIES']);
  assert.equal(f.context.autoSendExpeditionBlocked,false);
  assert.deepEqual(f.finished,[]);
+});
+test('an empty cache cannot dispatch after an event, unclaimed success or missing active reply',()=>{
+ for(const confirmation of [null,[{status:'EVENT'}],[{status:'SUCCESS'}]]){
+  const f=expeditionFixture([],{confirmation});
+  assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_REQUEST_EXPEDITIONS']);
+  assert.deepEqual(f.finished,[['auto-send','exp-ticket']]);
+ }
+ const f=expeditionFixture([{status:'ARCHIVED'}],{confirmation:[{status:'ARCHIVED'}]});
+ assert.deepEqual(f.posts.map(msg=>msg.type),['COR3_REQUEST_EXPEDITIONS','COR3_REQUEST_MERCENARIES']);
 });
 test('an active, unclaimed, or unknown slot cannot launch another expedition',()=>{
  for(const row of [{status:'IN_PROGRESS'},{status:'COMPLETED'},{status:'FUTURE_STATE'},null]){
@@ -723,4 +735,38 @@ test('the actual default-location selector tolerates missing rows and retains na
  assert.equal(window.__cor3PickDefaultLocation([null,fallback,preferred]),preferred);
  assert.equal(window.__cor3PickDefaultLocation([null,'invalid',{}]),null);
  assert.equal(window.__cor3PickDefaultLocation({length:2}),null);
+});
+
+test('a lost market read cannot poison a later quiet cycle or misroute an old list',()=>{
+ const source=src('content-early.js'),socket={};let now=0;
+ const ctx=vm.createContext({performance:{now:()=>now},HOME_MARKET_ID:'home',DARK_MARKET_ID:'dark',
+  SOYUZ_MARKET_ID:'soyuz',USOL_MARKET_ID:'usol',window:{__cor3HomeMarketCache:{recentJobs:[{id:'previous'}]}}});
+ vm.runInContext(source.slice(source.indexOf('  const marketReadRequests'),source.indexOf('  function installWebSocketProxy(')),ctx);
+ const read=marketId=>ctx.noteMarketReadRequest(socket,'42'+JSON.stringify(['event',{event:{name:'market',action:'get.jobs'},data:{marketId}}]));
+ read('home');now=46000;read('dark');
+ assert.equal(ctx.matchMarketReadReply(socket,'get.jobs',{jobs:[]}),null);
+ now=140000;read('soyuz');
+ assert.equal(ctx.matchMarketReadReply(socket,'get.jobs',{jobs:[{id:'previous'}]}),null);
+ assert.equal(ctx.matchMarketReadReply(socket,'get.jobs',{jobs:[{id:'new'}]}).marketId,'soyuz');
+});
+
+test('lost first jobs reply permits only the exact admitted detail, never a cache receipt for overlapping requests',()=>{
+ const source=src('content-early.js'),socket={},sent=[];
+ const ctx=vm.createContext({performance:{now:()=>100},HOME_MARKET_ID:'home',DARK_MARKET_ID:'dark',
+  SOYUZ_MARKET_ID:'soyuz',USOL_MARKET_ID:'usol',location:{origin:'https://fixture.invalid'},window:{postMessage:m=>sent.push(m)}});
+ const rules=source.slice(source.indexOf('  const marketReadRequests'),source.indexOf('  function installWebSocketProxy('));
+ const handler=source.slice(source.indexOf('    if (eventName === "market" && payload && payload.data) {'),source.indexOf('    if (eventName === "updater"'));
+ vm.runInContext(rules+'let marketJobsReadSerial=0; function publish(eventName,payload,socket){'+handler+'}',ctx);
+ let valid=true;
+ for(const readAt of [10,80])ctx.noteMarketReadRequest(socket,'42'+JSON.stringify(['event',{event:{name:'market',action:'get.jobs'},data:{marketId:'soyuz'}}]),{detailId:'one',readAt,valid:()=>valid});
+ const row={id:'one',status:'TAKEN'},data={jobs:[],recentJobs:[row]};
+ assert.equal(ctx.pendingJobDetail({},data),null);
+ assert.equal(ctx.pendingJobDetail(socket,{...data,marketId:'dark'}),null);
+ assert.equal(ctx.pendingJobDetail(socket,{...data,jobs:[row]}),null);
+ assert.equal(ctx.pendingJobDetail(socket,{...data,recentJobs:[row,row]}),null);
+ valid=false;assert.equal(ctx.pendingJobDetail(socket,data),null);valid=true;
+ ctx.publish('market',{event:{action:'get.jobs'},data},socket);
+ assert.equal(sent.length,1);assert.equal(sent[0].type,'COR3_AUTOJOB_ACCEPTED_ROW');
+ assert.equal(sent[0].readAt,80);assert.equal(sent[0].row,row);
+ assert.equal(ctx.window.__cor3SoyuzMarketCache,undefined);
 });

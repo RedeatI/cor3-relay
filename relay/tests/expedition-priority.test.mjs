@@ -367,3 +367,16 @@ test('historical roster values cannot supply inherited quotes or malformed drone
  assert.equal(rules.pickDroneMission(options,{}).id,'real-mission');
  assert.equal(rules.pickDroneMission(options,{autoChooseLocation:false,locationConfigId:'valid'}).id,'real-mission');
 });
+
+test('highest strategy follows market priority, excludes elites and missing prices, and preserves the budget',()=>{
+ const candidates=['a','b','c','d','e','f'].map((id,i)=>({id,status:'AVAILABLE',_market:i===0?'core':'usol',_isElite:i===3}));
+ const quotes={a:{totalCost:120},b:{totalCost:90},c:{totalCost:100},d:{totalCost:115},e:{totalCost:160},f:{}};
+ const policy={goal:'market-highest',autoChooseUsolFirst:true,applyMercCostLimiter:true,maxMercCost:120};
+ const choose=extra=>rules.selectMercenary(candidates,quotes,{...policy,...extra});
+ assert.equal(choose({}).id,'c');
+ assert.equal(choose({}).quotedTotal,100);
+ assert.equal(choose({autoChooseUsolFirst:false}).id,'a');
+ assert.equal(choose({mercenaryId:'d'}).id,'c');
+ assert.equal(choose({maxMercCost:80}).id,null);
+ assert.equal(rules.normalizeDronePriority(policy).goal,'default');
+});

@@ -3051,3 +3051,101 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Relay 2.5 — section navigation and readable narrow panels */
+body:not(.mode-sidepanel):not(.mode-popout) { width: 398px; }
+body { font-family: system-ui,"Microsoft YaHei UI","Yu Gothic UI",sans-serif; font-variant-numeric: tabular-nums; }
+html { scroll-padding-top: 64px; scrollbar-color:var(--border) var(--bg-primary); scrollbar-width:thin; }
+.header-row { margin-bottom:4px; border-radius:14px 14px 6px 6px; }
+.header-btns .header-icon-btn { width:30px; margin:0; height:30px; }
+.popup-connection p { line-height:1.55; font-size:12px; }
+.relay-jump {
+ position:sticky; top:0; z-index:12; display:flex; align-items:stretch; gap:2px; margin:0 -2px 10px;
+ padding:5px 2px; background:var(--bg-primary); border-bottom:1px solid var(--border);
+}
+.relay-jump button {
+ display:flex;flex:1 1 auto; align-items:center; justify-content:center; flex-direction:column;
+ min-width:0; width:auto; margin:0; padding:5px 3px; gap:3px; border-radius:9px;
+ background:transparent; color:var(--text-secondary); font:550 12px/1.25 system-ui,sans-serif; overflow-wrap:anywhere;
+}
+.relay-jump svg { width:17px; height:17px; fill:none; stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round }
+.relay-jump button:hover { background:var(--bg-card);color:var(--text) }
+.relay-jump button[aria-current] { background:var(--btn-bg); color:var(--accent-light-cyan); box-shadow:inset 0 -2px var(--accent-cyan) }
+.relay-jump button:focus-visible {outline-offset:-2px}
+#mainView :is(.section,.header-row)[tabindex="-1"]:focus {outline:none}
+#mainView :is(.section,.header-row)[tabindex="-1"]:focus-visible {box-shadow:inset 3px 0 var(--accent-cyan)}
+#mainView > .section:not(#pinnedTimersSection) {padding:12px 0; border-top:1px solid var(--border);margin:0}
+#mainView .market-sub-header {gap:6px; align-items:center; min-height:34px}
+#mainView .market-sub-label {font-size:13px;line-height:1.4}
+#mainView .expandable-header[role=button] {min-width:0;min-height:32px;border-radius:6px}
+#mainView .expandable-header[role=button]:hover {background:var(--bg-option)}
+#mainView .refresh-btn-small {min-width:29px;min-height:29px;border-radius:8px}
+#mainView .last-updated {font-size:12px;line-height:1.4;color:var(--text-muted)}
+#mainView :is(.section-title,.daily-section-title) {font:650 15px/1.4 system-ui,sans-serif}
+#mainView :is(.auto-jobs-tab,.toggle-row) {min-height:32px}
+#mainView button:disabled {cursor:default}
+#mainView button:not(:disabled):active {filter:brightness(1.14)}
+#mainView table {line-height:1.45}
+#marketsPanelSection :is(td,th) {font-size:12px; overflow-wrap:anywhere}
+#marketsPanelSection tbody tr:hover {background:var(--bg-option)}
+#mainView .popout-card:has(> :only-child[style*="display: none"]) {display:none}
+#mainView .popout-card {border-radius:12px;padding:10px;min-width:0}
+@media (max-width:360px) {
+ .relay-jump button {font-size:11px;padding-inline:1px}
+ .header-row {padding-inline:6px;gap:4px}
+ .header-btns .header-icon-btn {width:27px}
+}
+@media (max-width:315px) {
+ .relay-jump button span {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+ .relay-jump button {min-height:34px}
+}
+@media (min-width:530px) {
+ .relay-jump button {flex-direction:row;gap:7px;min-height:36px;font-size:13px}
+}
+@media (prefers-reduced-motion:no-preference) {
+ .relay-jump button {transition:background-color .15s,color .15s,box-shadow .15s}
+}
+
+/* Warehouse controls and stock */
+#inventorySectionBody .inv-batch-tools{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:center;margin-block:8px 12px;font-size:12px}
+#inventorySectionBody .inv-batch-tools select{width:100%!important;min-width:0;min-height:30px;font-size:12px!important}
+#inventorySectionBody #invBatchCount{grid-column:1/4;color:var(--text-secondary)!important}
+#inventorySectionBody #invBatchSellBtn{min-height:30px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#inventorySectionBody .inv-sort-bar{gap:5px;border-top:1px solid var(--border);padding-top:10px;margin-bottom:10px}
+#inventorySectionBody .inv-sort-btn{flex:1 1 78px;min-height:33px;white-space:normal;font-size:12px!important;line-height:1.25;border-radius:8px;overflow-wrap:anywhere}
+#inventorySectionBody #invSortOfficialBtn:not(.inv-sort-confirm){background:color-mix(in srgb,var(--accent-cyan) 14%,transparent);border-color:var(--accent-cyan)}
+#inventorySectionBody .inv-sort-status{flex-basis:100%;font-size:12px;line-height:1.5}
+#inventorySectionBody #invStockSearch{width:100%;box-sizing:border-box;min-height:32px;margin-bottom:8px}
+#inventorySectionBody #invSearchEmpty{padding:12px;text-align:center;color:var(--text-secondary)}
+#inventoryContainer .item-card[hidden]{display:none!important}
+#inventoryContainer .item-card{padding:7px 8px;gap:8px;margin-bottom:5px}
+#inventoryContainer .item-card>img{width:38px;height:38px;object-fit:contain}
+#inventoryContainer .item-details{min-width:0}
+#inventoryContainer .item-name{overflow-wrap:anywhere;white-space:normal}
+#inventoryContainer .item-badges{flex-wrap:wrap;gap:4px}
+
+#mainView .popout-card:has(> :only-child:is([style*="display:none"],[hidden],#helperMasterStatus:empty)),#mainView .popout-card:empty {display:none}
+#mainView .daily-ops-meta,#mainView .daily-ops-subtitle,#mainView .helper-pause-row small {font-size:12px;line-height:1.55}
+#mainView .daily-ops-title {font-size:14px}
+#mainView .daily-ops-timer {font:650 14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums;margin:6px 0}
+#mainView .daily-ops-actions {margin-top:6px}
+#invSaleNotice {font-size:13px;line-height:1.5;color:var(--accent-orange);padding-block:5px}
+#mainView .header-btns {align-items:center}
+#mainView .header-icon-btn {color:var(--accent-light-cyan);background:var(--btn-small-bg)!important;border-radius:9px}
+#mainView .header-icon-btn:hover {background:var(--btn-small-hover)!important}
+#refreshFeedback:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;padding:8px 10px;margin-bottom:10px;border-radius:9px;background:var(--bg-option);font-size:12px;line-height:1.5}
+#refreshProgress {width:100%;height:5px;grid-column:1/-1;accent-color:var(--accent-cyan)}
+#stopRefresh {font-size:12px;width:auto;max-width:145px;padding:6px 8px;margin:0}
+#refreshFeedback[data-review=true] {color:var(--accent-orange)}
+#mainView .toggles-section {border-top:0;padding-top:4px}
+#mainView .toggle-label {font-size:13px}
+#mainView #togglesShowMoreBtn {min-height:33px;border-radius:9px;font-size:13px}
+@media(max-width:360px){#inventorySectionBody .inv-batch-tools{grid-template-columns:auto minmax(0,1fr)}}
+
+#inventoryContainer .sell-btn {min-height:30px;font-size:12px;border-radius:8px}
+#inventoryContainer .inv-info-btn {min-width:30px;min-height:30px}
+#inventoryContainer .item-price {font-size:12px}
+#inventorySectionBody #invStockSearch {font-size:13px;min-height:36px;padding-inline:10px;border-radius:8px}
+#inventorySectionBody .inv-batch-tools select {border-radius:7px;min-height:34px}
+#inventorySectionBody #invBatchSellBtn {font-size:13px;min-height:34px}
+#inventorySectionBody #invBatchCount {font-size:13px}

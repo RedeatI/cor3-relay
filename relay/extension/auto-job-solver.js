@@ -85,7 +85,7 @@
     };
   }
   function createWaitForEvent(abortFlagFn) {
-    return function waitForEvent2(eventType, timeoutMs, predicate) {
+    return function waitForEvent2(eventType, timeoutMs, predicate, alternateType) {
       return new Promise((resolve, reject) => {
         const deadline = Date.now() + (timeoutMs || 15000);
         let timer;
@@ -94,7 +94,7 @@
           window.removeEventListener("message", handler);
         }
         function handler(evt) {
-          if (evt.source !== window || evt.origin !== location.origin || evt.data?.type !== eventType || (predicate && !predicate(evt.data))) return;
+          if (evt.source !== window || evt.origin !== location.origin || (evt.data?.type !== eventType && (!alternateType || evt.data?.type !== alternateType)) || (predicate && !predicate(evt.data))) return;
           cleanup();
           if (abortFlagFn?.()) reject(new Error("Aborted"));
           else resolve(evt.data);
@@ -1238,7 +1238,7 @@
       return hw[slot] ? hw[slot].name : "none";
     }).join(" / ");
   }
-  async function getLoadoutData(forceRefresh) {
+  async function getLoadoutData(forceRefresh, readMs = 35000) {
     if (!forceRefresh && state._cachedLoadout && Date.now() - state._cachedLoadoutAt < 6e4) {
       log("Loadout: using cached data (age: " + Math.round((Date.now() - state._cachedLoadoutAt) / 1e3) + "s)");
       return state._cachedLoadout;
@@ -1250,7 +1250,7 @@
     }
     state._lastLoadoutFetchAt = now;
     log("Loadout: fetching fresh data...");
-    var waiting = waitForEvent("COR3_AUTOJOB_LOADOUT", 35000, function(reply) { return reply.action === "get.options"; });
+    var waiting = waitForEvent("COR3_AUTOJOB_LOADOUT", readMs, function(reply) { return reply.action === "get.options"; });
     sendCmd("loadout.get", {});
     try {
       var data = await waiting;
@@ -1296,11 +1296,12 @@
     state._lastLoadoutServerType = serverTypeName || state._lastLoadoutServerType;
     log('Loadout: pre-check for job "' + (job.type || job.name || "?") + '" on server ' + (serverTypeName || serverId));
     var serverDefenceRate = 0;
-    var needsHack = true;
+    var needsHack = true, confirmedNoAccess = false;
     try {
       sendCmd("get.login.status", { serverId });
       var preLoginData = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 5e3);
-      if (preLoginData && preLoginData.data) {
+      if (preLoginData && !preLoginData.error && preLoginData.data && (!preLoginData.data.serverId || preLoginData.data.serverId === serverId)) {
+        confirmedNoAccess = Array.isArray(preLoginData.data.activeAccesses) && !preLoginData.data.activeAccesses.length && preLoginData.data.serverDefenceRate > 0;
         if (preLoginData.data.serverDefenceRate) {
           serverDefenceRate = preLoginData.data.serverDefenceRate;
         }
@@ -1323,7 +1324,7 @@
       return true;
     }
     invalidateLoadoutCache();
-    var loadout = await getLoadoutData(true);
+    var loadout = await getLoadoutData(true, 5000);
     if (!loadout) {
       log("Loadout: could not fetch loadout data \u2014 proceeding without loadout check", "warn");
       return true;
@@ -1332,6 +1333,9 @@
     var hackCandidates = findHackSoftwareForServerType(allSw, serverTypeName);
     log("Loadout: found " + hackCandidates.length + " hack candidate(s) for " + serverTypeName);
     if (hackCandidates.length === 0) {
+      if (confirmedNoAccess && !job.alreadyTaken && !job.takeConfirmed && !job.canComplete && completeSoftwareList(loadout)) {
+        throw Object.assign(new Error("No compatible game software is available."), {code:"JOB_LOADOUT_UNAVAILABLE"});
+      }
       log("Loadout: no hack software available for " + serverTypeName + " \u2014 proceeding (may use existing access)", "warn");
       return true;
     }
@@ -1359,6 +1363,29 @@
     log('Loadout: pre-check complete for "' + (job.type || job.name || "?") + '"');
     return true;
   }
+  function completeSoftwareList(data) {
+    return Array.isArray(data?.ownedSoftware) && Array.isArray(data.equippedSoftware) &&
+      [...data.ownedSoftware, ...data.equippedSoftware].every(sw => sw && window.Cor3LoadoutAlgorithms.abilityList(sw).length);
+  }
+  function missingFormat(ext) {
+    return Object.assign(new Error("JOB_FORMAT_UNSUPPORTED: " + ext), {code:"JOB_LOADOUT_UNAVAILABLE"});
+  }
+  async function checkOfferedFormat(job) {
+    if (job.takeConfirmed || job.alreadyTaken || job.canComplete) return;
+    const rows = window.Cor3LoadoutAlgorithms.conditionItems(job).filter(row => row?.type === "DecryptFile");
+    if (rows.length !== 1) return;
+    const details = rows[0].details;
+    if (!details || (details.extensions != null && (!Array.isArray(details.extensions) || details.extensions.length !== 1))) return;
+    const ext = details.extensions?.[0]?.ext || details.fileExtension;
+    if (!/^\.[a-z0-9]{2,12}$/i.test(ext) || /^\.(enc|bin)$/i.test(ext)) return;
+    const target = window.Cor3LoadoutAlgorithms.decryptionType(job);
+    if (target && target.toLowerCase() !== ext.toLowerCase()) return;
+    // A positive cached match needs no read. Only a fresh inventory may exclude an offer.
+    const supported = data => findDecryptSoftwareForFileType([...data.ownedSoftware, ...data.equippedSoftware], ext).length;
+    if (completeSoftwareList(state._cachedLoadout) && supported(state._cachedLoadout)) return;
+    const fresh = await getLoadoutData(true, 4000);
+    if (completeSoftwareList(fresh) && !supported(fresh)) throw missingFormat(ext);
+  }
   async function ensureDecryptOnlyLoadout(job, fileName, requiredPower) {
     var fileType = window.Cor3LoadoutAlgorithms.decryptionType(job, fileName);
     if (!fileType) throw new Error("DECRYPT_FILE_TYPE_UNKNOWN");
@@ -1366,6 +1393,7 @@
     var loadout = await getLoadoutData(true);
     if (!loadout) throw new Error("LOADOUT_READ_FAILED");
     var candidates = findDecryptSoftwareForFileType([...(loadout.ownedSoftware || []),...(loadout.equippedSoftware || [])], fileType);
+    if (!candidates.length && completeSoftwareList(loadout)) throw missingFormat(fileType);
     var plan = findBestSoftwareForAbility(loadout, candidates, "DECRYPT", Number(requiredPower) || 0, fileType);
     if (!plan || !plan.sufficient) throw new Error("DECRYPT_POWER_INSUFFICIENT: " + fileType);
     await applyLoadoutChange(loadout, plan.hardware, [plan.softwareId]);
@@ -1905,6 +1933,7 @@
   }
   async function stepTakeJob(job) {
     if (job.alreadyTaken || job.takeConfirmed) {
+      if (!job.canComplete && needsJobDetails(job, job.conditions)) await readAcceptedDetails(job);
       log("Job already taken \u2014 skipping take step");
       return;
     }
@@ -1950,50 +1979,59 @@
         log("Job taken successfully", "success");
       }
       await delay(humanDelay());
-      log("Refreshing market data for job conditions...");
-      sendCmd("get.jobs", { marketId: job.marketId });
-      var updatedConditions = await new Promise(function(resolve) {
-        var timer;
-        function handler(evt) {
-          if (evt.source !== window || evt.origin !== location.origin || state.abortFlag || !masterAllowed()) return;
-          if (evt.data && (evt.data.type === "COR3_WS_MARKET" || evt.data.type === "COR3_WS_DARK_MARKET" || evt.data.type === "COR3_WS_SOYUZ_MARKET" || evt.data.type === "COR3_WS_USOL_MARKET")) {
-            var md = evt.data.market;
-            if (Array.isArray(md?.recentJobs)) {
-              var rj = md.recentJobs.find(function(j) {
-                return j?.id === job.jobId;
-              });
-              if (rj) {
-                cleanup();
-                resolve(rj);
-              }
-            }
-          }
-        }
-        function cleanup() {
-          window.removeEventListener("message", handler);
-          safeClearTimeout(timer);
-        }
-        window.addEventListener("message", handler);
-        timer = safeTimeout(function() {
-          cleanup();
-          resolve(null);
-        }, 5e3);
-      });
+      await readAcceptedDetails(job);
     } finally {
       window.removeEventListener("message", fileHandler);
     }
     if (capturedFileInfo && !job.fileInfo) {
       job.fileInfo = capturedFileInfo;
     }
-    if (updatedConditions) {
-      if (Array.isArray(updatedConditions.conditions) || Array.isArray(updatedConditions.conditions?.items)) {
-        job.conditions = window.Cor3LoadoutAlgorithms.conditionItems(updatedConditions);
-        log("Updated job conditions from server");
+  }
+  function needsJobDetails(job, items) {
+    if (job.type !== "IP Injection") return false;
+    return !Array.isArray(items) || !items.some(c => c && (c.ip || c.targetIp || (Array.isArray(c.details?.ips) && c.details.ips.length)));
+  }
+  async function readAcceptedDetails(job) {
+    if (!job.marketId || !job.jobId) return;
+    const type = {HOME:"COR3_WS_MARKET", D4RK:"COR3_WS_DARK_MARKET", SOYUZ:"COR3_WS_SOYUZ_MARKET", USOL:"COR3_WS_USOL_MARKET"}[getMarketNameById(job.marketId)];
+    if (!type) return;
+    const epoch = window.__cor3MasterGate.snapshot().generation;
+    const check = () => {
+      if (state.abortFlag || !masterAllowed() || window.__cor3MasterGate.snapshot().generation !== epoch) throw new Error("Aborted");
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      check();
+      const started = Date.now();
+      const waiting = waitForEvent(type, 5000, reply => {
+        if (reply.type === "COR3_AUTOJOB_ACCEPTED_ROW") {
+          return reply.marketId === job.marketId && reply.readAt === started && reply.row?.id === job.jobId &&
+            reply.row.status === "TAKEN" && (!reply.row.marketId || reply.row.marketId === job.marketId);
+        }
+        const m = reply.market;
+        if (!Number.isSafeInteger(reply.jobsReadId) || reply.jobsReadId < started || m?.relayJobsReadId !== reply.jobsReadId ||
+            (m.market?.id && m.market.id !== job.marketId) || !Array.isArray(m.recentJobs)) return false;
+        return m.recentJobs.some(row => row?.id === job.jobId && (!row.marketId || row.marketId === job.marketId));
+      }, "COR3_AUTOJOB_ACCEPTED_ROW").catch(() => null);
+      sendCmd("get.jobs", {marketId:job.marketId, detailId:job.jobId, readAt:started});
+      const reply = await waiting;
+      check();
+      if (reply) {
+        const row = reply.type === "COR3_AUTOJOB_ACCEPTED_ROW" ? reply.row : reply.market.recentJobs.find(row => row?.id === job.jobId && (!row.marketId || row.marketId === job.marketId));
+        if (row.isExpired || row.isCompleted || ["COMPLETED","FAILED","EXPIRED"].includes(row.status)) throw new Error("Job is not available");
+        if (row.status === "TAKEN") {
+          const items = window.Cor3LoadoutAlgorithms.conditionItems(row);
+          if (typeof row.canComplete === "boolean") job.canComplete = row.canComplete;
+          if (items.length && !needsJobDetails(job, items)) job.conditions = items;
+          if (job.canComplete || !needsJobDetails(job, job.conditions)) return;
+        }
       }
-      if (updatedConditions.canComplete !== void 0) {
-        job.canComplete = updatedConditions.canComplete;
+      if (!needsJobDetails(job, job.conditions)) return;
+      if (!attempt) {
+        log("Accepted job details missing; retrying the market read once", "warn");
+        await delay(1200);
       }
     }
+    throw Object.assign(new Error("JOB_DETAILS_UNCONFIRMED"), {code:"JOB_DETAILS_UNCONFIRMED"});
   }
   async function stepCompleteJob(job) {
     log("Completing job and claiming reward");
@@ -2290,7 +2328,7 @@
     throw new Error((reason==='empty'?'DOWNLOAD_FOLDER_EMPTY':'DOWNLOAD_TARGET_NOT_FOUND')+': 目录已读取，但未找到与当前任务身份匹配的文件');
   }
   async function tryEarlyCompletion(job, continueMsg) {
-    if (job.alreadyTaken && job.canComplete) {
+    if ((job.alreadyTaken || job.takeConfirmed) && job.canComplete) {
       log("Job already taken and completable \u2014 completing now");
       try {
         var earlyReward = await stepCompleteJob(job);
@@ -2985,8 +3023,18 @@
         state._currentJobRef = job;
         updateTracker();
         try {
-          if (job.type !== "File Decryption") await ensureLoadoutForJob(job);
+          if (job.type === "File Decryption") await checkOfferedFormat(job);
+          else await ensureLoadoutForJob(job);
         } catch (loadoutErr) {
+          if (loadoutErr.code === "JOB_LOADOUT_UNAVAILABLE") {
+            job.status = "skipped";
+            job.error = loadoutErr.message;
+            state._currentJobRef = null;
+            log("Skipped before take: " + job.name + " / " + job.error, "warn");
+            updateTracker();
+            saveCompletedResultsIncremental();
+            continue;
+          }
           log("Loadout pre-check warning: " + loadoutErr.message + " \u2014 proceeding anyway", "warn");
         }
         try {
@@ -3034,7 +3082,7 @@
             updateTracker();
             break;
           }
-          if (e.code === "JOB_LOADOUT_UNAVAILABLE") {
+          if (e.code === "JOB_LOADOUT_UNAVAILABLE" || e.code === "JOB_DETAILS_UNCONFIRMED") {
             job.status = "skipped";
             job.error = errText;
             log("Job skipped: " + job.name + " \u2014 " + errText, "warn");
@@ -3176,7 +3224,7 @@
       }, 0);
       var depositStr = totalDeposit > 0 ? " (deposits: -" + totalDeposit + ")" : "";
       var buggedStr = buggedCount > 0 ? ", " + buggedCount + " bugged" : "";
-      var skippedStr = skippedCount > 0 ? ", " + skippedCount + " skipped (maintenance)" : "";
+      var skippedStr = skippedCount > 0 ? ", " + skippedCount + " skipped" : "";
       log("=== Auto Jobs Complete: " + doneCount + " done, " + failedCount + " failed" + buggedStr + skippedStr + ". Net: \u{1F4B0}" + totalCredits + depositStr + " \u2B50" + totalRep + " \u{1F3C5}" + totalRenown + " ===", "success");
       saveCompletedResultsIncremental();
       if (!state.abortFlag && !state.solverSettings.skipFinalRefresh) {

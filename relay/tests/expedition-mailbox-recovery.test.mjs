@@ -328,3 +328,30 @@ test('a mailbox retry started after a new reward also serves as that reward’s 
     p.time(90000);
     assert.equal(p.reads(),2);
 });
+
+test('manual official sort checks the table, closes once and rechecks before the single sort',async()=>{
+ const c=vm.createContext({});
+ vm.runInContext(content.slice(content.indexOf('  async function runOfficialSort('),content.indexOf('  function startOfficialSort(')),c);
+ for(const open of [true,false]){
+  const log=[];let first=true;
+  await c.runOfficialSort(async action=>{log.push(action);const table=open&&first;first=false;return {open:table};},async ms=>log.push(ms));
+  assert.deepEqual(log,open?['get.state','close.sorting-table',5000,'get.state','sort']:['get.state','sort']);
+ }
+ const blocked=[];
+ await assert.rejects(c.runOfficialSort(async a=>{blocked.push(a);return {open:true};},async()=>{}),/STASH_TABLE_OPEN/);
+ assert.deepEqual(blocked,['get.state','close.sorting-table','get.state']);
+ const timeout=[];
+ await assert.rejects(c.runOfficialSort(async a=>{timeout.push(a);if(a==='sort')throw Error('timeout');return {open:false};},async()=>{}),/timeout/);
+ assert.deepEqual(timeout,['get.state','sort']);
+});
+test('official sort transport cancels a queued operation after its original socket changed',()=>{
+ let socket={readyState:1},gate;
+ const replies=[],c=vm.createContext({getActiveSocket:()=>socket,OrigWebSocket:{OPEN:1},rewardLocalSorting:true,
+  cor3AutomationAllowed:()=>true,location:{origin},window:{postMessage:x=>replies.push(x)},setTimeout:()=>1,clearTimeout(){},
+  wsSend:(wire,no,unknown,watch,before)=>{gate=before;return true;}});
+ vm.runInContext(early.slice(early.indexOf('  var officialSortPending'),early.indexOf('  window.__cor3StashMoveItem = function')),c);
+ c.officialSortStep({id:'relay-sort-'+'a'.repeat(36),action:'sort'});
+ assert.equal(gate(),true);socket={readyState:1};assert.equal(gate(),false);
+ c.officialSortStep({id:'relay-sort-'+'b'.repeat(36),action:'sort'});
+ assert.equal(replies.length,1);assert.equal(replies[0].ok,false);
+});

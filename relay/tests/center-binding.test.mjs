@@ -36,6 +36,76 @@ test('a compact report can restore only the original background window, once, wi
  f.binding.close();
 });
 
+function displayFixture(){
+ const f=fixture(true),tab=f.records.get(1),writes=[];
+ Object.assign(tab,{active:true,browserDocumentId:'fixture-document'});
+ const win={id:10,type:'normal',state:'maximized',width:1040,focused:false};
+ const view={scope:'per-origin',zoom:1};
+ f.api.windows.get=async()=>({...win});
+ f.api.windows.update=async(id,change)=>{writes.push({id,...change});return Object.assign(win,change)};
+ Object.assign(f.api.tabs,{
+  getZoom:async()=>view.zoom,getZoomSettings:async()=>({mode:'automatic',scope:view.scope}),
+  setZoomSettings:async(id,options)=>{writes.push({id,scope:options.scope});view.scope=options.scope},
+  setZoom:async(id,zoom)=>{writes.push({id,zoom,scope:view.scope});view.zoom=zoom},
+ });
+ const sender={id:'fixture',frameId:0,tab,url:tab.url,documentId:tab.browserDocumentId};
+ const request={type:'cor3-center-compact-window',documentId:tab.documentId,width:1600,height:1000,compactWidth:1024};
+ const restore=()=>f.call({type:'cor3-center-restore-zoom',documentId:tab.documentId,zoom:0.64},sender);
+ return {f,tab,win,sender,request,restore,writes,view};
+}
+
+test('display loss isolates zoom to the verified game after a sibling opens and restores only after fresh proof',async()=>{
+ const {f,tab,sender,request,restore,writes,view}=displayFixture();
+ assert.equal((await f.bind()).ok,true);
+ const other={id:3,windowId:10,url:'about:blank',status:'complete',active:true};
+ tab.active=false;
+ f.records.set(3,other);f.api.tabs.onCreated.emit(other);f.binding.revoke();
+ assert.equal((await f.call(request,{...sender,documentId:'unrelated'})).ok,false);
+ assert.equal((await f.call(request,sender)).zoom,0.64);
+ assert.equal(f.binding.snapshot(),null);
+ assert.equal((await restore()).ok,false);
+ tab.documentId='aa'.repeat(16);
+ assert.equal((await f.bind()).ok,true);
+ assert.equal((await restore()).ok,true);
+ assert.deepEqual(writes,[{id:1,scope:'per-tab'},{id:1,zoom:0.64,scope:'per-tab'},
+  {id:1,zoom:1,scope:'per-tab'},{id:1,scope:'per-origin'}]);
+ assert.equal(view.zoom,1);f.binding.close();
+});
+
+test('no zoom during a navigation, on a second game, on a minimized window or over a manual preference',async()=>{
+ const {f,tab,win,sender,request,restore,writes,view}=displayFixture();
+ await f.bind();f.binding.revoke();
+ win.state='minimized';assert.equal((await f.call(request,sender)).ok,false);
+ win.state='maximized';f.records.set(3,{...tab,id:3,active:false});
+ assert.equal((await f.call(request,sender)).ok,false);f.records.delete(3);
+ view.zoom=0.9;assert.equal((await f.call(request,sender)).ok,false);
+ view.zoom=1;tab.pendingUrl='https://example.com/';
+ assert.equal((await f.call(request,sender)).ok,false);delete tab.pendingUrl;
+ assert.deepEqual(writes,[]);
+ await f.call(request,sender);await f.bind();
+ view.zoom=0.8;await restore();assert.equal(view.zoom,0.8);
+ assert.equal(writes.length,2);f.binding.close();
+});
+
+test('a scoped zoom failure rolls back the scope and never writes an origin zoom',async()=>{
+ const {f,sender,request,writes,view}=displayFixture();
+ await f.bind();f.binding.revoke();
+ f.api.tabs.setZoom=async()=>{throw Error('unavailable')};
+ assert.equal((await f.call(request,sender)).ok,false);
+ assert.deepEqual(writes,[{id:1,scope:'per-tab'},{id:1,scope:'per-origin'}]);
+ assert.equal(view.zoom,1);f.binding.close();
+});
+
+test('a maximized single-tab background window without scoped zoom restores before resize and retries a clamp only once',async()=>{
+ const {f,win,sender,request,writes}=displayFixture();
+ delete f.api.tabs.setZoomSettings;
+ await f.bind();f.binding.revoke();
+ f.api.windows.update=async(id,change)=>{writes.push({id,...change});return Object.assign(win,{state:'normal',width:1040})};
+ for(let i=0;i<3;i++)assert.equal((await f.call(request,sender)).ok,false);
+ assert.deepEqual(writes,[{id:10,state:'normal'},{id:10,width:1600,height:1000},{id:10,width:1600,height:1000}]);
+ assert.equal(f.binding.snapshot(),null);f.binding.close();
+});
+
 test('an old document cannot resize a game window after navigation',async()=>{
  const f=fixture(true),tab=f.records.get(1);
  tab.active=true;

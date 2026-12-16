@@ -8,7 +8,7 @@ function fixture(){
  let runner=make();runner.start();
  function pool(key='home',ids=['job-1'],reset='reset-1'){const m=c.Cor3JobBatchFactory.markets[key];data[m.key]={jobs:ids.map(id=>({id,name:'File Decryption'})),recentJobs:[],nextJobsResetAt:reset};data[m.at]=at;data.marketReadProofs||={};data.marketReadProofs[key]={status:'ok',at,documentId:scope.documentId};}
  async function fireDue(){const due=[...timers].find(([,t])=>t.at<=at);if(!due)return;timers.delete(due[0]);due[1].fn();await new Promise(resolve=>setImmediate(resolve));}
- return {data,c,calls,timers,pool,run:()=>runner.tick(),wake:delay=>runner.wake(delay),fireDue,reads:()=>reads,state:()=>runner.status(),queue:x=>q=x,batch:x=>current=x,busy:x=>minigame=x,deny:()=>permitted=false,change:()=>scope={...scope,documentId:'other'},readHook:fn=>onRead=fn,claimFail:()=>claimFailure=true,beginFail:x=>beginFailure=x,reload:()=>{runner.stop();runner=make();runner.start();current=null;},now:x=>at=x,scope:()=>scope};
+ return {data,c,calls,timers,pool,run:()=>runner.tick(),pulse:()=>runner.catchUp(),wake:delay=>runner.wake(delay),fireDue,reads:()=>reads,state:()=>runner.status(),queue:x=>q=x,batch:x=>current=x,busy:x=>minigame=x,deny:()=>permitted=false,change:()=>scope={...scope,documentId:'other'},readHook:fn=>onRead=fn,claimFail:()=>claimFailure=true,beginFail:x=>beginFailure=x,reload:()=>{runner.stop();runner=make();runner.start();current=null;},now:x=>at=x,scope:()=>scope};
 }
 for(const key of ['home','dark','soyuz','usol'])test(key+' alone triggers the default-on round without other market caches',async()=>{const f=fixture();f.pool(key);await f.run();assert.equal(f.calls.length,1);assert.deepEqual(Array.from(f.calls[0].fresh.markets),[key]);assert.equal(f.state().phase,'submitted');});
 test('four fresh replies coalesce into one admission; identical pools survive reload without replay',async()=>{const f=fixture();for(const [i,k]of ['home','dark','soyuz','usol'].entries())f.pool(k,['job-'+i]);await f.run();assert.equal(f.calls.length,1);assert.equal(f.calls[0].fresh.markets.length,4);f.reload();await f.run();assert.equal(f.calls.length,1);assert.equal(f.state().phase,'idle');});
@@ -207,4 +207,37 @@ test('held accepted job becoming claimable is admitted once without replaying th
  await f.run();assert.equal(f.calls.length,2);assert.deepEqual(f.calls[1].fresh.jobIds,['held']);
  assert.deepEqual(f.calls[1].fresh.claimOnlyIds,['held']);
  f.reload();await f.run();assert.equal(f.calls.length,2);
+});test('finished uncertain batch isolates previous IDs and admits only new offers after fresh proof',async()=>{
+ for(const phase of ['blocked','unconfirmed']){
+  const f=fixture();
+  f.pool('home',['old','new']);
+  f.batch({phase,finishedAt:10500,dispatchedIds:['old'],total:1});
+  await f.run();assert.equal(f.calls.length,0);
+  f.now(12000);f.pool('home',['old','new']);
+  f.data.autoJobsRunning=true;await f.run();assert.equal(f.calls.length,0);
+  f.data.autoJobsRunning=false;f.busy(true);await f.run();assert.equal(f.calls.length,0);
+  f.busy(false);await f.run();assert.equal(f.calls.length,1);
+  assert.deepEqual(Array.from(f.calls[0].fresh.jobIds),['new']);
+  f.reload();await f.run();assert.equal(f.calls.length,1);
+ }
+});
+test('quarantine allows only a new claim transition and never reissues a missing claim',async()=>{
+ for(const previousClaim of [true,false]){
+  const f=fixture();f.pool('home',['new']);
+  f.data.marketData.recentJobs=[{id:'held',name:'File Decryption',status:'TAKEN',canComplete:true}];
+  f.batch({phase:'unconfirmed',finishedAt:9500,total:1,dispatchedIds:['held'],claimOnlyIds:previousClaim?['held']:[]});
+  await f.run();assert.equal(f.calls.length,1);
+  assert.deepEqual(Array.from(f.calls[0].fresh.claimOnlyIds),previousClaim?[]:['held']);
+ }
+});
+
+test('background catch up only consumes an overdue timer once, including simultaneous wakeups',async()=>{
+ const f=fixture();f.pool();await f.pulse();assert.equal(f.reads(),0);
+ f.now(80000);await Promise.all([f.pulse(),f.pulse()]);await f.fireDue();
+ // One pool read and one mandatory post-claim verification.
+ assert.equal(f.reads(),2);assert.equal(f.calls.length,1);
+});
+test('a delayed alarm cannot take over an active batch',async()=>{
+ const f=fixture();f.pool();f.batch({phase:'running'});f.now(80000);await f.pulse();
+ assert.equal(f.reads(),0);assert.equal(f.calls.length,0);
 });

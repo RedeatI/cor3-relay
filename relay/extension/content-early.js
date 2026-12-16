@@ -12,6 +12,7 @@
   function setActiveSocket(ws) {
     if (_activeSocket === ws) return;
     _activeSocket = ws;
+    joinedRooms?.clear();
     expeditionMailReadySocket = null;
     rewardStashProof = null;
     rewardStashSorting = false;
@@ -120,14 +121,17 @@
   function knownReadMarket(id) {
     return id === HOME_MARKET_ID || id === DARK_MARKET_ID || id === SOYUZ_MARKET_ID || id === USOL_MARKET_ID;
   }
-  function retireMarketRead(pending, marketId) {
+  function retireMarketRead(pending, marketId, expiresAt) {
+    // Quarantine late replies through a second response window. A dropped
+    // packet must not poison every subsequent untagged read on this socket.
+    pending.until.set(marketId, Math.max(pending.until.get(marketId) || 0, expiresAt + marketReadReplyWindowMs));
     const remaining = pending.retired.get(marketId) || 0;
     pending.retired.set(marketId, Math.min(remaining + 1, Number.MAX_SAFE_INTEGER));
   }
   function liveMarketReads(pending, now) {
     pending.queue = pending.queue.filter(row => {
       if (row.expiresAt > now) return true;
-      retireMarketRead(pending, row.marketId);
+      retireMarketRead(pending, row.marketId, row.expiresAt);
       return false;
     });
   }
@@ -145,17 +149,45 @@
     let recent = marketReadRequests.get(socket);
     if (!recent) marketReadRequests.set(socket, recent = new Map());
     let pending = recent.get(action);
-    if (!pending) recent.set(action, pending = {queue:[], retired:new Map()});
+    if (!pending) recent.set(action, pending = {queue:[], retired:new Map(), until:new Map()});
     liveMarketReads(pending, now);
-    if (pending.queue.length >= 16) retireMarketRead(pending, pending.queue.shift().marketId);
+    // Only a new read following a quiet interval can leave quarantine.
+    if (action === "get.jobs" && !pending.queue.length) {
+      for (const [id, deadline] of pending.until) if (now >= deadline) {
+        pending.retired.delete(id);
+        pending.until.delete(id);
+      }
+    }
+    if (pending.queue.length >= 16) {
+      const oldest = pending.queue.shift();
+      retireMarketRead(pending, oldest.marketId, oldest.expiresAt);
+    }
     pending.queue.push({marketId, expiresAt:now + marketReadReplyWindowMs, serial:++marketReadRequestSerial, marketObserver});
   }
   function consumeRetiredMarketRead(pending, marketId) {
     const remaining = pending.retired.get(marketId);
     if (!remaining) return false;
     if (remaining > 1) pending.retired.set(marketId, remaining - 1);
-    else pending.retired.delete(marketId);
+    else { pending.retired.delete(marketId); pending.until.delete(marketId); }
     return true;
+  }
+  // A retry may overlap a dropped request. The full list is still ambiguous,
+  // but the exact accepted row can answer a pending detail read on this socket.
+  function pendingJobDetail(socket, data) {
+    const pending = socket && marketReadRequests.get(socket)?.get("get.jobs");
+    if (!pending || !Array.isArray(data.recentJobs)) return null;
+    const now = globalThis.performance?.now() ?? Date.now();
+    for (let i = pending.queue.length - 1; i >= 0; i--) {
+      const req = pending.queue[i], obs = req.marketObserver;
+      if (!obs?.detailId || req.expiresAt <= now || !obs.valid()) continue;
+      if ((data.marketId ?? data.market?.id ?? req.marketId) !== req.marketId) continue;
+      const rows = data.recentJobs.filter(row => row?.id === obs.detailId);
+      if (rows.length !== 1 || rows[0].status !== "TAKEN" || rows[0].isExpired || rows[0].isCompleted ||
+          (rows[0].marketId && rows[0].marketId !== req.marketId) ||
+          (Array.isArray(data.jobs) && data.jobs.some(row => row?.id === obs.detailId))) continue;
+      return {type:"COR3_AUTOJOB_ACCEPTED_ROW", marketId:req.marketId, readAt:obs.readAt, row:rows[0]};
+    }
+    return null;
   }
   function matchMarketReadReply(socket, action, data) {
     const pending = socket && marketReadRequests.get(socket)?.get(action);
@@ -168,6 +200,21 @@
       : new Set([explicit]);
     // A reply without a market cannot distinguish concurrent markets.
     if (possibleMarkets.size !== 1) return null;
+    // Some jobs responses omit the market ID. Never route a delayed list
+    // containing another market's known job back into the sole active one.
+    if (action === "get.jobs" && explicit == null && typeof window !== "undefined") {
+      const ids = new Set();
+      for (const rows of [Array.isArray(data) ? data : data.jobs, data.recentJobs]) {
+        if (Array.isArray(rows)) for (const row of rows) if (row?.id) ids.add(row.id);
+      }
+      if (ids.size) for (const [id, cache] of [
+        [HOME_MARKET_ID, window.__cor3HomeMarketCache], [DARK_MARKET_ID, window.__cor3DarkMarketCache],
+        [SOYUZ_MARKET_ID, window.__cor3SoyuzMarketCache], [USOL_MARKET_ID, window.__cor3UsolMarketCache]
+      ]) {
+        if (possibleMarkets.has(id)) continue;
+        if ([cache?.jobs, cache?.recentJobs].some(rows => Array.isArray(rows) && rows.some(row => ids.has(row?.id)))) return null;
+      }
+    }
     const marketId = possibleMarkets.values().next().value;
     const candidates = pending.queue.filter(row => row.marketId === marketId);
     const consumedRetired = consumeRetiredMarketRead(pending, marketId);
@@ -179,7 +226,7 @@
       // Even a tagged reply cannot distinguish two overlapping reads of the
       // same market or prove it belongs to a current read after a timeout.
       pending.queue = pending.queue.filter(row => row.marketId !== marketId);
-      for (const _ of candidates.slice(consumedRetired ? 0 : 1)) retireMarketRead(pending, marketId);
+      for (const row of candidates.slice(consumedRetired ? 0 : 1)) retireMarketRead(pending, marketId, row.expiresAt);
     }
     return null;
   }
@@ -631,6 +678,8 @@
   function handleDroneMessage(eventName, payload, socket) {
     if (eventName !== "drone-missions" || !payload) return false;
     var dmAction = payload.event ? payload.event.action : null;
+    // A binary packet may finish decoding after the socket has changed.
+    if ((dmAction === "event" || dmAction === "get.options") && socket && socket !== getActiveSocket()) return true;
     if (payload.error) {
       const requestId = dmAction === "launch" ? droneLaunchRequestId(socket) : null;
       window.postMessage({ type: "COR3_WS_DRONE_ERROR", action: dmAction, error: payload.error, requestId }, location.origin);
@@ -638,7 +687,7 @@
     }
     if (!payload.data) return true;
     if (dmAction === "get.options") {
-      window.postMessage({ type: "COR3_WS_DRONE_OPTIONS", action: dmAction, data: payload.data }, "*");
+      window.postMessage({ type: "COR3_WS_DRONE_OPTIONS", action: dmAction, at: Date.now(), data: payload.data }, "*");
     } else if (dmAction === "repair") {
       window.postMessage({ type: "COR3_WS_DRONE_REPAIR", data: payload.data }, "*");
     } else if (dmAction === "launch") {
@@ -647,7 +696,7 @@
     } else if (dmAction === "resolve.event") {
       window.postMessage({ type: "COR3_WS_DRONE_MISSION", data: payload.data }, "*");
     } else if (dmAction === "event") {
-      window.postMessage({ type: "COR3_WS_DRONE_EVENT", data: payload.data }, "*");
+      window.postMessage({ type: "COR3_WS_DRONE_EVENT", at: Date.now(), data: payload.data }, "*");
     } else if (dmAction === "completed") {
       window.postMessage({ type: "COR3_WS_DRONE_COMPLETED", data: payload.data }, "*");
     } else if (dmAction === "update") {
@@ -757,7 +806,7 @@
   let marketJobsReadSerial = 0;
   let rewardStashSerial = 0, rewardStashProof = null, rewardSaleEpoch = 0;
   let rewardStashSorting = false, rewardStashStaged = false, rewardLocalSorting = false;
-  const rewardStashActions = new Set(['update.state','get.state','sell.item','move.item']);
+  const rewardStashActions = new Set(['update.state','get.state','sell.item','move.item','sort','close.sorting-table']);
   function observeRewardStash(payload,socket) {
     const action = payload.event?.action;
     if (!rewardStashActions.has(action) || !socket || socket !== getActiveSocket() || socket.__cor3IsMinigame) return null;
@@ -840,6 +889,11 @@
     }
     if (eventName === "stash" && payload) {
       const stashRevision = observeRewardStash(payload,socket);
+      if (officialSortPending?.socket===socket && payload.event?.action===officialSortPending.action &&
+          officialSortPending.sent && (!payload.requestId || payload.requestId===officialSortPending.id)) {
+        officialSortPending.finish(!payload.error && socket===getActiveSocket() &&
+          (payload.event.action==='close.sorting-table'||Number.isSafeInteger(stashRevision)),payload.data);
+      }
       if (payload.data) window.postMessage({
         type: "COR3_WS_STASH",
         action: payload.event?.action,
@@ -1132,7 +1186,9 @@
         const jobs = Array.isArray(payload.data) ? payload.data : payload.data.jobs;
         const recentJobs = payload.data.recentJobs;
         if (!Array.isArray(jobs) || (recentJobs != null && !Array.isArray(recentJobs))) return;
+        const detail = pendingJobDetail(socket, payload.data);
         const request = matchMarketReadReply(socket, mktAction, payload.data);
+        if (!request && detail) window.postMessage(detail, location.origin);
         if (!acceptMarketRead(request, mktAction)) return;
         const jobsType = resolveMarketType(request.marketId);
         var jobsCacheKey = marketCacheKey(jobsType);
@@ -1470,6 +1526,28 @@
     }
     return true;
   };
+  var officialSortPending = null;
+  function officialSortStep({id,action}) {
+    if (!/^relay-sort-[0-9a-f-]{36}$/i.test(id)||!['get.state','sort','close.sorting-table'].includes(action))return;
+    const socket=getActiveSocket(),deadline=Date.now()+(action==='sort'?120000:15000);
+    const valid=()=>rewardLocalSorting && cor3AutomationAllowed() && socket && socket===getActiveSocket() &&
+      socket.readyState===OrigWebSocket.OPEN && !socket.__cor3IsMinigame && !globalThis.Cor3PageLifetime?.timedWindows?.()?.length &&
+      Date.now()<deadline;
+    const report=(ok,data)=>window.postMessage({type:'COR3_OFFICIAL_SORT_REPLY',id,ok,
+      open:!!(data?.sortingTable?.height>0||data?.sortingTable?.items?.length||data?.items?.some(it=>it?.location==='sorting_table'))},location.origin);
+    if(officialSortPending||!valid())return report(false);
+    const pending={id,action,socket,sent:false,finish(ok,data){
+      if(officialSortPending!==pending)return;
+      clearTimeout(timer);officialSortPending=null;report(ok,data);
+    }};
+    officialSortPending=pending;
+    const timer=setTimeout(()=>pending.finish(false),Math.max(1,deadline-Date.now()));
+    const failed=()=>pending.finish(false);
+    const admit=()=>officialSortPending===pending&&valid();
+    if(action==='get.state'&&!joinedRooms.has('stash')&&sendJoin('stash',admit)===false)return failed();
+    const wire='42'+JSON.stringify(['event',{event:{name:'stash',action},data:{},requestId:id}]);
+    if(!wsSend(wire,failed,failed,undefined,admit,()=>{pending.sent=true;}))failed();
+  }
   window.__cor3StashMoveItem = function(itemId, location, x, y, rotated) {
     var data = {
       itemId,
@@ -1590,10 +1668,13 @@
     wsSend('42["event",{"event":{"name":"chat","action":"read.messages"},"data":' + data + "}]");
     return true;
   };
-  window.__cor3AutoJobGetMarketOptions = function(marketId) {
+  window.__cor3AutoJobGetMarketOptions = function(marketId, detailId, readAt) {
     window.__cor3CurrentMarketFetch = marketId;
     var msg = '42["event",{"event":{"name":"market","action":"get.jobs"},"data":{"marketId":"' + marketId + '"}}]';
-    wsSend(msg);
+    // Correlation metadata is local and never appended to the game packet.
+    const stamp = detailId && Number.isSafeInteger(readAt) ? packetStamp() : null;
+    const observer = stamp ? {detailId, readAt, valid:() => packetValid(stamp,msg), confirm() {}} : undefined;
+    wsSend(msg, undefined, undefined, observer);
   };
   window.__cor3AutoJobSetEndpoint = function(serverId) {
     var msg = '42["event",{"event":{"name":"network-map","action":"set.endpoint"},"data":{"serverId":"' + serverId + '"}}]';
@@ -4128,6 +4209,9 @@
       if (event.data && event.data.type === "COR3_MAIL_CLAIM_ITEM") {
         window.__cor3MailClaimItem(event.data.attachmentId,event.data.x,event.data.y,event.data.rotated,event.data.requestId,event.data.automaticSource);
       }
+      if(event.origin===location.origin&&event.data?.type==='COR3_OFFICIAL_SORT_STEP'){
+        officialSortStep(event.data);return;
+      }
       if (event.data && event.data.type === "COR3_STASH_MOVE_ITEM") {
         window.__cor3StashMoveItem(event.data.itemId, event.data.location, event.data.x, event.data.y, event.data.rotated);
       }
@@ -4199,7 +4283,7 @@
         if (cmd === "job.take") window.__cor3AutoJobTake(d.marketId, d.jobId);
         else if (cmd === "job.complete") window.__cor3AutoJobComplete(d.marketId, d.jobId);
         else if (cmd === "job.dismiss") window.__cor3AutoJobDismiss(d.marketId, d.jobId);
-        else if (cmd === "get.jobs") window.__cor3AutoJobGetMarketOptions(d.marketId);
+        else if (cmd === "get.jobs") window.__cor3AutoJobGetMarketOptions(d.marketId, d.detailId, d.readAt);
         else if (cmd === "get.options") window.__cor3AutoJobGetMarketOptions(d.marketId);
         else if (cmd === "set.endpoint") window.__cor3AutoJobSetEndpoint(d.serverId);
         else if (cmd === "get.login.status") window.__cor3AutoJobGetLoginStatus(d.serverId);

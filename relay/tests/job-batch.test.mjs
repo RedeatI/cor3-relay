@@ -583,3 +583,83 @@ test('toolbar and legacy worker load the shared market selector before use and m
  assert.deepEqual(summary(f.factory.collect(f.data,undefined,10000,10000).jobs),expected);
  assert.equal(JSON.stringify(m),original);
 });
+test('missing task details retry the scoped read once, never the take, and yield to the next job',async()=>{
+ const code=src('auto-job-solver.js'),origin='https://fixture.invalid';
+ const run=async(mode)=>{
+  const sent=[],items=[{type:'AddIps',details:{ips:['fixture-value']}}],state={};
+  const job={jobId:'one',marketId:'market',type:'IP Injection',conditions:[{type:'AddIps'}]};
+  const w={addEventListener(){},removeEventListener(){},__cor3MasterGate:{snapshot:()=>({generation:1})},Cor3LoadoutAlgorithms:{conditionItems:row=>row.conditions.items}};
+  let reads=0;
+  const c=vm.createContext({window:w,state,location:{origin},masterAllowed:()=>true,jobLabel:()=>'',log(){},
+   delay:async()=>{},humanDelay:()=>0,getMarketNameById:()=> 'SOYUZ',sendCmd:cmd=>sent.push(cmd),
+   waitForEvent:async(type,ms,match)=>{
+    if(type==='COR3_AUTOJOB_JOB_TAKEN')return {};
+    assert.equal(type,'COR3_WS_SOYUZ_MARKET');reads++;
+    assert.equal(sent.filter(x=>x==='get.jobs').length,reads-1);
+    const row={id:'one',status:'TAKEN',conditions:{items}},at=Date.now();
+    const reply={market:{market:{id:'market'},recentJobs:[row],relayJobsReadId:at},jobsReadId:at};
+    assert.equal(match({...reply,jobsReadId:0}),false);
+    assert.equal(match({...reply,market:{...reply.market,market:{id:'foreign'}}}),false);
+    assert.equal(match(reply),true);
+    if(mode==='cancel')state.abortFlag=true;
+    if(mode==='missing'||reads===1)throw Error('timeout');
+    return reply;
+   }});
+  vm.runInContext(code.slice(code.indexOf('  async function stepTakeJob('),code.indexOf('  async function stepCompleteJob(')),c);
+  if(mode==='ok'){await c.stepTakeJob(job);assert.equal(job.conditions,items);}
+  else await assert.rejects(c.stepTakeJob(job),mode==='cancel'?/Aborted/:/JOB_DETAILS_UNCONFIRMED/);
+  assert.equal(job.takeConfirmed,true);
+  assert.deepEqual(sent,mode==='cancel'?['job.take','get.jobs']:['job.take','get.jobs','get.jobs']);
+ };
+ for(const mode of ['ok','missing','cancel'])await run(mode);
+});
+test('only a confirmed unsupported single format skips admission, ambiguous offers and incomplete reads still run',async()=>{
+ const code=src('auto-job-solver.js'),state={},w={};
+ let loadout={ownedSoftware:[{specs:[{type:'DECRYPT',fileTypes:['.ab52p']}]}],equippedSoftware:[]},reads=0;
+ const c=vm.createContext({window:w,state,getLoadoutData:async(force,ms)=>{assert.ok(force&&ms<=5000);reads++;return loadout;}});
+ vm.runInContext(src('loadout-algorithms.js'),c);
+ w.Cor3LoadoutAlgorithms??=c.Cor3LoadoutAlgorithms;
+ vm.runInContext(code.slice(code.indexOf('  function findDecryptSoftwareForFileType'),code.indexOf('  function findBestSoftwareForAbility'))+
+  code.slice(code.indexOf('  function completeSoftwareList'),code.indexOf('  async function ensureDecryptOnlyLoadout')),c);
+ const run=(exts,more={})=>c.checkOfferedFormat({conditions:[{type:'DecryptFile',details:{extensions:exts.map(ext=>({ext}))}}],...more});
+ await run(['.xvct','.ab52p']);await run(['.xvct'],{alreadyTaken:true});assert.equal(reads,0);
+ await assert.rejects(run(['.xvct']),/JOB_FORMAT_UNSUPPORTED: .xvct/);
+ await run(['.ab52p']);loadout={ownedSoftware:[]};await run(['.xvct']);
+ assert.equal(reads,3);
+});
+
+test('nonblocking task notices continue through the real loop without admitting unsupported offers or waiting for a prompt',async()=>{
+ const code=src('auto-job-solver.js'),start=code.indexOf('      const internalRetries = new Set();'),end=code.indexOf('      var doneCount =',start);
+ assert.ok(start>0&&end>start);
+ const queue=['File Decryption','Data Upload','IP Injection','File Elimination','IP Injection'].map((name,i)=>({type:name,name,jobId:String(i),status:'pending'}));
+ const admitted=[],state={jobQueue:queue};
+ const missing=async()=>{throw Object.assign(Error('missing'),{code:'JOB_LOADOUT_UNAVAILABLE'});};
+ const c=vm.createContext({state,log(){},sendCmd(){},updateTracker(){},saveCompletedResultsIncremental(){},humanDelay:()=>0,
+  delay:async ms=>assert.ok(ms<5000),friendlyError:e=>e,isJobBugged:()=>false,
+  checkOfferedFormat:missing,ensureLoadoutForJob:async j=>{if(j.type==='Data Upload')await missing();},
+  solveJob:async j=>{
+   admitted.push(j.jobId);
+   if(j.jobId==='2')throw Object.assign(Error('JOB_DETAILS_UNCONFIRMED'),{code:'JOB_DETAILS_UNCONFIRMED'});
+   return {credits:1,reputation:1,renown:1};
+  }});
+ await vm.runInContext('(async()=>{'+code.slice(start,end)+'})()',c);
+ assert.deepEqual(admitted,['2','3','4']);
+ assert.deepEqual(queue.map(j=>j.status),['skipped','skipped','skipped','done','done']);
+ assert.equal(state._currentJobRef,null);
+ assert.ok(!state.abortFlag);
+});
+test('late exact terminal tracker corrects an uncertain batch without replay',async()=>{
+ const f=fixture();
+ await f.manager.begin(f.scope());await flush();
+ await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;});
+ await f.next(5001);
+ const status=(rows,at=f.now())=>f.manager.status(f.scope(),rows,at);
+ const rows=[{jobId:'job1',name:'File Decryption',status:'done'}];
+ assert.deepEqual(Array.from(status().dispatchedIds),['job1']);
+ assert.equal(status(rows,1).phase,'unconfirmed');
+ assert.equal(status([{...rows[0],jobId:'other'}]).phase,'unconfirmed');
+ assert.equal(status([...rows,...rows]).phase,'unconfirmed');
+ assert.equal(status(rows).phase,'complete');
+ assert.equal(status().summary.done,1);
+ assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
+});

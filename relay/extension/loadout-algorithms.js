@@ -652,7 +652,7 @@ function fileType(job,fileName){
     const normalized={...job,conditions:conditionItems(job)};
     return decryptFileType(normalized) || (typeof job?.fileType==='string'?normalizeFileType(job.fileType):null) || decryptFileType({conditions:[]},fileName);
 }
-const cipherTypes=new Set(['.ab52p','.eb52x','.eb54x','.12vvsh']);
+const cipherTypes=new Set(['.ab52p','.eb52x','.eb54x','.12vvsh','.xvct','.jjqv']);
 function decryptionType(job,fileName){const candidates=[extensionOf(fileName),typeof job?.fileType==='string'?normalizeFileType(job.fileType):null,decryptFileType(job||{},fileName,{preferFileName:true})].filter(Boolean);return candidates.find(x=>!isGenericEncryptedFileType(x))||candidates[0]||null;}
 function folderContents(message){
     const data=message?.data??message,folder=data?.folder||data?.data?.folder;

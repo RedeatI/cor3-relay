@@ -65,6 +65,7 @@ function fixture({ failCompletedRemove = false } = {}) {
   vm.runInContext(src('expedition-goals.js'), ctx);
   vm.runInContext(src('expedition-priority.js'), ctx);
   ctx.expeditionRules = ctx.Cor3ExpeditionPriority;
+  vm.runInContext(content.slice(content.indexOf('  function optionLoot('),content.indexOf('  // src/content/auto-choose.js')),ctx);
   vm.runInContext(runtimeCode + '\n' + pollCode, ctx);
   async function emit(type, payload, origin = location.origin) {
     for (const handler of handlers) handler({ source: window, origin, data: { type, ...payload } });
@@ -527,4 +528,95 @@ test('a completion arriving during an older drone check wakes a reward-only rere
   f.advance(60000);
   assert.equal(f.count('COR3_CHECK_MAIL'),1);
   assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+});
+test('Edge: unchanged low battery readings after already-full rejection never replay repair',async()=>{
+ const f=fixture(), data=options();
+ Object.assign(f.state.autoDrone,{repairEnabled:true,repairOnLowBattery:true,lowBatteryThreshold:30,repairDurabilityThreshold:60,pauseOnRepairFail:true});
+ data.battery.current=0;
+ await f.options(data);
+ assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+ await f.emit('COR3_WS_DRONE_ERROR',{action:'repair',error:'Drone durability is already at maximum'});
+ for(let i=0;i<8;i++){f.advance(5000);await f.options(data);}
+ assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+ assert.ok(!f.state.autoDrone.paused);
+ await f.options({...data,drone:{...data.drone,durability:55}});
+ assert.equal(f.count('COR3_REPAIR_DRONE'),2);
+});
+test('full or above target never triggers repair, even at low battery or reduced maximum',async()=>{
+ for(const [durability,maxDurability] of [[60,60],[100,120],['100','120'],['60','60']]){
+  const f=fixture(),data=options();
+  Object.assign(f.state.autoDrone,{repairEnabled:true,repairOnLowBattery:true,lowBatteryThreshold:30,repairDurabilityThreshold:60});
+  await f.options({...data,drone:{id:'d',durability,maxDurability}});
+  assert.equal(f.count('COR3_REPAIR_DRONE'),0);
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+ }
+});
+test('already full still allows normal dispatch after charge',async()=>{
+ const f=fixture(),data=options();
+ Object.assign(f.state.autoDrone,{repairEnabled:true,repairOnLowBattery:true,lowBatteryThreshold:30,repairDurabilityThreshold:60});
+ data.drone.durability=58;
+ await f.options(data);
+ await f.emit('COR3_WS_DRONE_ERROR',{action:'repair',error:{message:'Drone durability is already full'}});
+ await f.options({...data,battery:{current:100,max:100}});
+ assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+ assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+});
+
+test('drone options and pushes share one decision per mission even without resolvable flag',async()=>{
+ const f=fixture(),event={eventId:'storm',options:[{id:'bad',available:false,lootDelta:100},{id:'safe'}]};
+ await f.options({...options(),activeMissionId:'m1',event});
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m1',event}});
+ await f.options({...options(),activeMission:{missionId:'m2',events:[event]}});
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m3',event}});
+ await f.options({...options(),activeMissionId:'m3',decision:event});
+ assert.deepEqual(f.sent.filter(m=>m.type==='COR3_RESOLVE_DRONE_EVENT').map(m=>[m.missionId,m.optionId]),
+ [['m1','safe'],['m2','safe'],['m3','safe']]);
+ assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+});
+test('invalid, resolved, conflicting and opted-out drone decisions stay inert',async()=>{
+ const f=fixture(),event={eventId:'storm',options:[{id:'safe'}]};
+ for(const fields of [{isResolvable:false},{isResolved:true},{missionId:'other'},{eventId:''},{options:[{}]}])
+  await f.options({...options(),activeMissionId:'m1',event:{...event,...fields}});
+ f.changeSettings({autoDecide:false});
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m1',event}});
+ await f.options({...options(),activeMissionId:'m1',event});
+ assert.equal(f.count('COR3_RESOLVE_DRONE_EVENT'),0);
+});
+test('a transient repair error schedules verification without pausing or repeating repair',async()=>{
+ const f=fixture(),data=options();data.drone.durability=15;
+ Object.assign(f.state.autoDrone,{repairEnabled:true,repairDurabilityThreshold:50,pauseOnRepairFail:true});
+ await f.options(data);
+ await f.emit('COR3_WS_DRONE_ERROR',{action:'repair',error:{code:'GAME_TIMEOUT',message:'Transport'}});
+ f.advance(2500);assert.equal(f.count('COR3_REQUEST_DRONE_OPTIONS'),1);
+ await f.options(data);
+ assert.equal(f.count('COR3_REPAIR_DRONE'),1);assert.notEqual(f.state.autoDrone.paused,true);
+ assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+});
+test('room membership follows the active socket, including disconnection',()=>{
+ const s=src('content-early.js'),c=vm.createContext({joinedRooms:new Set()});
+ vm.runInContext(s.slice(s.indexOf('  var _activeSocket'),s.indexOf('  var _capturedBearerToken')),c);
+ const socket={};c.setActiveSocket(socket);c.joinedRooms.add('a');c.setActiveSocket(socket);
+ assert.equal(c.joinedRooms.size,1);c.setActiveSocket({});assert.equal(c.joinedRooms.size,0);
+ c.joinedRooms.add('a');c.setActiveSocket(null);assert.equal(c.joinedRooms.size,0);
+});
+
+test('delayed push or delayed options write cannot submit stale drone decisions',async()=>{
+ const f=fixture(),event={eventId:'storm',options:[{id:'safe'}]};
+ const release=f.pauseOptionsWrite();
+ await f.options({...options(),activeMissionId:'m1',event});
+ f.advance(20000);release();await Promise.resolve();await Promise.resolve();
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m2',event},at:1000});
+ assert.equal(f.count('COR3_RESOLVE_DRONE_EVENT'),0);
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m2',event},at:21000});
+ assert.equal(f.count('COR3_RESOLVE_DRONE_EVENT'),1);
+});
+test('late drone observations from the previous socket do not replace live state',()=>{
+ const s=src('content-early.js'),sent=[],socket={},c=vm.createContext({getActiveSocket:()=>socket,window:{postMessage:m=>sent.push(m)},Date:{now:()=>3000}});
+ vm.runInContext(s.slice(s.indexOf('  function handleDroneMessage'),s.indexOf('  window.__cor3RequestDroneOptions')),c);
+ for(const action of ['event','get.options']){
+  const payload={event:{action},data:{}};
+  c.handleDroneMessage('drone-missions',payload,{});
+  c.handleDroneMessage('drone-missions',payload,socket);
+ }
+ assert.deepEqual(sent.map(m=>m.at),[3000,3000]);
 });

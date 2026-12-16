@@ -4,7 +4,11 @@
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
  const terminal=new Set(['done','failed','skipped','bugged']);
  const readFailures=new Set(['PAGE_BINDING_UNAVAILABLE','CENTER_STORE_UNAVAILABLE','CENTER_STORE_TIMEOUT']);
- const settled=batch=>!batch||['complete','cancelled'].includes(batch.phase)||
+ const isolated=batch=>['blocked','unconfirmed'].includes(batch?.phase)&&!batch.executorActive&&
+  Number.isFinite(batch.finishedAt)&&Array.isArray(batch.dispatchedIds)&&batch.total>0&&
+  batch.dispatchedIds.length===batch.total&&batch.dispatchedIds.every(id=>typeof id==='string'&&id)&&
+  new Set(batch.dispatchedIds).size===batch.total;
+ const settled=batch=>isolated(batch)||!batch||['complete','cancelled'].includes(batch.phase)||
   (batch.phase==='blocked'&&batch.noDispatch===true&&Number.isFinite(batch.finishedAt))||
   (batch.phase==='unconfirmed'&&batch.recoveryStopped===true);
  const sameCoverage=(a,b)=>a?.reset===b.reset&&a?.at===b.at&&Array.isArray(a.ids)&&
@@ -95,11 +99,23 @@
    if(!settled(latest)||data.autoJobsRunning===true||latestQueue?.active||latestQueue?.queued?.length||latestQueue?.blocked||busy()){
     waitForWork(s,latest,latestQueue);return;
    }
-   const afterFailedRead=latest?.phase==='blocked'?latest.finishedAt:-Infinity;
+   // A missing outcome must not freeze unrelated markets. Reserve old IDs with
+   // the usual durable coverage, but never submit them as new work.
+   const quarantine=isolated(latest)&&!latest.recoveryStopped;
+   const afterFailedRead=quarantine?latest.finishedAt+1:latest?.phase==='blocked'?latest.finishedAt:-Infinity;
    const all=freshPools(data,s,now()),seen=data[seenKey]||{},pools=Object.fromEntries(Object.entries(all).filter(([k,p])=>p.after>=afterFailedRead&&changed(seen[k],p)));
    const markets=Object.keys(pools);if(!markets.length){update(s,'idle');return;}
    const after=Math.min(...Object.values(pools).map(p=>p.after));
    const attempted=new Set([...(data.autoJobsCompletedResults||[]),...(data.autoJobsTracker||[])].filter(x=>terminal.has(x.status)).map(x=>x.jobId));
+   if(quarantine){
+    const withheld=new Set(latest.dispatchedIds);
+    // A later verified delivery is distinct from taking the job. Never retry a previous delivery.
+    if(Array.isArray(latest.claimOnlyIds)){
+     const claims=new Set(latest.claimOnlyIds);
+     for(const pool of Object.values(pools))for(const id of pool.readyIds)if(!claims.has(id))withheld.delete(id);
+    }
+    for(const id of withheld)attempted.add(id);
+   }
    // A changed market does not invalidate earlier admissions of sibling offers.
    // Claim-only transitions are a separate, one-way action in the same reset.
    const requests=new Map();
@@ -148,7 +164,7 @@
    flight=step(gen).catch(e=>{if(gen===generation&&enabled)update(scope(),e.message==='PAGE_CHANGED'?'waiting-permission':'review',{code:e.code||e.message||'PAGE_JOB_START_UNCONFIRMED'});});
    try{await flight;}finally{flight=null;if(deferredAt!==null&&enabled){const at=deferredAt;deferredAt=null;arm(at);}}
   }
-  return Object.freeze({start(){if(!enabled){enabled=true;++generation;}wake();},stop(){enabled=false;++generation;deferredAt=null;readRetry=null;if(timer!==null)clearTimer(timer);timer=null;timerAt=null;},wake,tick,status:()=>state?JSON.parse(JSON.stringify(state)):null});
+  return Object.freeze({start(){if(!enabled){enabled=true;++generation;}wake();},stop(){enabled=false;++generation;deferredAt=null;readRetry=null;if(timer!==null)clearTimer(timer);timer=null;timerAt=null;},wake,tick,catchUp(){if(enabled&&!flight&&timer!==null&&timerAt<=now())return tick();},status:()=>state?JSON.parse(JSON.stringify(state)):null});
  }
  root.Cor3AutoMarketFactory=Object.freeze({create,freshPools,changed,seenKey,flag});
 })(globalThis);
