@@ -32,18 +32,33 @@
   }).catch(()=>{}).finally(()=>{if(token===epoch)pending=false;});
  }
  function itemId(node){return node.isConnected&&itemPattern.exec(node.id)?.[1].toLowerCase();}
- function desktopMatches(display){
-  if(!binding){readProof();return false;}
-  const {account,ids}=binding;
-  if(canonical.test(display)&&display!==account)return false;
-  if(matched.length===5&&matched.every(([node,id])=>itemId(node)===id))return true;
-  if(!ids.size&&display!==account)return false;
+ function desktopItems(){
   const items=new Map();
   for(const node of root.document.querySelectorAll('[role="button"][id*="."]')){
    const id=itemId(node);
    if(id)items.set(id,node);
    if(items.size>=512)break;
   }
+  return items;
+ }
+ function recoveryPreview(){
+  // Reuse the normal visibility, origin and single-identity checks. Never expose
+  // the nickname or item IDs through a diagnostic or through the page bridge.
+  if(inspect().code!=='CENTER_IDENTITY_FORMAT'||!observedIdentity)return null;
+  const display=observedIdentity.textContent.trim();
+  if(!display||display.length>128||canonical.test(display)||/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(display))return null;
+  const ids=[...desktopItems().keys()].sort().slice(0,128);
+  if(ids.length<8)return null;
+  return {display,ids,token:recoveryToken??=nonce()};
+ }
+ let recoveryToken=null;
+ function desktopMatches(display){
+  if(!binding){readProof();return false;}
+  const {account,ids}=binding;
+  if(canonical.test(display)&&display!==account)return false;
+  if(matched.length===5&&matched.every(([node,id])=>itemId(node)===id))return true;
+  if(!ids.size&&display!==account)return false;
+  const items=desktopItems();
   if(!ids.size&&display===account&&!binding.stored&&items.size>=8){
    for(const id of items.keys()){ids.add(id);if(ids.size===128)break;}
   }
@@ -173,7 +188,7 @@
  function hide(event){
   if(event?.isTrusted===false||hard)return;
   if(event?.persisted!==true){revoke();return;}
-  forgetProof();historyParked=true;reconnectRequested=false;desktop=null;clearTimeout(resizeTimer);
+  recoveryToken=null;forgetProof();historyParked=true;reconnectRequested=false;desktop=null;clearTimeout(resizeTimer);
   invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();
  }
  function show(event){
@@ -181,7 +196,11 @@
   if(historyParked&&event?.persisted===true){historyParked=false;startObserver();reconnect();}
   else check();
  }
- const listener=(m,sender)=>{
+ const listener=(m,sender,respond)=>{
+  if(m?.type==='cor3-center-recovery-preview'){
+   if(sender?.id!==api.runtime.id||sender.tab||sender.url!==api.runtime.getURL('popup.html')||Object.keys(m).length!==1)return;
+   respond(recoveryPreview());return;
+  }
   if(sender?.id===api.runtime.id&&!sender.tab&&m?.type==='cor3-center-page-active'&&!hard&&!historyParked){reconnect();return;}
   if(sender?.id!==api.runtime.id||sender.tab||!m||Object.keys(m).sort().join('|')!=='nonce|type'||m.type!=='cor3-center-probe'||typeof m.nonce!=='string'||!/^[a-f0-9]{32}$/.test(m.nonce))return;
   const current=refresh();

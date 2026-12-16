@@ -114,7 +114,7 @@
    }
    const after=await api.windows.getCurrent({populate:false});if(after?.id!==w.id||after.type!=='normal'||r.tab.windowId!==w.id)throw Error('CENTER_BINDING_REVOKED');
    checkView(generation);fixed=Object.freeze(Object.fromEntries(fields.map(k=>[k,r.tab[k]])));status('binding.accountVerified',{account:fixed.accountId});return fixed;
-  }catch(e){if(transient.has(e?.message)){lastTransient=e.message;retryAfter=Date.now()+2000;}if(viewCurrent(generation))status(Object.hasOwn(reasons,e?.message)?reasons[e.message]:'binding.unavailable');throw e;}
+  }catch(e){if(transient.has(e?.message)){lastTransient=e.message;retryAfter=Date.now()+2000;if(viewCurrent(generation)&&e.message==='CENTER_IDENTITY_FORMAT')void offerRecovery(generation);}if(viewCurrent(generation))status(Object.hasOwn(reasons,e?.message)?reasons[e.message]:'binding.unavailable');throw e;}
  })();initialization.catch(()=>{});return initialization;}
  async function pinnedBinding(){const generation=viewGeneration;checkView(generation);if(invalid)return fail();if(!fixed)await initialize();checkView(generation);if(invalid)return fail();return fixed;}
  async function binding(){
@@ -134,6 +134,54 @@
  }
  function complete(p,cb){p.catch(()=>{});if(typeof cb==='function')p.then(v=>cb(v),()=>cb(undefined));return p}
  async function command(request){const generation=viewGeneration,b=await binding();checkView(generation);const r=await api.runtime.sendMessage({...request,centerExpectedBinding:b});checkView(generation);await binding();checkView(generation);return r;}
+ async function recoveryTarget(generation){
+  checkView(generation);
+  const tabs=(await api.tabs.query({windowId:ownerWindowId})).filter(t=>
+   [t.url,t.pendingUrl].some(url=>/^https:\/\/(?:os\.)?cor3\.gg\//.test(url)));
+  const tab=tabs[0];
+  if(tabs.length!==1||!tab.active||tab.windowId!==ownerWindowId||!Number.isSafeInteger(tab.id)||
+     !/^https:\/\/(?:os\.)?cor3\.gg\//.test(tab.url)||tab.pendingUrl)throw Error('changed');
+  const preview=await api.tabs.sendMessage(tab.id,{type:'cor3-center-recovery-preview'},{frameId:0});
+  if(!preview?.display||!preview.token||!Array.isArray(preview.ids)||new Set(preview.ids).size<8||preview.ids.length>128)throw Error('unavailable');
+  const {cor3CenterBrowserAccount:profile,cor3DesktopProofV1:proof}=await api.storage.local.get(['cor3CenterBrowserAccount','cor3DesktopProofV1']);
+  checkView(generation);
+  if(fixed||invalid||proof!==undefined||profile!==undefined&&(profile?.version!==1||!/^FREEL_[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}$/.test(profile.accountId)))throw Error('conflict');
+  return {tabId:tab.id,url:tab.url,account:profile?.accountId,display:preview.display,token:preview.token,ids:preview.ids};
+ }
+ async function offerRecovery(generation){
+  const box=root.document?.getElementById('profileRecovery');
+  if(!box||!box.hidden||root.location?.href!==api.runtime.getURL('popup.html')||fixed||invalid||ownerWindowId===null)return;
+  const label=root.document.getElementById('profileRecoveryText'),button=root.document.getElementById('profileRecoveryConfirm');
+  const show=(key,values)=>root.Cor3UiLanguage.setMessage(label,'binding.'+key,values);
+  try{
+   const target=await recoveryTarget(generation);
+   if(!viewCurrent(generation)||fixed)return;
+   show(target.account?'restoreProfile':'newProfile',{account:target.account,name:target.display});
+   box.hidden=false;button.hidden=false;button.disabled=false;
+   button.onclick=async event=>{
+    if(!event.isTrusted||button.disabled||!viewCurrent(generation))return;
+    button.disabled=true;
+    try{
+     await root.navigator.locks.request('cor3-profile-enroll',async()=>{
+      const fresh=await recoveryTarget(generation);
+      if(JSON.stringify(fresh)!==JSON.stringify(target))throw Error('changed');
+      const active=await api.tabs.get(target.tabId);
+      checkView(generation);
+      if(!active.active||active.windowId!==ownerWindowId||active.url!==target.url||active.pendingUrl||fixed||invalid)throw Error('changed');
+      // Fresh installs have no historical game ID. Use a random local namespace
+      // compatible with the retained settings store, never the display name.
+      const account=target.account||'FREEL_FF'+root.crypto.randomUUID().slice(2,13).toUpperCase();
+      const updates={cor3DesktopProofV1:{account,ids:target.ids}};
+      if(!target.account)updates.cor3CenterBrowserAccount={version:1,accountId:account};
+      await api.storage.local.set(updates);
+     });
+     if(viewCurrent(generation))root.location.reload();
+    }catch{if(viewCurrent(generation)){show('profileChanged');button.hidden=true;}}
+   };
+  }catch(error){
+   if(viewCurrent(generation)&&!fixed&&error.message==='conflict'){box.hidden=false;button.hidden=true;show('profileConflict');}
+  }
+ }
  const ready=initialize().catch(()=>null);
  const chromiumPanel=api.sidePanel;
  const geckoSidebar=root.browser?.sidebarAction||api.sidebarAction;

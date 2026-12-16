@@ -1831,7 +1831,7 @@
  }
  const identityLabels={
   get CENTER_ACCOUNT_NOT_READY(){return c3Copy("c3.copy.waiting-for-the-game-to-load-account-data","等待游戏加载账号资料");},
-  get CENTER_IDENTITY_FORMAT(){return c3Copy("c3.copy.waiting-for-the-game-to-load-account-data","等待游戏加载账号资料");},
+  get CENTER_IDENTITY_FORMAT(){return c3Copy("binding.identityFormat","改过昵称？请在浏览器工具栏打开 Relay 确认账号。");},
   get CENTER_IDENTITY_SELECTOR_MISSING(){return identityUnavailableLabel();},
   get CENTER_IDENTITY_HIDDEN(){return identityUnavailableLabel();},
   get CENTER_PROBE_TIMEOUT(){return c3Copy("c3.copy.account-status-timed-out-retrying","账号状态读取超时，正在重试");}

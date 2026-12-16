@@ -1010,3 +1010,14 @@ profile. A custom display name needs the same profile and at least five
 distinct matching desktop items. Position numbers and nicknames are ignored.
 This is a continuity heuristic, not a server account identifier. No match
 means no binding. Profile changes and history restores recheck local proof.
+
+### Explicit enrollment after a rename
+
+Only the toolbar popup may request the top frame's recovery preview. It requires
+one active game tab in the window, a visible custom name, eight distinct desktop
+UUIDs and no previous proof. A trusted confirmation rechecks the page nonce,
+name, item set, profile, tab and window under a popup enrollment lock. A saved
+profile keeps its existing ID. A fresh install gets a random local namespace
+using the retained ID format. The nickname is used only for confirmation.
+Existing or malformed proof blocks replacement. Normal binding, migration and
+automation checks still apply after storage changes.

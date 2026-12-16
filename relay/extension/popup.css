@@ -3149,3 +3149,7 @@ html { scroll-padding-top: 64px; scrollbar-color:var(--border) var(--bg-primary)
 #inventorySectionBody .inv-batch-tools select {border-radius:7px;min-height:34px}
 #inventorySectionBody #invBatchSellBtn {font-size:13px;min-height:34px}
 #inventorySectionBody #invBatchCount {font-size:13px}
+
+#profileRecovery { padding: 8px; border: 1px solid currentColor; border-radius: 8px; overflow-wrap: anywhere; line-height: 1.5 }
+#profileRecoveryText {margin: 0 0 8px}
+#profileRecoveryConfirm {width:100%; padding: 8px; white-space: normal}

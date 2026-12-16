@@ -176,3 +176,23 @@ test('no unverified enrollment and no reuse after profile changes',async()=>{
  await new Promise(r=>setImmediate(r));
  assert.equal(f.snapshot(),null);
 });
+
+test('only the extension popup can preview a visible renamed desktop for recovery',async()=>{
+ const f=renameFixture({},'Renamed');
+ f.windowContext.chrome.runtime.getURL=p=>'ext://fixture/'+p;
+ const sender={id:'fixture',url:'ext://fixture/popup.html'};
+ const preview=(from=sender)=>{
+  let result;
+  f.raw()({type:'cor3-center-recovery-preview'},from,x=>result=x);
+  return result;
+ };
+ assert.equal(preview({...sender,tab:{id:2}}),undefined);
+ assert.equal(preview({...sender,url:'https://cor3.gg/'}),undefined);
+ assert.equal(preview().display,'Renamed');
+ assert.equal(preview().ids.length,12);
+ const token=preview().token;
+ f.events.pagehide({persisted:true});assert.equal(preview(),null);
+ f.events.pageshow({persisted:true});assert.notEqual(preview().token,token);
+ f.el.hidden=true;assert.equal(preview(),null);
+ f.el.hidden=false;f.items.length=7;assert.equal(preview(),null);
+});

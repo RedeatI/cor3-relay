@@ -121,3 +121,39 @@ test('a parked toolbar rejects its old proof and only the original pin can resum
  await assert.rejects(f.ui.binding(),/CENTER_UI_REOPEN_REQUIRED/);
  assert.equal(f.calls.filter(m=>m.type==='cor3-center-auto-bind').length,1);
 });
+
+async function recoveryFixture(profile,proof){
+ const tab={windowId:3,id:7,url:'https://cor3.gg/',active:true};
+ const preview={token:'a'.repeat(32),display:'Pilot',ids:Array.from({length:10},(_,i)=>'ffffffff-ffff-7000-8000-'+String(i).padStart(12,'0'))};
+ const nodes={profileRecovery:{hidden:true},profileRecoveryText:{},profileRecoveryConfirm:{}};
+ const saved={cor3CenterBrowserAccount:profile,cor3DesktopProofV1:proof};
+ const changes=[],tabs=[tab];
+ const c={location:{href:'ext://fixture/popup.html',reload:()=>changes.push('reloaded')},
+  document:{getElementById:id=>nodes[id]},Cor3UiLanguage:{setMessage:(node,id)=>node.message=id},
+  navigator:{locks:{request:(_,f)=>f()}},crypto:{randomUUID:()=>preview.ids[0]},
+  chrome:{runtime:{getURL:p=>'ext://fixture/'+p,sendMessage:async()=>({ok:false,code:'CENTER_IDENTITY_FORMAT'})},
+   windows:{getCurrent:async()=>({id:3,type:'normal'})},tabs:{get:async()=>tab,query:async()=>tabs,sendMessage:async()=>structuredClone(preview)},
+   storage:{local:{get:async()=>saved,set:async data=>changes.push(data)}}}};
+ vm.runInNewContext(source,c);await flush();
+ return {tab,tabs,preview,changes,saved,nodes,click:async(isTrusted=true)=>nodes.profileRecoveryConfirm.onclick({isTrusted})};
+}
+test('popup explicitly recovers existing settings or creates a separate local profile',async()=>{
+ const accountId='FREEL_FF000008-0008',f=await recoveryFixture({version:1,accountId});
+ assert.equal(f.nodes.profileRecovery.hidden,false);
+ await f.click(false);assert.equal(f.changes.length,0);
+ await f.click();assert.equal(f.changes[0].cor3DesktopProofV1.account,accountId);
+ assert.equal(f.changes[0].cor3CenterBrowserAccount,undefined);
+ assert.equal(f.changes[1],'reloaded');
+ const fresh=await recoveryFixture();await fresh.click();
+ assert.equal(fresh.changes[0].cor3CenterBrowserAccount.accountId,fresh.changes[0].cor3DesktopProofV1.account);
+ assert.ok(!JSON.stringify(fresh.changes).includes('Pilot'));
+});
+test('recovery refuses a changed page, name, active tab, duplicate tab, stored proof or replacement profile',async()=>{
+ for(const mutate of [f=>f.preview.token='b'.repeat(32),f=>f.preview.display='Other',f=>f.tab.active=false,
+  f=>f.tabs.push({...f.tab,id:9}),f=>f.saved.cor3DesktopProofV1={},f=>f.saved.cor3CenterBrowserAccount={version:1,accountId:'FREEL_FF000008-0008'}]){
+  const f=await recoveryFixture();mutate(f);await f.click();assert.equal(f.changes.length,0);
+ }
+ const conflict=await recoveryFixture(undefined,{ids:[]});
+ assert.equal(conflict.nodes.profileRecoveryConfirm.hidden,true);
+ assert.equal(conflict.nodes.profileRecoveryText.message,'binding.profileConflict');
+});
