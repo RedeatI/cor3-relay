@@ -13,6 +13,8 @@ COR3 Relay is a Chrome and Edge extension for [COR3](https://cor3.gg). It can pi
 
 **Updating an existing copy?** Finish any active batch or timed puzzle first. Copy the new files into the same `extension` folder, click **Reload** on the extensions page, then refresh the game tab. Keeping the folder in place preserves the connection to your settings. Uninstalling can erase them.
 
+**Planning to change your nickname?** Open the game with your original FREEL identifier in this browser profile first. Relay saves a local record of desktop item IDs. After a rename, it needs five matching items to recognize your profile. If you already changed your name before Relay saved that record, the nickname alone cannot recover the binding.
+
 ## Start with C3
 
 Open **C3 → Tasks** and choose **Run one market batch** to try it out. If a batch is already running, select **In progress** in the batch details to see the current job and when it started.

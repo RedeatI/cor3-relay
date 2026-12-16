@@ -8,6 +8,60 @@
  let documentId=null,last=null,hard=false,historyParked=false,observedIdentity=null,scanTimer=null,nextBindingRepair=0;
  let desktop=null,resizeTimer=null,lastResizeAttempt=0,temporaryZoom=0,layoutFlight=false;
  const bad=(code,count=0)=>({code,count});
+ // Desktop slots move. Match full item UUIDs only inside the already bound profile.
+ const profileKey='cor3CenterBrowserAccount',proofKey='cor3DesktopProofV1';
+ const canonical=/^FREEL_[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}$/;
+ const itemPattern=/^\d+\.([a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/i;
+ let binding=null,pending=false,epoch=0,nextRead=0,matched=[],nextWrite=0;
+ function forgetProof(){epoch++;binding=null;matched=[];pending=false;nextRead=nextWrite=0;}
+ function readProof(){
+  if(!api.storage?.local?.get||pending||binding||clock()<nextRead)return;
+  const token=epoch;
+  pending=true;nextRead=clock()+5000;
+  Promise.resolve().then(()=>api.storage.local.get([profileKey,proofKey])).then(data=>{
+   if(token!==epoch||hard||historyParked)return;
+   const profile=data[profileKey];
+   if(profile?.version!==1||!canonical.test(profile.accountId))return;
+   const account=profile.accountId;
+   const saved=data[proofKey];
+   const proof=saved;
+   if(proof!==undefined&&(proof?.account!==account||!Array.isArray(proof.ids)||proof.ids.length>128||
+      !proof.ids.every(id=>typeof id==='string'&&itemPattern.test('1.'+id))))return;
+   binding={account,ids:new Set(proof?.ids),stored:saved!==undefined};
+   check();
+  }).catch(()=>{}).finally(()=>{if(token===epoch)pending=false;});
+ }
+ function itemId(node){return node.isConnected&&itemPattern.exec(node.id)?.[1].toLowerCase();}
+ function desktopMatches(display){
+  if(!binding){readProof();return false;}
+  const {account,ids}=binding;
+  if(canonical.test(display)&&display!==account)return false;
+  if(matched.length===5&&matched.every(([node,id])=>itemId(node)===id))return true;
+  if(!ids.size&&display!==account)return false;
+  const items=new Map();
+  for(const node of root.document.querySelectorAll('[role="button"][id*="."]')){
+   const id=itemId(node);
+   if(id)items.set(id,node);
+   if(items.size>=512)break;
+  }
+  if(!ids.size&&display===account&&!binding.stored&&items.size>=8){
+   for(const id of items.keys()){ids.add(id);if(ids.size===128)break;}
+  }
+  matched=[];
+  for(const [id,node] of items)if(ids.has(id)){
+   matched.push([node,id]);if(matched.length===5)break;
+  }
+  if(matched.length!==5)return false;
+  if(!binding.stored&&clock()>=nextWrite){
+   nextWrite=clock()+15000;
+   const current=binding;
+   Promise.resolve().then(()=>{
+    if(binding!==current||hard||historyParked)return;
+    return api.storage.local.set({[proofKey]:{account,ids:[...ids]}}).then(()=>{current.stored=true;});
+   }).catch(()=>{});
+  }
+  return true;
+ }
  function inspect(){try{
   if(hard||historyParked)return bad('CENTER_IDENTITY_REVOKED');
   const u=new URL(root.location.href);if(u.protocol!=='https:'||!['cor3.gg','os.cor3.gg'].includes(u.hostname)||u.port||u.username||u.password)return bad('CENTER_IDENTITY_UNAVAILABLE');
@@ -16,8 +70,11 @@
   const el=list[0];if(!el.isConnected||!el.getClientRects().length)return bad('CENTER_IDENTITY_HIDDEN',1);
   let p=el,n=0;while(p){const s=root.getComputedStyle(p);if(++n>64||p.hidden||p.getAttribute('aria-hidden')==='true'||p.hasAttribute('inert')||s.display==='none'||['hidden','collapse'].includes(s.visibility)||Number(s.opacity)===0)return bad('CENTER_IDENTITY_HIDDEN',1);p=p.parentElement;}
   const r=el.getBoundingClientRect();if(!(r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<root.innerHeight&&r.left<root.innerWidth))return bad('CENTER_IDENTITY_HIDDEN',1);
-  const account=el.textContent.trim();if(!/^FREEL_[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}$/.test(account))return bad('CENTER_IDENTITY_FORMAT',1);
-  return {account,url:u.href};
+  const display=el.textContent.trim();
+  if(!display||display.length>128)return bad('CENTER_IDENTITY_FORMAT',1);
+  const direct=canonical.test(display);
+  if(!desktopMatches(display)&&!direct)return bad('CENTER_IDENTITY_FORMAT',1);
+  return {account:direct?display:binding.account,url:u.href};
  }catch{return bad('CENTER_IDENTITY_UNAVAILABLE')}}
  function invalidate(code='CENTER_ACCOUNT_NOT_READY'){
   connection={code};const old=documentId;if(!old)return;
@@ -116,7 +173,7 @@
  function hide(event){
   if(event?.isTrusted===false||hard)return;
   if(event?.persisted!==true){revoke();return;}
-  historyParked=true;reconnectRequested=false;desktop=null;clearTimeout(resizeTimer);
+  forgetProof();historyParked=true;reconnectRequested=false;desktop=null;clearTimeout(resizeTimer);
   invalidate('CENTER_IDENTITY_REVOKED');cancelAnnouncement?.();observer.disconnect();schedule();
  }
  function show(event){
@@ -143,6 +200,12 @@
  }
  const observer=new root.MutationObserver(records=>{if(identityAffected(records))check();});const startObserver=()=>observer.observe(root.document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-hidden','inert','style','class','data-component-name']});startObserver();
  api.storage?.onChanged?.addListener((changes,area)=>{
+  if(!hard&&!historyParked&&area==='local'&&(changes[profileKey]||changes[proofKey])){
+   const value=changes[proofKey]?.newValue;
+   if(!changes[profileKey]&&binding&&value?.account===binding.account&&Array.isArray(value.ids)&&
+      value.ids.length===binding.ids.size&&[...binding.ids].every((id,i)=>id===value.ids[i]))binding.stored=true;
+   else{forgetProof();check();}
+  }
   if(!hard&&!historyParked&&area==='local'&&changes.cor3CenterRuntimeEpoch)reconnect();
  });
  api.runtime.onMessage.addListener(listener);root.addEventListener('pagehide',hide);

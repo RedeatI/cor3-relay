@@ -133,3 +133,46 @@ test('a desktop that shrinks requests a background resize only after its timed a
  assert.deepEqual([request.width,request.height],[1600,1000]);
  assert.equal(f.snapshot(),null);
 });
+
+function renameFixture(data, display='FREEL_FF000008-0008') {
+ const f=fixture(), c={...f.windowContext};
+ let change;
+ f.el.textContent=display;
+ const items=Array.from({length:12},(_,i)=>({id:i+'.ffffffff-ffff-7000-8000-'+String(i).padStart(12,'0'),isConnected:true}));
+ c.document.querySelectorAll=s=>s.includes('UserIdentity')?f.state.nodes:items;
+ c.chrome.storage={local:{async get(){return {...data}},async set(v){Object.assign(data,v)}},onChanged:{addListener:cb=>change=cb}};
+ delete c.Cor3CenterIdentity;
+ vm.runInNewContext(source,c);
+ return {...f,items,change,snapshot:()=>c.Cor3CenterIdentity.snapshot()};
+}
+test('profile continuity across two renames, shuffled positions, reload and another desktop',async()=>{
+ const accountId='FREEL_FF000008-0008', data={cor3CenterBrowserAccount:{version:1,accountId}};
+ const first=renameFixture(data);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(data.cor3DesktopProofV1.ids.length,12);
+ first.el.textContent='Renamed';
+ assert.equal(first.snapshot().accountId,accountId);
+ const f=renameFixture(data,'Again');
+ f.items.reverse().forEach((node,i)=>node.id=(i+20)+node.id.slice(node.id.indexOf('.')));
+ await new Promise(r=>setImmediate(r));
+ assert.equal(f.snapshot().accountId,accountId);
+ assert.ok(!JSON.stringify([data,f.sent]).includes('Again'));
+ f.items.slice(4).forEach(n=>n.id=f.items[0].id);
+ assert.equal(f.snapshot(),null);
+});
+test('no unverified enrollment and no reuse after profile changes',async()=>{
+ const data={cor3CenterBrowserAccount:{version:1,accountId:'FREEL_FF000008-0008'}};
+ const fresh=renameFixture(data,'Unverified');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(fresh.snapshot(),null);
+ assert.equal(data.cor3DesktopProofV1,undefined);
+ const f=renameFixture(data);
+ await new Promise(r=>setImmediate(r));
+ f.el.textContent='Renamed';
+ assert.ok(f.snapshot());
+ data.cor3CenterBrowserAccount.accountId='FREEL_FF000009-0009';
+ f.change({cor3CenterBrowserAccount:{}},'local');
+ assert.equal(f.snapshot(),null);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(f.snapshot(),null);
+});

@@ -1001,3 +1001,12 @@ The optional manual game sort checks the current stash and closes an open sortin
 Popup and side panel shortcuts are local navigation. Stopping a refresh affects only the remaining reads in that popup. Inventory and loadout wait on cache revisions. C3 result filters and per-tab scroll offsets are ephemeral and do not change the executor. Consecutive diagnostic entries within five minutes are grouped only for display; timestamps are available on the count.
 
 Log localization happens at display time. Shared daily event codes are disambiguated by their recorded outcome. Unknown diagnostics retain their code and text in status views. Raw records are unchanged.
+
+### Display name changes
+
+The top-frame observer can remember up to 128 full desktop item UUIDs in
+extension-local storage when a visible default identifier matches the saved
+profile. A custom display name needs the same profile and at least five
+distinct matching desktop items. Position numbers and nicknames are ignored.
+This is a continuity heuristic, not a server account identifier. No match
+means no binding. Profile changes and history restores recheck local proof.
