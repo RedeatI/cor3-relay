@@ -1,34 +1,16 @@
-## Summary
+## What changes for users?
 
-Brief description of the changes.
+Describe the problem and what happens after this change. Link related reports if available.
 
-## Changes
+## How can a reviewer try it?
 
-- Change 1
-- Change 2
+List the steps and expected result. For UI changes, include a cropped screenshot with account details hidden.
 
-## Related Issues
+## What did you check?
 
-Closes #
+List the commands you ran and the results. For browser checks, name the browser and build folder. Mention how you tested recovery if the change affects a running task.
 
-## Testing
-
-How were these changes tested?
-
-- [ ] `npm run typecheck`
-- [ ] `npm run lint`
-- [ ] `npm test`
-- [ ] `npm run build`
-- [ ] Loaded `dist/` in Chrome and tested on cor3.gg
-- [ ] Verified no new console errors on `chrome://extensions` or the game page
-- [ ] Tested affected automation features with automation enabled
-- [ ] Checked the related feature or regression path
-
-## Checklist
-
-- [ ] Source follows the layering and TypeScript rules in `AGENTS.md`
-- [ ] External data is validated with Zod at the boundary
-- [ ] No bearer token, JWT, cookie or session ID is persisted or logged
-- [ ] Docs updated when behavior, architecture or decisions changed
-- [ ] `cor3Fork.build` incremented for local build identification when needed
-- [ ] PR targets the `v2` branch
+- [ ] The change follows the project rules for the affected code.
+- [ ] Private account and session data stay out of logs and fixtures.
+- [ ] The docs match any workflow changes.
+- [ ] The pull request targets `v2`.

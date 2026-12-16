@@ -1,124 +1,57 @@
-# Contributing to COR3 Helper 2.0
+# Contributing to COR3 Relay
 
-Thanks for your interest in contributing! This branch (`v2`) contains the 2.0 rewrite. The v1 implementation is no longer in the working tree; it is available in git history as a behavior reference.
+Start from the `v2` branch. If you're changing the extension people download from Releases, work in [relay/](relay/README.md).
 
-## Getting started
+| Project | Source | Build command | Output |
+| --- | --- | --- | --- |
+| COR3 Relay for Chrome and Edge | `relay/` | `npm run relay:build` | `build/relay/<browser>/extension` |
+| Upstream TypeScript reference | `src/` | `npm run build` | `dist/` |
 
-Requirements:
+## Set up a checkout
 
-- Node.js 24+
-- npm 11+
-- Chrome 120+ (or another Chromium browser with side panel support)
+Use Node.js 24+ and npm 11+. If you're working from a fork, substitute its URL below.
 
-Setup:
-
-```bash
-git clone https://github.com/<your-account>/cor3-helper.git
-cd cor3-helper
-git checkout v2
-npm install
-npm run build
+```sh
+git clone --branch v2 https://github.com/RedeatI/cor3-relay.git
+cd cor3-relay
+npm ci
+git switch -c my-change
 ```
 
-Load the extension:
+## Make a change
 
-1. Open `chrome://extensions`
-2. Enable **Developer mode**
-3. Choose **Load unpacked** and select the generated `dist/` directory
-4. Open <https://cor3.gg> and test against the live game
+Start with the browser, installed version and steps that triggered the problem. Add a test that reproduces it, then check the normal path and what happens after a delay or reconnect. For example, a late reply should never cause a second purchase.
 
-Re-run `npm run build` after source changes, then reload the extension.
+- **Relay** keeps the existing extension code in `relay/extension/`. Write new modules and tools in TypeScript. See the [Relay guide](relay/AGENTS.md) and [runtime decisions](docs/architecture/relay-runtime-import.md) for account checks, request handling and integrity checks.
+- **Upstream reference** uses the layers in [ARCHITECTURE.md](ARCHITECTURE.md). The [module map](MODULES.md) and [project rules](AGENTS.md) explain where each change belongs.
+- Use synthetic accounts and sample data in tests. Keep credentials, personal logs and generated builds out of commits.
 
-## Project structure
+## Check your work
 
-```text
-src/kernel/          Result, IDs, clocks, shared primitives
-src/contracts/       Zod boundary schemas (bridge, storage, game, tab)
-src/domains/         Pure domain model and rules
-src/application/     Use cases and ports
-src/infrastructure/  Chrome, storage, WebSocket and logging adapters
-src/contexts/        background, content, main-world, popup, sidepanel, devtools
-src/ui/              Preact components, hooks, view models and i18n
-src/html/            Popup / side panel / DevTools HTML and CSS
-src/tools/           Catalog CLI and developer tooling
+Run the Relay checks from the repository root. The [build guide](relay/README.md) lists the folders to load in Chrome and Edge.
+
+```sh
+npm run relay:check
+npm run relay:lint
+npm run relay:test
+npm run relay:build
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for layer rules, [MODULES.md](./MODULES.md) for the module map, and [AGENTS.md](./AGENTS.md) for the hard rules.
+For changes to the upstream reference, run its checks too. Run both sets before publishing a release.
 
-## Development workflow
-
-1. Create a feature branch from `v2`.
-2. Make focused, atomic changes.
-3. Run the checks:
-
-```bash
+```sh
 npm run typecheck
 npm run lint
 npm test
 npm run build
 ```
 
-The same checks run in GitHub Actions for pushes and pull requests targeting `v2`.
+Open a pull request against `v2`. Explain what changed for users, how to reproduce the original problem and what you checked in each browser. Update the relevant guide when a workflow changes.
 
-4. Test the changed feature in Chrome against cor3.gg.
-5. Update the relevant documentation (`README`, `ARCHITECTURE`, `MODULES`, feature inventory, ADR) when behavior, layout or decisions change.
-6. Local builds use `npm run bump:build` to increment `cor3Fork.build`. Release builds do not use the local build counter; see below.
+## Packaging Relay
 
-Formatting:
+Check [relay/package.json](relay/package.json) against the built manifests. Each release ZIP contains one `extension/` folder with `manifest.json` directly inside it. Package Chrome and Edge separately. Use a tag such as `v2.5.0-relay` and write the release notes in English and Simplified Chinese.
 
-```bash
-npm run format
-npm run format:check
-```
+## Reporting a problem
 
-## Release
-
-Releases are tag-driven. The tag must equal `package.json.version` plus `cor3Fork.releaseLabel`:
-
-```bash
-# 1. set "version" in package.json (for example 2.1.0)
-# 2. commit
-git add package.json
-git commit -m "chore(release): v2.1.0-<maintainer>"
-
-# 3. push the branch and the tag
-git push origin v2
-git tag v2.1.0-<maintainer>
-git push origin v2.1.0-<maintainer>
-```
-
-GitHub Actions then runs typecheck/lint/test/build, packages `dist` as `COR3 Helper v2.1.0-<maintainer>.zip`, and publishes the GitHub Release. A tag that does not match the committed version fails before building.
-
-Do not use `git push --tags`: the repository carries upstream v1 tags. Push the specific release tag.
-
-## Code rules
-
-- All new source is TypeScript (`.ts`/`.tsx`). Do not add new `.js` source; `src/libs/` is vendored exception.
-- Domain code must not import `chrome`, `window`, `document`, WebSocket, fetch or IndexedDB.
-- Application code depends on ports, not concrete infrastructure.
-- UI components use Preact and do not call browser/game APIs directly.
-- Validate external data with Zod at the boundary only.
-- Do not persist bearer tokens. Redact tokens, JWTs, cookies and session IDs from logs and exports.
-- Use `Result<T, E>` for expected failures; throw only for unexpected failures.
-- Do not use a global event bus or service locator.
-- Do not recreate the v1 static path table.
-- Do not commit runtime logs, diagnostic exports or generated tool output (`*.log`, `dist-tools/`, `dist/`).
-
-## Submitting changes
-
-1. Fork the repository and create a branch from `v2`.
-2. Make focused, atomic commits.
-3. Open a Pull Request with a clear description of the change and why it is needed.
-4. Include the checks you ran and any manual game testing.
-5. Reference related issues.
-
-## Reporting bugs
-
-Use the [Bug Report](https://github.com/SaltApocalypse/cor3-helper/issues/new?template=bug_report.md) template and include:
-
-- steps to reproduce
-- expected vs actual behavior
-- console and DevTools Log Viewer output (redact tokens and session data)
-- extension build version (from `dist/manifest.json` or `package.json`)
-
-For security issues, follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
+The [bug report template](.github/ISSUE_TEMPLATE/bug_report.md) lists the details that help reproduce a problem. For security concerns, follow the [security policy](SECURITY.md).

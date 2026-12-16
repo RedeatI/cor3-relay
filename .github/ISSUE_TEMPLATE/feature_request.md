@@ -6,17 +6,10 @@ labels: enhancement
 assignees: ''
 ---
 
-## Description
-A clear description of the feature you'd like.
+## What are you trying to do?
 
-## Use Case
-Why is this feature needed? What problem does it solve?
+Describe a moment in the game when this would help. How do you handle it today?
 
-## Proposed Solution
-How should it work? Include any relevant game mechanics or WS message details.
+## How would you like Relay to help?
 
-## Alternatives Considered
-Any alternative solutions or workarounds you've considered.
-
-## Additional Context
-Screenshots, WS message logs, or other context.
+Tell us where you'd expect to find the feature and what should happen when you use it. If it spends credits or moves items, give an example of when it should stop.

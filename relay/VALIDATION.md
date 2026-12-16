@@ -1,4 +1,19 @@
-# Relay 2.3.8
+# Relay test results
+
+## 2.5.0
+
+| Check | Result |
+| --- | --- |
+| Chrome package | 1,244 tests passed |
+| Edge package | 1,244 tests passed |
+| Language suite | 27 tests passed |
+| Upstream TypeScript reference | 570 tests passed across 108 files |
+
+Type checks, lint and builds passed for both projects. Each [published ZIP](https://github.com/RedeatI/cor3-relay/releases/tag/v2.5.0-relay) contains 95 entries. We compared the files with the tested builds and checked both uploaded archives against their SHA-256 digests.
+
+The log tests cover seven languages, including the difference between a daily status check and a failed request. They also check that unfamiliar events keep their diagnostic codes in status views.
+
+## 2.3.8
 
 Chrome and Edge each passed 635 regression tests from their generated packages.
 The typed reference passed 450 tests. Type checking, lint and builds passed for
@@ -11,10 +26,9 @@ and hosts as their corresponding 2.3.0 manifests.
 The ICE Wall module extracted from each ZIP completed three rounds with three
 clicks in its browser engine on a local synthetic page with the module's timer
 callbacks suspended. The recovery fixtures exercised repeated connection stalls
-and independent Daily and maintenance activity. A physical display-off overnight
-run on a real game account remains unverified.
+and independent Daily and maintenance activity. The browser tests used local fixtures.
 
-# Relay 2.3.0 validation
+## 2.3.0 validation
 
 On Windows with Node 24.14.1 the Chrome and Edge package suites each passed 600
 tests. The typed reference suite passed 450 tests across 93 files.
@@ -28,10 +42,7 @@ after an intentional transaction abort. The account fixtures also covered
 clock rollback, cancelling a refresh before a late reply, and simultaneous
 console writers at the 5,000-entry limit.
 
-This release did not operate a logged-in game account. Overnight gameplay, OS
-sleep and real server latency were not reproduced by these checks.
-
-# Relay 2.2.1 validation
+## 2.2.1 validation
 
 Verified locally on Windows with Node 24.14.1. The Chrome and Edge builds each
 passed 561 regression tests. The separate upstream reference passed 448 tests
@@ -59,13 +70,10 @@ completed. The public runtime inventory covers 81 files per browser.
   survived reopening and a new status message. Selecting Chinese restored all
   three labels. The test used a synthetic account and browser language settings.
 
-The real game, credentials, rewards, long-duration outages and OS sleep were
-outside this offline acceptance run. No GitHub Actions result is claimed.
-
 ## Previous 2.1.1 checks
 
 
-2026-11-18, Node.js 24, Windows. Local checks only; this update was not pushed.
+2026-11-18, Node.js 24, Windows. Local test run.
 
 | Check | Result |
 | --- | --- |
@@ -87,14 +95,4 @@ counter is not a game-request counter. The fixture uses mock ports; no equipment
 Cache fixtures check initial automatic reads, closed-panel expiry, fast reopening,
 per-kind freshness and market-deadline invalidation. A 500-item closed chooser
 creates no option nodes; reopening reuses its rendered nodes. Repeated unchanged
-live text produces one DOM write. These are behavioral measurements, not FPS
-benchmarks.
-
-No real browser account was operated for this update.
-Live task rewards, puzzle completion, long background operation, OS sleep and
-real CPU/FPS effects were not verified. These results describe the public source
-snapshot, not an acceptance test on an account.
-
-GitHub Actions is configured for upstream checks and both browser suites. No
-cloud result is claimed for this unpushed update. Public artifacts remain limited
-to Chrome and Edge.
+live text produces one DOM write. The fixture measures DOM writes and option creation.

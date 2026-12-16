@@ -1,9 +1,10 @@
-# COR3 Relay
+# Build COR3 Relay
 
-Chrome and Edge compatibility runtime. See the [architecture decision](../docs/architecture/relay-runtime-import.md)
-for its relationship to the upstream TypeScript rewrite.
+For a ready-to-use copy, follow the [installation guide](../README.md#install).
 
-Run these commands from the repository root.
+## Build and load the extension
+
+Use Node.js 24 or later. Run these commands from the repository root.
 
 ```sh
 npm ci
@@ -13,66 +14,37 @@ npm run relay:test
 npm run relay:build
 ```
 
-Load `build/relay/Chrome/extension` or `build/relay/Edge/extension` as an unpacked
-extension. One source manifest defines both packages. The build adds the browser
-label. Packaged files use the public extension identity and settings. No native host or
-additional browser component is required. The optional native bridge is disabled.
+Enable **Developer mode**, click **Load unpacked** and select the folder for your browser.
 
-Keep an installation's folder and extension identity stable when updating.
-Changing paths, uninstalling, or installing a second copy can give it separate
-storage. This source publication does not update existing installations.
+| Browser | Extensions page | Folder |
+| --- | --- | --- |
+| Chrome | `chrome://extensions` | `build/relay/Chrome/extension` |
+| Edge | `edge://extensions` | `build/relay/Edge/extension` |
 
-The extension reads its current game document automatically. Missing preferences
-default the three puzzle solvers, Daily, market refresh and automatic market jobs
-on; saved explicit off values remain authoritative. Puzzles use their current
-page scope independently of account identification. Account actions require the
-matching account and document.
+Both builds use the [same manifest](extension/manifest.json). The build adds the browser label you see in the toolbar. The [package metadata](package.json) tracks the release and browser versions. After rebuilding, let any active job finish, reload the extension and refresh the game tab.
 
-Relay follows the game language. C3 follows its page, and the toolbar popup and
-side panel follow the active or only game tab in their window. DevTools follows
-the inspected tab. The independent log viewer follows its verified source tab or
-uses its own window when opened without a source. The supported languages are
-English, Simplified Chinese, Russian, German, Japanese, French and Spanish. The
-fallback is English.
+## How Relay gets its data
 
-Expedition goals (including `Renown sprint` for mercenaries and
-`Endurance cycling` for drones), smart budgets, repair thresholds, reward
-retention rules, and loadout presets/suggestions live in the in-page **C3 →
-Operations** drawer. The toolbar popup and side panel surface quick status,
-cached market and expedition views, the saved expedition goal, and quick
-settings with save feedback. To confirm a departure, check an in-flight mission
-or the game's confirmation receipt.
+**Accounts.** Relay reads the game page on connection. The puzzle solvers can start as soon as the page allows them. Account actions wait until the account and page match. Switching accounts clears the previous loadout details and progress.
 
-Opening C3 reuses successful reads: loadout and Daily for up to five minutes,
-expeditions and drone data for one minute, and markets for up to five minutes or
-their next reset, whichever is sooner. Initial page connection still reads
-automatically. Expiry while C3 is closed does not start another full read; the
-next open fills expired or missing data. Live queue/permission state and manual
-refreshes are independent of this data cache. C3 reads current settings and
-timestamps without pulling unchanged large fields. A drone update, for example,
-can refresh the drone field while keeping the existing inventory projection.
+**C3.** Opening the panel reuses recent data. If a value is missing or has expired, Relay reads that part again. For example, a drone update can refresh the drone section while leaving the inventory alone.
 
-Loadout controls show actual hardware parameters, current/selected comparisons,
-software ability ranges and resource demands. Missing values are not invented.
-A binding change clears old details and progress. Inventory option nodes are
-created on demand and reused; unchanged labels skip DOM writes.
+| Data | How long C3 reuses a successful read |
+| --- | --- |
+| Loadout and Daily Ops | 5 minutes |
+| Expeditions and drones | 1 minute |
+| Markets | 5 minutes or until the next reset, whichever comes first |
 
-Hardware choices are separated into CPU/GPU/RAM/PSU and software into ability
-types. Candidate rows show their actual specs or ability ranges before selection.
-Category changes are local view operations; saved per-category drafts are bounded
-to the current document and cannot restore an item that is no longer owned.
-Only the applicable equipment action is shown. Chooser closure happens after a
-click so expanding/collapsing details cannot move its target between press/release.
+These time limits apply when you open C3. Queue status, page permissions and manual refreshes update independently. When C3 is closed, cache expiry alone leaves the panel idle.
 
-See [the upstream review](UPSTREAM-REVIEW.md) for selected 1.11.0n fixes.
+**Market jobs.** A timed puzzle or busy connection can delay a batch. Once the batch ends, Relay checks which markets are due for a refresh. After a browser restart it can pick up available jobs it missed. If a reply goes missing, check the job in the game and look under **C3 → Status → Recent events** before starting another batch.
 
-Automatic market work waits for timed challenges and occupied endpoints. An
-uncovered current market pool can run after reopening the browser. Markets are
-not refreshed during the batch; completion rechecks cached deadlines against
-the system clock. Unknown outcomes remain available for review rather than
-being blindly replayed. Expedition selection, budgets and saved settings remain
-account scoped; automatic expeditions require the user's configured settings.
+**Loadouts.** Compare hardware by component and software by ability. The picker shows the specs the game provides and creates inventory rows as you open it. It remembers choices by category on the current page and checks that you still own each item.
 
-The public import includes no personal settings, account migrations or live logs.
-All regression tests are isolated fixtures. Live rewards and long-running browser
-behavior require separate authorized verification.
+## Trace an event
+
+Start with **C3 → Status** for the queue and recent events. For more detail, open **DevTools → COR3 Relay** on the game tab. Filter WebSocket traffic around the event time. When sharing a report, include the browser, Relay version and a short redacted excerpt.
+
+C3 follows the language of its game page. The popup and side panel follow the active or only game tab in their window. DevTools follows the inspected tab. The log viewer follows its source tab or, when opened on its own, the game tab in its window.
+
+[Architecture](../docs/architecture/relay-runtime-import.md) · [Upstream review](UPSTREAM-REVIEW.md) · [Test results](VALIDATION.md) · [Contributing](../CONTRIBUTING.md)

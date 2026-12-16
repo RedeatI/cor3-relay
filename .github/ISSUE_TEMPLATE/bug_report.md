@@ -6,32 +6,24 @@ labels: bug
 assignees: ''
 ---
 
-## Description
-A clear description of the bug.
+## What happened?
 
-## Steps to Reproduce
-1. Open cor3.gg
-2. Enable '...'
-3. Do '...'
-4. Observe '...'
+What did you expect to see, and what happened instead?
 
-## Expected Behavior
-What should happen.
+## How can we reproduce it?
 
-## Actual Behavior
-What actually happens.
+1. Where did you start (C3, popup, side panel or DevTools)?
+2. Which settings were on, and what did you click?
+3. What did the game and Relay show afterward?
 
-## Console Logs
-Paste relevant console logs, WS msgs, and other informations by either copying it with "copy-to-clipboard" button or using "DevTools Log Viewer" export button.
+## Your setup
 
-```
-(paste logs)
-```
+- Relay version shown in C3
+- Chrome or Edge version and operating system
+- Game language
 
-## Environment
-- **Extension version:** (from manifest.json)
-- **Chromium based browser type:**
-- **OS:**
+## Useful details
 
-## Screenshots
-If applicable, add screenshots.
+For a stalled task, include the time and a few lines from C3 → Status → Recent events. If it happened in the background, mention whether the screen was off or the computer had just woken up.
+
+Crop screenshots and remove account IDs, cookies, tokens and private messages. A short excerpt is usually enough.
