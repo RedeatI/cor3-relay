@@ -62,4 +62,4 @@ COR3 Relay 是 [COR3](https://cor3.gg) 的 Chrome 和 Edge 扩展。它可以在
 
 Relay 基于 [SaltApocalypse/cor3-helper](https://github.com/SaltApocalypse/cor3-helper) 独立维护，原项目由 [Femtoce11](https://github.com/Femtoce11/cor3-helper) 创建。感谢两代项目的贡献者。
 
-[从源码构建](relay/README.md) · [参与开发](CONTRIBUTING.md) · [上游改动](relay/UPSTREAM-REVIEW.md) · [测试记录](relay/VALIDATION.md) · [MIT 许可证](LICENSE)
+[从源码构建](relay/README.md) · [参与开发](CONTRIBUTING.md) · [上游改动](relay/UPSTREAM-REVIEW.md) · [测试记录](relay/VALIDATION.md) · [MITNC-1.0 + MIT](LICENSE)

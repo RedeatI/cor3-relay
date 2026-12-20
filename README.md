@@ -62,4 +62,4 @@ Use the game's language menu in the top left. Relay follows English, Simplified 
 
 Relay is an independent fork of [SaltApocalypse/cor3-helper](https://github.com/SaltApocalypse/cor3-helper), originally created by [Femtoce11](https://github.com/Femtoce11/cor3-helper). Thanks to the contributors to both projects.
 
-[Build from source](relay/README.md) · [Contribute](CONTRIBUTING.md) · [Upstream changes](relay/UPSTREAM-REVIEW.md) · [Test results](relay/VALIDATION.md) · [MIT license](LICENSE)
+[Build from source](relay/README.md) · [Contribute](CONTRIBUTING.md) · [Upstream changes](relay/UPSTREAM-REVIEW.md) · [Test results](relay/VALIDATION.md) · [MITNC-1.0 + MIT](LICENSE)
