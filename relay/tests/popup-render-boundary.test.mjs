@@ -202,6 +202,24 @@ test('market popup separates a large job history and loads it only when opened',
     for (let i = 0; i < 5; i++) more.click();
     assert.equal((rows.markup.match(/>Old decryption</g) || []).length, 82);
     assert.equal(more.hidden, true);
+
+    const expanded = {...history, querySelectorAll: () => ({ length: 30 })};
+    let renders = 0;
+    const refreshed = popupFixture(data, renderMarketFixture, 'en-GB', selector =>
+        selector === '.market-job-history' ? (++renders === 1 ? expanded : history) : null);
+    assert.match(refreshed, /market-job-history" open data-relay-restored/);
+    assert.equal((rows.markup.match(/>Old decryption</g) || []).length, 30);
+    more.click();
+    assert.equal((rows.markup.match(/>Old decryption</g) || []).length, 45);
+});
+
+test('market category labels support live translation and leave unknown groups as escaped game text', () => {
+    const lots = ['HARDWARE', 'Software', 'ACCESS', '<new>'].map((category, id) => ({id, category, details: {}}));
+    const markup = popupFixture({market: {}, lots}, renderMarketFixture);
+    for (const name of ['Hardware', 'Software', 'Access']) {
+        assert.ok(markup.includes('data-i18n-key="popup.category' + name + '">' + name + '</div>'));
+    }
+    assert.ok(markup.includes('class="market-category-title">&lt;new&gt;</div>'));
 });
 
 test('market jobs honor explicit outcomes, deadlines and market identity without editing the cached rows', () => {
@@ -707,6 +725,10 @@ test('Daily cached display gets the rewards in one read and ignores superseded r
     assert.equal(context.dailyStreakBonus.textContent, '2.50');
     assert.equal(context.dailyClaimed.textContent, '--');
     assert.equal(context.dailyDifficulty.textContent, '--');
+    await context.displayDailyOpsData({ difficulty: 'NORMAL' }, []);
+    assert.equal(context.dailyDifficulty.textContent, 'Normal');
+    await context.displayDailyOpsData({ difficulty: 'New Mode' }, []);
+    assert.equal(context.dailyDifficulty.textContent, 'New Mode');
 });
 
 test('hidden popup ticks do no countdown work; visible and pinned timers share one reading per deadline', () => {
@@ -742,6 +764,10 @@ test('hidden popup ticks do no countdown work; visible and pinned timers share o
     assert.equal(collapsed.writes, 0);
     context.updatePopupCountdowns();
     assert.equal(active.writes + pinned.writes + past.writes, 3);
+    context.updatePopupCountdowns(true);
+    assert.equal(collapsed.writes, 1, 'language changes refresh collapsed clocks immediately');
+    context.updatePopupCountdowns();
+    assert.equal(collapsed.writes, 1, 'regular ticks still skip collapsed clocks');
 });
 
 function expeditionWarningFixture() {

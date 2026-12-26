@@ -77,6 +77,29 @@ test('only an actual inventory item proves delivery; age alone never authorizes 
     assert.equal(f.read().state,'owned');
 });
 
+test('each ready item uses the older of its own options and lots for expiry',()=>{
+    const f=fixture();
+    f.market.relayLotsReadAt=now-110000;
+    assert.equal(f.read().validUntil,now+10000);
+    f.market.relayOptionsReadAt=now-118000;
+    assert.equal(f.read().validUntil,now+2000);
+    f.market.relayOptionsReadAt=now-120001;
+    assert.equal(f.read().state,'stale');
+    assert.equal(f.read().validUntil,undefined);
+});
+
+test('a price check is scoped to one named market on the admitted page',async()=>{
+    const scope={accountId:'FREEL_FF000009-0009',documentId:'test'};
+    const sent=[];
+    const c=context.Cor3InPageControlsFactory.create({identity:{snapshot:()=>scope},allowed:()=>true,
+        now:()=>now,admit:async()=>({allowed:true,snapshot:scope}),store:{get:async()=>({})},
+        dispatch:async request=>{sent.push([request.action,request.centerIdentityDocumentId]);return {success:true};}});
+    for(const market of ['home','dark','soyuz','usol'])await c.refresh('quote:'+market,scope);
+    await assert.rejects(c.refresh('quote:other',scope),/PAGE_ACTION_UNSUPPORTED/);
+    await assert.rejects(c.refresh('quote:usol',{...scope,documentId:'changed'}),/PAGE_/);
+    assert.deepEqual(sent,['requestMarket','requestDarkMarket','requestSoyuzMarket','requestUsolMarket'].map(action=>[action,'test']));
+});
+
 test('opening a product requires the same admitted document and an idle equipment queue',async()=>{
     const {data}=fixture();
     const scope={accountId:'FREEL_FF000009-0009',documentId:'test'};

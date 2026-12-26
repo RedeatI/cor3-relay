@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { useT } from '../i18n-context.js';
+import { Fold } from './Fold.js';
 
 export interface GameSectionProps {
     readonly title: string;
@@ -40,10 +41,10 @@ export function GameSection({ title, description, defaultOpen = false, expanded,
                     aria-label={open ? tr('Collapse {name}', { name: title }) : tr('Expand {name}', { name: title })}
                     onClick={() => setOpen(!open)}
                 >
-                    <span>{open ? '▲' : '▼'}</span>
+                    <span aria-hidden="true" />
                 </button>
             </header>
-            {open ? <div class="v2-automation-body v2-game-section-body">{children}</div> : null}
+            <Fold open={open}><div class="v2-automation-body v2-game-section-body">{children}</div></Fold>
         </section>
     );
 }

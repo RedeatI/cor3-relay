@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "COR3 Relay",
-  "version": "2.5.3.0",
+  "version": "2.5.6.0",
   "description": "__MSG_extension_description__",
   "default_locale": "en",
   "permissions": [
@@ -70,6 +70,7 @@
         "expedition-goals.js",
         "mercenary-value.js",
         "expedition-priority.js",
+        "relay-motion.js",
         "helper-ui-shell.js",
         "expedition-diagnostics.js",
         "daily-schedule.js",
@@ -167,7 +168,7 @@
       ]
     }
   ],
-  "version_name": "2.5.3",
+  "version_name": "2.5.6",
   "side_panel": {
     "default_path": "popup.html?mode=sidepanel"
   },

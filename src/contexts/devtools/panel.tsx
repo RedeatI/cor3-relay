@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { Appearance } from '../popup/appearance.js';
 import { BridgeClient } from '../../infrastructure/bridge/bridge-client.js';
 import { ChromeRuntimeBridgeTransport } from '../../infrastructure/bridge/chrome-runtime-transport.js';
 import { ChromeDevToolsPortal } from '../../infrastructure/browser/chrome-devtools-portal.js';
@@ -10,5 +11,5 @@ if (!root) throw new Error('Missing #app root');
 const client = new BridgeClient(new ChromeRuntimeBridgeTransport('background'), 'devtools', 'background');
 const portal = new ChromeDevToolsPortal(client);
 void portal.language().then((language) => {
-    render(<LanguageProvider language={language}><DevToolsPanel portal={portal} /></LanguageProvider>, root);
+    render(<Appearance><LanguageProvider language={language}><DevToolsPanel portal={portal} /></LanguageProvider></Appearance>, root);
 });

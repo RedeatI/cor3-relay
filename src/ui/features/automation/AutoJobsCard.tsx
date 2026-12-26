@@ -3,6 +3,7 @@ import type { AutoJobsMarket } from '../../../contracts/auto-jobs.js';
 import type { SettingsV1 } from '../../../contracts/storage.js';
 import type { JobOffer } from '../../../domains/jobs/model.js';
 import { AutomationCard } from '../../components/AutomationCard.js';
+import { Fold } from '../../components/Fold.js';
 import { InfoTip } from '../../components/InfoTip.js';
 import { RefreshButton } from '../../components/RefreshButton.js';
 import { JobMarketList, type JobMarketView } from '../../components/JobMarketList.js';
@@ -173,10 +174,10 @@ export function AutoJobsCard(props: AutoJobsCardProps) {
                             aria-label={autoCompleteOpen ? tr('Collapse auto complete options') : tr('Expand auto complete options')}
                             onClick={() => updatePanelOpen('auto-complete', !autoCompleteOpen)}
                         >
-                            <span>{autoCompleteOpen ? '▲' : '▼'}</span>
+                            <span aria-hidden="true" />
                         </button>
                     </div>
-                    {autoCompleteOpen ? (
+                    <Fold open={autoCompleteOpen}>
                         <div class="v2-auto-complete-body">
                             {autoCompleteTypesSorted.map((type) => (
                                 <label key={type}>
@@ -197,7 +198,7 @@ export function AutoJobsCard(props: AutoJobsCardProps) {
                                 {tr('Select all')}
                             </label>
                         </div>
-                    ) : null}
+                    </Fold>
                 </div>
 
                 <div class="v2-automation-mode">

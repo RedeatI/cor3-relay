@@ -1085,3 +1085,64 @@ history. Free bonus mail, automatic rental renewal, optional job recovery and
 decisions on manually dispatched trips are independently opt-in. The new
 loadout catalog uses names and reference values. Only fresh game data can
 identify a listing, verify ownership or authorize a change.
+
+## Relay 2.5.6 · Kit navigation and view state
+
+### Choosing equipment
+
+`relay/src/loadout-choices.ts` groups the catalog by the player's task. Every
+choice maps to an existing build, ability and target. Two CPUs may qualify for
+one file extension. The recommendation, preview and apply paths still pass the
+exact triple to the existing optimizer. The panel remembers choices while open
+and retains keyboard focus on the active control across quote refreshes.
+
+The public market shortcut stays in the original game document. It matches
+the unique visible map node by the adjacent server name and checks the selected
+server panel before using its market control. A disconnected public shop can
+receive one Connect click when that is the sole action on its online panel.
+If a node does not select, the map's empty search field can resolve the name.
+A player's query, a competing selection or an unfinished item view takes
+precedence. A read-only click can retry once with a current account, document
+and matching action. The connection can cause the game to replace its entire
+action row. Resolve the unique market icon in the same selected server panel
+again after each asynchronous check. Recheck the title, price, stock and level
+on the current product card before opening it. A different server, ambiguous
+match or changed offer stops navigation.
+
+Each available part carries the earlier expiry of its market's lots and
+account data. If fewer than 20 seconds remain during preflight, the finder
+uses the existing queue to request just that market. It reads local snapshots
+for up to 14 seconds, then checks the account, document, queue and original
+offer again before moving on. A queue acknowledgement alone establishes
+neither a usable quote nor a purchase.
+
+C3 distinguishes trusted outside clicks from its own game navigation clicks.
+The former still dismiss the panel and cancel work. The latter keep it available
+to show progress. The shortcut opens the item title and checks the detail pane,
+stock, level and price. Only a trusted click by the player on the matching
+confirmation starts the existing inventory reconciliation. Retry logic never
+submits that confirmation. When the panel reopens after Cancel, the finder
+clears the prompt if the matching native review is gone.
+
+### Presentation and lifetime
+
+The extension injects the compiled `relay/src/relay-motion.ts` before the C3
+shell and popup. One shared stylesheet per document or shadow root covers
+native disclosure transitions. Custom collapses make the closing content inert,
+can reverse direction and remove their listeners on completion. Success and
+theme feedback use temporary, non-interactive layers. Hiding the document or
+changing motion preferences retires them. Data updates restore the final state
+without replaying user actions. The popup preserves expanded history, software
+details and an active hardware filter when its equipped part is unchanged.
+
+C3 reads the existing account-scoped `selectedTheme` preference with its normal
+snapshot. The popup owns writes. The effects have no account, network, storage
+or scheduling authority. The independent Preact app under `src/` keeps its
+color mode local to its document. Its build remains separate from both Relay
+packages.
+
+The toolbar and side panel reuse the first game-language read. The brand
+appears immediately. Controls become visible on the first usable answer, with
+a 520 ms fallback from DOM readiness for offline tabs. Later game-language
+changes still reach the visible panel. Diagnostic entries share the daily
+action row so the first log does not shift the sections below it.

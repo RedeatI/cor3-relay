@@ -1,5 +1,6 @@
 import type {Blueprint,BuildRow,Report} from './loadout-blueprints.ts';
-import {guidePurchase} from './loadout-market.ts';
+import {organizeKits,type Kit,type Purpose,type Target} from './loadout-choices.ts';
+import {guidePurchase,marketServer,reviewVisible} from './loadout-market.ts';
 type Scope={accountId:string;documentId:string};
 type Role={ability:string;target:string;build?:string;strategy:'best';requiredPower:0};
 type Quote=Report & {at:number;read:boolean;revision:number;ready:boolean};
@@ -9,7 +10,7 @@ type Client={
     markShopReview:(role:Role,row:BuildRow,scope:Scope)=>Promise<void>;
     inspectBuild:(role:Role,scope:Scope,forShop?:boolean)=>Promise<Quote>;
     suggestLoadout:(role:Role,scope:Scope,time:number,revision:number)=>Promise<Suggestion>;
-    refresh:(kind:'loadout'|'markets',scope:Scope)=>Promise<unknown>;
+    refresh:(kind:'loadout'|'markets'|`quote:${BuildRow['market']}`,scope:Scope)=>Promise<unknown>;
 };
 type Context={scope:Scope;idle:boolean;stamp:string};
 interface Ports{
@@ -39,10 +40,19 @@ const choice=(text:string,onClick:()=>void,selected:boolean)=>{
 };
 const format=(v:number)=>v.toLocaleString();
 const message=(e:unknown)=>e instanceof Error?e.message:'PAGE_PRESET_CHANGED';
+// A single kit can contain parts from several markets with independent quote ages.
+// Keep enough time to select the server, connect and open its catalog.
+const needsPriceRead=(item:BuildRow|undefined)=>item?.state==='stale'||
+    (item?.state==='ready'&&item.validUntil!==undefined&&item.validUntil-Date.now()<20000);
 const abilityLabel={HACK:'c3.copy.hack',SEARCH:'c3.copy.search',DECRYPT:'c3.copy.decrypt'};
 export function mount({panel,profiles,client,state,observedScope,t,apply,preview,error}:Ports){
-    const group=node('div','kit-finder'),tabs=node('div','kit-tabs'),target=node('details','kit-target'),
-        current=node('summary'),roles=node('div','kit-roles'),summary=node('p','kit-price'),
+    const catalog=organizeKits(profiles);
+    const purposes=(Object.keys(catalog) as Purpose[]).filter(key=>catalog[key].length);
+    const remembered=new Map<Purpose,Kit>();
+    const group=node('div','kit-finder'),tabs=node('div','kit-tabs'),target=node('div','kit-target'),
+        current=node('p','kit-prompt'),roles=node('div','kit-roles'),variants=node('div','kit-variants'),
+        overview=node('div','kit-overview'),name=node('strong'),why=node('p'),score=node('small'),
+        summary=node('p','kit-price'),
         list=node('div','kit-list'),hint=node('small'),actions=node('div','kit-actions'),
         refresh=button('',()=>void sync()),best=button('',()=>void propose(false)),
         exact=button('',()=>void propose(true)),status=node('p','preset-status'),steps=node('ul','preset-steps'),
@@ -54,21 +64,42 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
     status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     group.setAttribute('data-language-raw','');
     actions.append(best,exact,refresh);
-    target.append(current,roles);
+    tabs.setAttribute('role','group');roles.setAttribute('role','group');variants.setAttribute('role','group');
+    overview.setAttribute('aria-live','polite');
+    overview.append(name,why,score);
+    target.append(current,roles,variants,overview);
     group.append(tabs,target,summary,list,hint,actions,status,steps,change);
     panel.append(group);
-    let selected=profiles[0]!,goal=selected.goals[0]!,scope:Scope|undefined,seen='',request=0,token=0,
+    let purpose=purposes[0]!,selected=catalog[purpose][0]!.kits[0]!.profile,goal=catalog[purpose][0]!.kits[0]!.goal,
+        scope:Scope|undefined,seen='',request=0,token=0,
         locked=false,report:Quote|null=null,alarm:AbortController|null=null;
     let quoteTimer:ReturnType<typeof setTimeout>|undefined, expiryTimer:ReturnType<typeof setTimeout>|undefined;
     let waitingSince=0;
+    let destination:BuildRow|null=null,routeKey='';
+    function showRoute(key:string){
+        if(!destination)return;
+        routeKey=key;
+        const {market,name,price}=destination;
+        status.textContent=t('c3.kit.'+key,{market:site[market],server:marketServer[market],name,price:format(price!)});
+        if(status.isConnected)status.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+    function clearRoute(){
+        if(!destination)return;
+        destination=null;routeKey='';status.textContent='';
+        actions.after(status);
+    }
     function stopMarketRead(){
         clearTimeout(quoteTimer);
         waitingSince=0;
     }
     const role=(catalog=true):Role=>({ability:goal.ability,target:goal.target,strategy:'best',requiredPower:0,
         ...(catalog?{build:selected.id}:{})});
-    const label=(g:typeof goal)=>t(abilityLabel[g.ability])+' · '+g.target;
+    function targetLabel(entry:Target){
+        const target=entry.target.replace(/ (public|private)$/,(_,access:string)=>' '+t('c3.kit.'+access));
+        return purpose==='hybrid'?t(abilityLabel[entry.ability])+' · '+target:target;
+    }
     function clearPreview(){
+        clearRoute();
         token=0;steps.replaceChildren();change.hidden=true;status.textContent='';
     }
     function reset(){
@@ -78,15 +109,49 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
         list.replaceChildren();clearPreview();summary.textContent='';hint.textContent='';
         best.disabled=exact.disabled=refresh.disabled=true;
     }
-    function choose(profile:Blueprint,item:typeof goal){
-        if(locked)return;
-        reset();selected=profile;goal=item;target.open=false;
-        translate();update();
+    const activeKit=(kit:Kit)=>kit.profile===selected&&kit.goal===goal;
+    function choose(next:Purpose,kit:Kit){
+        if(locked||next===purpose&&activeKit(kit))return;
+        remembered.set(purpose,{profile:selected,goal});
+        const previous=purpose;
+        reset();purpose=next;selected=kit.profile;goal=kit.goal;
+        renderTargets(previous!==next);update();
+    }
+    function renderTargets(rebuild:boolean){
+        group.dataset.purpose=purpose;
+        const entries=catalog[purpose];
+        const entry=entries.find(entry=>entry.kits.some(activeKit))!;
+        const prompt=t('c3.kit.'+(purpose==='files'?'suffix':purpose==='hybrid'?'task':'server'));
+        current.textContent=prompt;
+        roles.setAttribute('aria-label',prompt);
+        if(rebuild){
+            roles.replaceChildren(...entries.map(option=>choice(targetLabel(option),()=>{
+                if(!option.kits.some(activeKit))choose(purpose,option.kits[0]!);
+            },option===entry)));
+        }
+        // Keep the actual controls in place for quick comparisons and keyboard focus.
+        Array.from(tabs.children).forEach((tab,i)=>tab.setAttribute('aria-pressed',String(purposes[i]===purpose)));
+        Array.from(roles.children).forEach((option,i)=>option.setAttribute('aria-pressed',String(entries[i]===entry)));
+        if(rebuild||variants.dataset.target!==entry.target){
+            variants.dataset.target=entry.target;
+            variants.replaceChildren();
+            if(entry.kits.length>1){
+                variants.setAttribute('aria-label',t('c3.kit.cpuChoice'));
+                variants.append(node('small','',t('c3.kit.cpuChoice')),...entry.kits.map(kit=>
+                    choice(kit.profile.parts.cpu,()=>choose(purpose,kit),activeKit(kit))));
+            }
+        }
+        variants.querySelectorAll('button').forEach((el,i)=>el.setAttribute('aria-pressed',String(activeKit(entry.kits[i]!))));
+        name.textContent=t('c3.kit.'+selected.id);
+        const alternate=entry.kits.length>1&&selected.id==='soyuz';
+        why.textContent=t('c3.kit.about.'+(alternate?'alternate':selected.id));
+        score.textContent=goal.software+' · '+t('c3.kit.peak',{power:goal.peak});
     }
     function translate(){
-        tabs.replaceChildren(...profiles.map(p=>choice(t('c3.kit.'+p.id),()=>choose(p,p.goals[0]!),p.id===selected.id)));
-        current.textContent=label(goal)+' · '+t('c3.kit.peak',{power:goal.peak});
-        roles.replaceChildren(...selected.goals.map(g=>choice(label(g),()=>choose(selected,g),g===goal)));
+        tabs.setAttribute('aria-label',t('c3.kit.title'));
+        tabs.replaceChildren(...purposes.map(key=>choice(t('c3.kit.'+key),
+            ()=>{if(key!==purpose)choose(key,remembered.get(key)??catalog[key][0]!.kits[0]!);},key===purpose)));
+        renderTargets(true);
         refresh.textContent=t('c3.kit.sync');best.textContent=t('c3.kit.best');exact.textContent=t('c3.kit.exact');
         change.textContent=t('c3.applySuggestion');
         if(report)paint(report);
@@ -99,7 +164,7 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
         refresh.disabled=!idle;
         change.disabled=best.disabled||!token;
         for(const el of list.querySelectorAll('button'))el.disabled=!idle;
-        for(const el of group.querySelectorAll<HTMLButtonElement>('.kit-tabs button,.kit-roles button'))el.disabled=locked;
+        for(const el of group.querySelectorAll<HTMLButtonElement>('.kit-tabs button,.kit-roles button,.kit-variants button'))el.disabled=locked;
     }
     function paint(q:Quote){
         clearTimeout(expiryTimer);
@@ -114,6 +179,7 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
         const total=q.cost??q.estimated;
         summary.textContent=t('c3.kit.owned',{count:n,total:q.parts.length})+
             (q.missing?' · '+t(q.cost===null?'c3.kit.estimate':'c3.kit.remaining',{amount:format(total)}):'');
+        if(destination&&!q.parts.some(p=>p.name===destination?.name))clearRoute();
         list.replaceChildren(...q.parts.map(row=>{
             const line=node('div','kit-row'),left=node('div'),title=node('strong','',row.name);
             const parts=[row.slot==='software'?t(abilityLabel[goal.ability]):row.slot.toUpperCase()];
@@ -123,7 +189,12 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
             const badge=row.state==='ready'?button(t('c3.kit.buy'),()=>void navigate(row)):node('span','',t('c3.kit.'+(row.state==='owned'?'inStock':row.state==='pending'?'hold':row.state)));
             line.dataset.state=row.state;
             if(row.state==='ready')badge.setAttribute('aria-label',t('c3.kit.buy')+' '+row.name+' · '+row.price+' CR');
-            line.append(left,badge);return line;
+            line.append(left,badge);
+            if(destination?.name===row.name){
+                line.append(status);
+                if(routeKey==='review'&&!match(destination,row))showRoute(row.state==='stale'?'priceTimeout':'changed');
+            }
+            return line;
         }));
         const notes=[t('c3.kit.catalog')];
         if(q.parts.some(p=>p.name==='5CRYPt0L 0J'&&p.state!=='owned'))notes.push(t('c3.kit.quest'));
@@ -138,6 +209,7 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
             return;
         }
         if(scope&&!same(scope,active.scope))reset();
+        if(!locked&&routeKey==='review'&&destination&&!reviewVisible(destination))clearRoute();
         controls();
         if(locked||seen===active.stamp)return;
         scope=active.scope;seen=active.stamp;
@@ -199,7 +271,10 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
                     if(q.ready&&q.read&&q.at>=start&&q.at>after)return q;
                 }
             }catch(e){if(/PAGE_(?:CHANGED|ACCOUNT|BINDING|AUTOMATION)/.test(message(e)))throw e;}
-            if(step.valid())status.textContent=t('c3.kit.retry');
+            if(step.valid()){
+                if(destination)showRoute('retry');
+                else status.textContent=t('c3.kit.retry');
+            }
         }
         return null;
     }
@@ -240,6 +315,25 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
     }
     const match=(row:BuildRow,other:BuildRow|undefined)=>other?.state==='ready'&&other.name===row.name&&
         other.market===row.market&&other.balance===row.balance&&other.price===row.price&&other.lotId===row.lotId&&other.levelNow===row.levelNow;
+    async function renewPrice(step:NonNullable<ReturnType<typeof begin>>,selectedRole:Role,row:BuildRow){
+        const active=()=>step.valid()&&document.visibilityState==='visible';
+        if(!active())return null;
+        showRoute('priceCheck');
+        await client().refresh(`quote:${row.market}`,step.scope);
+        // A queue acknowledgement can precede both the lots and the account snapshot.
+        // Re-read the local snapshot only. Never re-submit a connection or a purchase.
+        const deadline=Date.now()+14000;
+        for(let i=0;i<15&&active()&&Date.now()<deadline;i++){
+            await delay(i<3?400:1000);
+            if(!active())break;
+            if(!state()?.idle)continue;
+            const next=await client().inspectBuild(selectedRole,step.scope);
+            if(!active())break;
+            const item=next.parts.find(part=>part.name===row.name);
+            if(!needsPriceRead(item)&&state()?.idle)return next;
+        }
+        return null;
+    }
     async function followPurchase(row:BuildRow,selectedRole:Role,bound:Scope){
         let saved=true;
         try{await client().markShopReview(selectedRole,row,bound);}catch{saved=false;}
@@ -273,31 +367,52 @@ export function mount({panel,profiles,client,state,observedScope,t,apply,preview
         const step=begin();if(!step)return;
         const selectedRole=role();
         try{
-            status.textContent=t('c3.kit.reading');
-            const fresh=await readStock(step,selectedRole,report.at);
+            destination=row;
+            paint(report);
+            showRoute('reading');
+            let fresh=await readStock(step,selectedRole,report.at);
             if(!step.valid())return;
-            if(!fresh){status.textContent=t('c3.kit.timeout');return;}
-            report=fresh;paint(fresh);
+            if(!fresh){showRoute('timeout');return;}
             const find=(q:Quote)=>q.parts.find(item=>item.name===row.name);
-            if(!match(row,find(fresh))){status.textContent=t('c3.kit.changed');return;}
+            const item=find(fresh);
+            if(needsPriceRead(item)&&(item?.state==='stale'||match(row,item))){
+                fresh=await renewPrice(step,selectedRole,row);
+                if(!step.valid())return;
+                if(!fresh){seen='';showRoute('priceTimeout');return;}
+            }
+            report=fresh;paint(fresh);
+            if(!fresh.ready||!fresh.read){showRoute('timeout');return;}
+            if(!match(row,find(fresh))){showRoute('changed');return;}
+            const checkedAt=fresh.at;
+            let invalidReason='changed';
             const check=async()=>{
                 if(!step.valid())return false;
                 const q=await client().inspectBuild(selectedRole,step.scope,true);
-                return q.ready&&q.read&&q.at>=fresh.at&&Date.now()-q.at<=30000&&step.valid()&&match(row,find(q));
+                if(!step.valid())return false;
+                if(!q.ready||!q.read||q.at<checkedAt||Date.now()-q.at>30000){invalidReason='timeout';return false;}
+                const offer=find(q);
+                if(offer?.state==='stale')invalidReason='priceTimeout';
+                return match(row,offer);
             };
             // The game may still be releasing its read-only operation when the response arrives.
             if(!state()?.idle)await delay(500);
-            if(!await check()){if(step.valid())status.textContent=t('c3.kit.changed');return;}
+            if(!await check()){if(step.valid())showRoute(invalidReason);return;}
             const result=await guidePurchase(row,{
-                valid:()=>!step.signal.aborted&&panel.open&&same(state()?.scope,step.scope),signal:step.signal,verify:check,
+                valid:()=>step.valid()&&!!state()?.idle,signal:step.signal,verify:check,
+                progress:key=>{if(step.valid())showRoute(key);},
                 observing:()=>same(observedScope?observedScope()??undefined:state()?.scope,step.scope),
                 confirmed:balance=>void followPurchase(balance===undefined?row:{...row,balance},selectedRole,step.scope),
             });
-            if(step.valid())status.textContent=t('c3.kit.'+result,{market:site[row.market],name:row.name,price:format(row.price!)});
-        }catch(e){if(step.valid())status.textContent=error(message(e));}
+            if(step.valid())showRoute(result==='changed'?invalidReason:result);
+        }catch(e){if(step.valid()){routeKey='';status.textContent=error(message(e));}}
         finally{step.finish();}
     }
     panel.addEventListener('toggle',()=>{if(panel.open){translate();update();}else reset();});
-    return {update,reset,translate:()=>{if(panel.open){clearPreview();translate();}}};
+    if(panel.open){translate();update();}
+    return {update,reset,translate:()=>{if(panel.open){
+        if(!destination)clearPreview();
+        translate();
+        if(routeKey)showRoute(routeKey);
+    }}};
 }
 Object.assign(globalThis,{Cor3LoadoutFinder:Object.freeze({mount})});

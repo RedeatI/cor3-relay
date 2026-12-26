@@ -43,6 +43,7 @@ export function compileLanguage(): void {
     checkedDirectory(root, ['relay', 'extension']);
     generateScript('page-lifetime', false);
     generateScript('background-page-recovery', false);
+    generateScript('relay-motion', true);
     for (const locale of localeRegistry.locales) {
         if (!locale.extensionLocale) continue;
         const directory = checkedDirectory(root, ['relay', 'extension', '_locales', locale.extensionLocale], true);

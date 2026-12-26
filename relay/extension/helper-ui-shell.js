@@ -59,6 +59,24 @@
    scroll-padding-block-start:106px;overflow-x:hidden;overflow-y:auto
   }
   #window[hidden],.body[hidden]{display:none}
+  #window[data-theme=abyss]{--relay-accent:#7bcbff;--relay-base:#0c1424}
+  #window[data-theme=void]{--relay-accent:#fc9693;--relay-base:#190f15}
+  #window[data-theme=nebula]{--relay-accent:#ceadff;--relay-base:#151224}
+  #window[data-theme=tactical]{--relay-accent:#b7dd86;--relay-base:#121b12}
+  #window[data-theme=cyberpunk]{--relay-accent:#f39bcf;--relay-base:#1b1022}
+  #window[data-theme=ocean]{--relay-accent:#5ce4ea;--relay-base:#061e28}
+  #window[data-theme=ember]{--relay-accent:#f4bf79;--relay-base:#1c1714}
+  #window[data-theme=arctic]{--relay-accent:#b6dffe;--relay-base:#111926}
+  #window[data-theme=original]{--relay-accent:#8be9fd;--relay-base:#1e1e2f}
+  #window[data-theme]{
+   background:linear-gradient(168deg,color-mix(in srgb,var(--relay-accent,#83d2e0) 5%,transparent),transparent 170px),var(--relay-base,#0b1720);
+   border-color:color-mix(in srgb,var(--relay-accent,#83d2e0) 40%,#0b1720)
+  }
+  #window[data-theme]:not([data-theme=default]) #panelChrome{background:var(--relay-base)}
+  #window[data-theme]:not([data-theme=default]) nav{--c3-tab-accent:var(--relay-accent);background:color-mix(in srgb,var(--relay-base) 92%,black)}
+  #window[data-theme]:not([data-theme=default]) nav::before{
+   background:linear-gradient(150deg,color-mix(in srgb,var(--relay-accent) 24%,var(--relay-base)),color-mix(in srgb,var(--relay-accent) 16%,var(--relay-base)))
+  }
   #panelChrome{
    position:sticky;top:0;z-index:2;padding-bottom:7px;
    background:#101f2a;border-bottom:1px solid #304b58;
@@ -106,6 +124,11 @@
    box-shadow:inset 0 -2px var(--c3-tab-accent,#84cfdf),inset 0 1px #daffff17;
    transform:translateX(var(--tab-offset,0%))
   }
+  nav::after{
+   content:'';position:absolute;inset:2px auto 3px 3px;width:calc((100% - 6px) / 3);z-index:-1;
+   transform:translateX(var(--tab-offset,0%));border-radius:50%;pointer-events:none;
+   background:radial-gradient(ellipse at 50% 115%,color-mix(in srgb,var(--c3-tab-accent,#84cfdf) 26%,transparent),transparent 68%)
+  }
   #window[data-view=operations] nav{--tab-offset:100%;--c3-tab-accent:#72d4bb}
   #window[data-view=status] nav{--tab-offset:200%;--c3-tab-accent:#aabfe9}
   nav button{
@@ -144,9 +167,19 @@
   .body{min-width:0;overflow-wrap:anywhere;padding:9px 10px 12px}
   #window[data-narrow=true] .body{padding-inline:6px}
   @media (prefers-reduced-motion:no-preference){
-   @keyframes c3-panel-enter{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
-   #window:not([hidden]){animation:c3-panel-enter 180ms cubic-bezier(.2,.75,.3,1)}
-   nav::before{transition:transform 170ms cubic-bezier(.22,.8,.25,1)}
+   @keyframes c3-panel-enter{from{opacity:.4;transform:perspective(950px) translateY(6px) rotateX(2deg) scale(.985)}to{opacity:1;transform:none}}
+   #window:not([hidden]){transform-origin:50% 88%;animation:c3-panel-enter 185ms cubic-bezier(.2,.75,.3,1)}
+   #window:not([hidden]) #panelChrome::after{
+    content:'';position:absolute;inset:auto 0 -1px;height:1px;pointer-events:none;
+    background:linear-gradient(95deg,transparent 36%,#70cbd666,#b0f9ff 50%,#70cbd666,transparent 64%) 100% 0/275% 100%;
+    animation:c3-link 560ms ease-out both
+   }
+   @keyframes c3-link{to{background-position:0 0;opacity:0}}
+   nav::before{transition:transform 205ms cubic-bezier(.25,.83,.26,1.07),box-shadow 160ms ease}
+   nav::after{transition:transform 300ms cubic-bezier(.32,.7,.24,1)}
+   nav:has(button:active)::before{border-radius:18px}
+   #window:not([hidden]) #brand::before{animation:c3-lock 480ms cubic-bezier(.2,.76,.3,1)}
+   @keyframes c3-lock{0%{scale:.8;opacity:.6}52%{scale:1.12;box-shadow:0 0 10px #8debff54}}
    #launcher,#close,nav button{transition:background-color 120ms ease-out,color 120ms ease-out,border-color 120ms ease-out}
   }
   ::slotted(*){min-width:0;max-width:100%;overflow-wrap:anywhere}
@@ -159,13 +192,14 @@
     <button type="button" role="tab" id="tabStatus" data-tab="status" data-i18n-key="c3.tabs.status" data-i18n-title-key="c3.tabs.status" data-i18n-aria-label-key="c3.tabs.status" aria-controls="status">状态</button>
    </nav>
   </div><div class="body" id="controls" role="tabpanel" aria-labelledby="tabTasks"><slot name="controls"></slot></div><div class="body" id="status" role="tabpanel" aria-labelledby="tabStatus"><slot name="status"></slot></div></section>`;
+  root.Cor3RelayMotion?.install(shadow);
   doc.body.append(host);const panel=shadow.getElementById('window'),launcher=shadow.getElementById('launcher'),opened=new Set(),closed=new Set();
   const mounted=new Set();
   launcher.setAttribute('data-language-raw','');launcher.style.padding='0 3px';launcher.style.whiteSpace='nowrap';launcher.style.overflow='hidden';launcher.style.textOverflow='ellipsis';
   let selected='tasks',anchor=restorePosition(null,viewport(win)),point=anchorPoint(anchor,viewport(win)),drag=null,suppressClick=false,savedTimer,wasBusy=false,positionTouched=false,layoutFrame=null,busyFrame=null;
   root.Cor3UiLanguage?.observe?.(shadow);
   const manifest=runtime?.getManifest?.();
-  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.5.3';
+  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.5.6';
   function styles(node,values){for(const [key,value]of Object.entries(values))if(node.style[key]!==value)node.style[key]=value;}
   function place(){
    const view=viewport(win),desired=drag?point:anchorPoint(anchor,view),bounds=layout({...view,...desired});
@@ -295,7 +329,10 @@
    target.addEventListener('pointercancel',cancelDrag);
    target.addEventListener('lostpointercapture',cancelDrag);
   }
-  const outside=e=>{if(!panel.hidden&&!e.composedPath().includes(host))close();};const key=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!panel.hidden&&e.composedPath().includes(host)){e.preventDefault?.();closeAndRestoreFocus();}};
+  // Navigating the game UI from C3 emits synthetic clicks, including the shop guide's
+  // map and product title. Only a player's outside action should dismiss the panel.
+  const outside=e=>{if(e.isTrusted!==false&&!panel.hidden&&!e.composedPath().includes(host))close();};
+  const key=e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!panel.hidden&&e.composedPath().includes(host)){e.preventDefault?.();closeAndRestoreFocus();}};
   const resized=()=>{drag=null;place();};
   doc.addEventListener('pointerdown',outside,true);doc.addEventListener('click',outside,true);doc.addEventListener('keydown',key);win.addEventListener('resize',resized);win.addEventListener('pageshow',resized);win.visualViewport?.addEventListener('resize',resized);win.visualViewport?.addEventListener('scroll',resized);
   const observer=typeof root.ResizeObserver==='function'?new root.ResizeObserver(()=>{if(!panel.hidden)schedulePlace();}):null;
@@ -355,9 +392,14 @@
   relabel();
   setTaskStatus(null);
   setQueueStatus(null);
-  return Object.freeze({setTaskStatus,setQueueStatus,host,mount(name,node){
+  function setTheme(input){
+   const theme=['abyss','void','nebula','tactical','cyberpunk','ocean','ember','arctic','original'].includes(input)?input:'default';
+   if(panel.dataset.theme!==theme)panel.dataset.theme=theme;
+  }
+  return Object.freeze({setTaskStatus,setQueueStatus,setTheme,host,mount(name,node){
    node.slot=name;
    host.append(node);mounted.add(node);
+   if(node.shadowRoot)root.Cor3RelayMotion?.install(node.shadowRoot);
    root.Cor3UiLanguage?.observe?.(node.shadowRoot||node);
    if(!panel.hidden){observer?.observe(node);schedulePlace();}
   },onOpen:fn=>{opened.add(fn);if(!panel.hidden)fn(selected);},onClose:fn=>closed.add(fn),show,close,tab:()=>selected,isOpen:()=>!panel.hidden});

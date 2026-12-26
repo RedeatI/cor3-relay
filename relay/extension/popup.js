@@ -1,4 +1,5 @@
 (() => {
+  globalThis.Cor3RelayMotion?.install(document);
   function observeCenterRead(pending){
     if(!pending||typeof pending.catch!=='function')return pending;
     pending.catch(error=>{
@@ -138,23 +139,28 @@
   var themeToggleBtn = document.getElementById("themeToggleBtn");
   var themeDropdown = document.getElementById("themeDropdown");
   var themeOptions = themeDropdown.querySelectorAll(".theme-option");
+  let userPickedTheme = false;
   function applyTheme(themeName) {
-    document.body.classList.forEach((cls) => {
+    for (const cls of Array.from(document.body.classList)) {
       if (cls.startsWith("theme-")) document.body.classList.remove(cls);
-    });
+    }
     if (themeName) {
       document.body.classList.add("theme-" + themeName);
     }
     themeOptions.forEach((opt) => {
       opt.classList.toggle("active", opt.dataset.theme === themeName);
+      opt.setAttribute('aria-pressed',String(opt.dataset.theme === themeName));
     });
   }
   Cor3CenterStore.get("selectedTheme", (data) => {
-    applyTheme(data.selectedTheme || "default");
+    if(!userPickedTheme)applyTheme(data.selectedTheme || "default");
   });
   function showThemes(open){
+    const changed=themeDropdown.classList.contains('open')!==open;
+    themeDropdown.inert=!open;
     themeDropdown.classList.toggle('open',open);
     themeToggleBtn.setAttribute('aria-expanded',String(open));
+    if(changed)globalThis.Cor3RelayMotion?.disclose(themeDropdown,open);
   }
   themeToggleBtn.setAttribute('aria-controls','themeDropdown');
   showThemes(false);
@@ -171,10 +177,14 @@
     opt.addEventListener("click", async (e) => {
       e.stopPropagation();
       const theme = opt.dataset.theme;
+      const previous = !opt.classList.contains('active') && globalThis.Cor3RelayMotion
+        ? getComputedStyle(document.body).getPropertyValue('--bg-primary').trim() : null;
+      userPickedTheme = true;
       applyTheme(theme);
       showThemes(false);
       themeToggleBtn.focus({preventScroll:true});
       observeCenterRead(Cor3CenterStore.set({selectedTheme:theme}));
+      if(previous)globalThis.Cor3RelayMotion.mirror(document.body,previous);
     });
   });
   document.addEventListener("click", () => {
@@ -611,7 +621,7 @@
     if (!data) return;
     const revision = ++dailyRenderRevision;
     const streak = Number.isSafeInteger(data.currentStreak) && data.currentStreak >= 0 ? String(data.currentStreak) : "--";
-    const difficulty = typeof data.difficulty === "string" ? data.difficulty : "";
+    const difficulty = typeof data.difficulty === "string" ? data.difficulty.trim() : "";
     state.dailyNextTaskTime = data.nextTaskTime ? new Date(data.nextTaskTime).getTime() : null;
     const meta = dailyClaimed.closest?.(".daily-ops-meta");
     if (meta) meta.hidden = typeof data.hasClaimedToday !== "boolean" && streak === "--" && !difficulty;
@@ -621,7 +631,10 @@
     } else setClockText(dailyClaimed, "--");
     if (dailyStreak.textContent !== streak) setClockText(dailyStreakBonus, "--");
     setClockText(dailyStreak, streak);
-    setClockText(dailyDifficulty, difficulty ? difficulty.charAt(0).toUpperCase() + difficulty.slice(1) : "--");
+    const levels = {easy: "popup.difficultyEasy", normal: "popup.difficultyNormal", medium: "popup.difficultyMedium", hard: "popup.difficultyHard"};
+    const level = difficulty.toLowerCase();
+    if (Object.hasOwn(levels, level)) setPopupMessage(dailyDifficulty, levels[level], {}, level.charAt(0).toUpperCase() + level.slice(1));
+    else setClockText(dailyDifficulty, difficulty || "--");
     updateDailyTimer();
     const rows = rewards === undefined ? (await Cor3CenterStore.get("dailyRewardsData")).dailyRewardsData : rewards;
     if (revision === dailyRenderRevision) setClockText(dailyStreakBonus, calcStreakBonus(data.currentStreak, rows));
@@ -1044,6 +1057,7 @@
     personalDroneSectionToggle.addEventListener("click", async () => {
       personalDroneSectionToggle.classList.toggle("open");
       personalDroneSectionBody.classList.toggle("open");
+      globalThis.Cor3RelayMotion?.disclose(personalDroneSectionBody, personalDroneSectionBody.classList.contains("open"));
     });
   }
   observeCenterRead(loadExpeditions());
@@ -1156,13 +1170,16 @@
       const card = document.createElement("div");
       card.className = "expedition-card";
       const statusClass = exp.status === "RUNNING" ? " running" : "";
-      const mercName = exp.mercenary ? exp.mercenary.callsign : "Unknown";
-      const insurance = exp.hasInsurance ? "Yes" : "No";
+      const mercName = exp.mercenary?.callsign || popupMessage("popup.unknown", undefined, "Unknown");
+      const insuranceKey = exp.hasInsurance === true ? "popup.yes" : exp.hasInsurance === false ? "popup.no" : "popup.unknown";
+      const phase = {RUNNING:"popup.running", COMPLETED:"popup.marketJobCompleted", FAILED:"popup.marketJobFailed", EXPIRED:"popup.expired"};
+      const phaseKey = Object.hasOwn(phase,exp.status) ? phase[exp.status] : null;
       const header = _h(
         "div",
         { className: "exp-header" },
         _h("span", { className: "exp-title" }, `\u{1F4CD} ${exp.locationName || "Unknown"} \u2014 ${exp.zoneName || "Unknown"}`),
-        _h("span", { className: "exp-status" + statusClass }, exp.status || popupMessage("popup.unknown", undefined, "UNKNOWN"))
+        _h("span", { className: "exp-status" + statusClass, ...(phaseKey ? {"data-i18n-key":phaseKey} : {}) },
+          phaseKey ? popupMessage(phaseKey,undefined,exp.status) : exp.status || popupMessage("popup.unknown", undefined, "Unknown"))
       );
       card.appendChild(header);
       const payAndOpenMsg = exp.messages && exp.messages.find((m) => m.actionType === "pay_and_open");
@@ -1221,7 +1238,7 @@
           "div",
           { className: "detail-row" },
           _h("span", { className: "label" , "data-i18n-key": "popup.insurance"}, popupMessage("popup.insurance", undefined, "Insurance:")),
-          ` ${insurance}`
+          " ",_h("span",{"data-i18n-key":insuranceKey},popupMessage(insuranceKey,undefined,"—"))
         ));
         card.appendChild(_h(
           "div",
@@ -1351,6 +1368,8 @@
     const merc = mode === "merc";
     expTabMercenaries.classList.toggle("active", merc);
     expTabDrone.classList.toggle("active", !merc);
+    expTabMercenaries.setAttribute("aria-pressed",String(merc));
+    expTabDrone.setAttribute("aria-pressed",String(!merc));
     expPanelMercenaries.classList.toggle("active", merc);
     expPanelDrone.classList.toggle("active", !merc);
   }
@@ -1362,6 +1381,7 @@
     if (h && b) h.addEventListener("click", () => {
       h.classList.toggle("open");
       b.classList.toggle("open");
+      globalThis.Cor3RelayMotion?.disclose(b, b.classList.contains("open"));
     });
   });
 
@@ -1661,6 +1681,7 @@
         const targetId = hdr.getAttribute("data-expand");
         const body = document.getElementById(targetId);
         if (body) body.classList.toggle("openExtended");
+        if (body) globalThis.Cor3RelayMotion?.disclose(body, body.classList.contains("openExtended"));
       });
     });
   }
@@ -1700,12 +1721,14 @@
     droneExpActiveToggle.addEventListener("click", () => {
       droneExpActiveToggle.classList.toggle("open");
       droneExpActiveBody.classList.toggle("open");
+      globalThis.Cor3RelayMotion?.disclose(droneExpActiveBody, droneExpActiveBody.classList.contains("open"));
     });
   }
   if (droneArchivedToggle && droneArchivedSectionBody) {
     droneArchivedToggle.addEventListener("click", () => {
       droneArchivedToggle.classList.toggle("open");
       droneArchivedSectionBody.classList.toggle("open");
+      globalThis.Cor3RelayMotion?.disclose(droneArchivedSectionBody, droneArchivedSectionBody.classList.contains("open"));
       if (droneArchivedSectionBody.classList.contains("open") && !_droneArchivedLoaded) requestDroneArchived();
     });
   }
@@ -2496,7 +2519,11 @@
       if (key) openSections[key] = true;
     });
     const currentWasOpen = container.querySelector(".market-job-current")?.open === true;
-    const historyWasOpen = container.querySelector(".market-job-history")?.open === true;
+    const previousHistory = container.querySelector(".market-job-history");
+    const historyWasOpen = previousHistory?.open === true;
+    const previousRows = historyWasOpen ? previousHistory.querySelectorAll?.("tbody tr")?.length || 0 : 0;
+    const focused = document.activeElement;
+    const restoreMore = historyWasOpen && focused?.classList?.contains("market-job-more") && previousHistory.contains(focused);
     _clearEl(container);
     if (!data || !data.market) {
       container.replaceChildren(_noData(["popup.noMarketDataAvailable", "No market data available."], ["popup.makeSureYouHaveTheCor3GgTab", "Make sure you have the cor3.gg tab open."]));
@@ -2540,8 +2567,12 @@
       }
       const INFO_BTN_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><g clip-path="url(#mi2)"><path d="M3.759 1.2H12.243c.703 0 1.3.246 1.81.75.502.503.748 1.095.748 1.797v8.495c0 .71-.246 1.305-.748 1.807-.51.505-1.107.751-1.81.751H3.76c-.71 0-1.306-.246-1.809-.749-.502-.502-.749-1.097-.749-1.808V3.747c0-.703.246-1.295.75-1.798.502-.503 1.098-.75 1.808-.75z" stroke="currentColor" stroke-width="0.8"/><path d="M6.994 3.837h2.002v1.992H6.994V3.837zM6.994 7.124h2.002v5.049H6.994V7.124z" fill="currentColor"/></g><defs><clipPath id="mi2"><rect width="16" height="16" fill="currentColor"/></clipPath></defs></svg>';
       var lotMap = [];
+      const categories = {HARDWARE: "popup.categoryHardware", SOFTWARE: "popup.categorySoftware",
+        ACCESS: "popup.categoryAccess", OTHER: "popup.categoryOther"};
       for (const [cat, items] of Object.entries(groups)) {
-        html += `<div class="market-category-title">${_escapeMarkupValue(cat.charAt(0) + cat.slice(1).toLowerCase())}</div>`;
+        const code = cat.toUpperCase();
+        const key = Object.hasOwn(categories, code) ? ` data-i18n-key="${categories[code]}"` : "";
+        html += `<div class="market-category-title"${key}>${_escapeMarkupValue(key ? code.charAt(0) + code.slice(1).toLowerCase() : cat)}</div>`;
         for (const lot of items) {
           const det = lot.details || {};
           const isAccess = cat === "ACCESS";
@@ -2569,7 +2600,7 @@
           html += `<div class="market-item-info">`;
           html += `<div class="market-item-header">`;
           html += `<div class="market-item-name">${_escapeMarkupValue(itemName)}${boughtTag}${unavailTag}</div>`;
-          html += `<button class="market-item-info-btn" data-lot-idx="${_escapeMarkupValue(lotIdx)}">${INFO_BTN_SVG} INFO</button>`;
+          html += `<button type="button" class="market-item-info-btn" data-lot-idx="${_escapeMarkupValue(lotIdx)}">${INFO_BTN_SVG} <span data-i18n-key="popup.view">View</span></button>`;
           html += `</div>`;
           html += `<div class="market-item-price">\u{1F4B0} ${_escapeMarkupValue(lot.price ? lot.price.toLocaleString(popupLocaleTag()) : "--")}</div>`;
           const uid = idPrefix + "_mitem_" + lot.id;
@@ -2626,7 +2657,7 @@
       html += "<div class=\"no-decisions\" data-i18n-key=\"popup.noItemsInMarket\">No items in market.</div>";
     }
     html += `</div>`;
-    html += `<details class="market-job-current"${currentWasOpen ? " open" : ""}>
+    html += `<details class="market-job-current"${currentWasOpen ? " open data-relay-restored" : ""}>
       <summary><span data-i18n-key="popup.marketJobsCurrent">Current jobs</span> (${currentJobs.length})</summary>`;
     if (currentJobs.length > 0) html += marketJobTable(currentJobs);
     else if (Array.isArray(md.jobs) || Array.isArray(md.recentJobs)) {
@@ -2636,7 +2667,7 @@
     }
     html += `</details>`;
     if (jobHistory.length > 0) {
-      html += `<details class="market-job-history"${historyWasOpen ? " open" : ""}>
+      html += `<details class="market-job-history"${historyWasOpen ? " open data-relay-restored" : ""}>
         <summary><span data-i18n-key="popup.marketJobsHistory">Job history</span> (${jobHistory.length})</summary>
         <div class="market-job-history-rows"></div>
         <button type="button" class="market-job-more" data-i18n-key="popup.marketJobsShowMore" hidden>Show more</button>
@@ -2650,7 +2681,7 @@
       let shown = 0;
       const showNext = () => {
         if (shown >= jobHistory.length) return;
-        shown = Math.min(shown + 15, jobHistory.length);
+        shown = Math.min(shown ? shown + 15 : Math.max(15, previousRows), jobHistory.length);
         _setTrustedMarkup(list, marketJobTable(jobHistory.slice(0, shown)));
         more.hidden = shown === jobHistory.length;
         if (more.hidden && document.activeElement === more) history.querySelector("summary").focus();
@@ -2658,6 +2689,7 @@
       history.addEventListener("toggle", () => { if (history.open && !shown) showNext(); });
       more.addEventListener("click", showNext);
       if (history.open) showNext();
+      if (restoreMore) (more.hidden ? history.querySelector("summary") : more).focus({ preventScroll: true });
     }
     container.querySelectorAll(".expandable-header").forEach((hdr) => {
       var key = hdr.getAttribute("data-expand") || hdr.id;
@@ -2667,11 +2699,24 @@
         var body = container.querySelector("#" + CSS.escape(bodyId));
         if (body) body.classList.add("open");
       }
+      const targetId = hdr.getAttribute("data-expand") || hdr.id.replace("Toggle", "Body");
+      hdr.tabIndex = 0;
+      hdr.setAttribute("role", "button");
+      hdr.setAttribute("aria-controls", targetId);
+      hdr.setAttribute("aria-expanded", String(hdr.classList.contains("open")));
+      hdr.addEventListener("keydown", event => {
+        if (event.target !== hdr || !["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        if (!event.repeat) hdr.click();
+      });
       hdr.addEventListener("click", () => {
-        hdr.classList.toggle("open");
-        const targetId = hdr.getAttribute("data-expand") || hdr.id.replace("Toggle", "Body");
+        const open = hdr.classList.toggle("open");
+        hdr.setAttribute("aria-expanded", String(open));
         const body2 = container.querySelector("#" + CSS.escape(targetId));
-        if (body2) body2.classList.toggle("open");
+        if (body2) {
+          body2.classList.toggle("open", open);
+          globalThis.Cor3RelayMotion?.disclose(body2, open);
+        }
       });
     });
     if (lotMap && lotMap.length > 0) {
@@ -2967,6 +3012,7 @@
       const wasOpen = body.classList.contains("open");
       toggle.classList.toggle("open");
       body.classList.toggle("open");
+      globalThis.Cor3RelayMotion?.disclose(body, body.classList.contains("open"));
       if (!wasOpen && container?.querySelector("[data-market-cache-missing]")) {
         onExpand();
       }
@@ -3174,7 +3220,10 @@
       if (entries.length === 0) {
         dailyHackLogEl.style.display = "none";
         dailyHackLogEl.textContent = "";
-        if (dailyHackDiagDetails) dailyHackDiagDetails.style.display = "none";
+        if (dailyHackDiagDetails) {
+          dailyHackDiagDetails.open = false;
+          dailyHackDiagDetails.style.display = "none";
+        }
         if (dailyHackDiagActions) dailyHackDiagActions.style.display = "none";
         return;
       }
@@ -3418,6 +3467,7 @@
       };
       togglesShowMoreBtn.addEventListener("click", () => {
         togglesBody.style.display = togglesBody.style.display === "none" ? "" : "none";
+        globalThis.Cor3RelayMotion?.disclose(togglesBody,togglesBody.style.display!=="none");
         update();
       });
       update();
@@ -3556,6 +3606,7 @@
   inventorySectionToggle.addEventListener("click", () => {
     inventorySectionToggle.classList.toggle("open");
     const open = inventorySectionBody.classList.toggle("open");
+    globalThis.Cor3RelayMotion?.disclose(inventorySectionBody, inventorySectionBody.classList.contains("open"));
     if (open && !document.hidden) specialistClock?.(Date.now());
   });
   refreshInventoryBtn.addEventListener("click", () => requestAndLoadInventory());
@@ -4268,14 +4319,17 @@
   loadoutHwToggle.addEventListener("click", () => {
     loadoutHwToggle.classList.toggle("open");
     loadoutHwBody.classList.toggle("open");
+    globalThis.Cor3RelayMotion?.disclose(loadoutHwBody, loadoutHwBody.classList.contains("open"));
   });
   loadoutOverviewToggle.addEventListener("click", () => {
     loadoutOverviewToggle.classList.toggle("open");
     loadoutOverviewBody.classList.toggle("open");
+    globalThis.Cor3RelayMotion?.disclose(loadoutOverviewBody, loadoutOverviewBody.classList.contains("open"));
   });
   loadoutSwToggle.addEventListener("click", () => {
     loadoutSwToggle.classList.toggle("open");
     loadoutSwBody.classList.toggle("open");
+    globalThis.Cor3RelayMotion?.disclose(loadoutSwBody, loadoutSwBody.classList.contains("open"));
   });
   const LOADOUT_SPEC_MAP = {
     cpuFrequency: ["popup.cpuFrequency", "CPU frequency"],
@@ -4399,6 +4453,15 @@
       loadoutHwContainer.replaceChildren(_noData(["popup.noHardwareData", "No hardware data"]));
       return;
     }
+    // A background refresh can arrive while the user is filtering replacements.
+    // Carry only view state, and only for the same equipped part.
+    const expanded = new Map();
+    for (const list of loadoutHwContainer.querySelectorAll(".loadout-hw-replace-list.open")) {
+      const input = list.querySelector(".loadout-hw-replace-search");
+      if (!input || !list.dataset.part) continue;
+      expanded.set(list.dataset.cat, {part: list.dataset.part, value: input.value,
+        selection: input === document.activeElement ? [input.selectionStart, input.selectionEnd, input.selectionDirection] : null});
+    }
     const hw = data.equippedHardware;
     const avail = data.ownedHardware || [];
     const cats = ["cpu", "gpu", "ram", "psu"];
@@ -4416,11 +4479,11 @@
       html += '<div class="loadout-hw-stats">' + hwSpecRows(item.specs || {}, item.itemVulnerability) + "</div>";
       html += "</div>";
       html += '<div class="loadout-hw-right">';
-      html += '<button class="loadout-hw-change-btn" data-cat="' + cat + '">' + LOADOUT_CHANGE_SVG + "CHANGE</button>";
-      html += '<button class="loadout-hw-info-btn" data-hw-cat="' + cat + '">' + LOADOUT_INFO_SVG + "INFO</button>";
+      html += '<button type="button" aria-expanded="false" class="loadout-hw-change-btn" data-cat="' + cat + '">' + LOADOUT_CHANGE_SVG + '<span data-i18n-key="popup.changeHardware">Change</span></button>';
+      html += '<button type="button" class="loadout-hw-info-btn" data-hw-cat="' + cat + '">' + LOADOUT_INFO_SVG + '<span data-i18n-key="popup.view">View</span></button>';
       html += "</div>";
       html += "</div>";
-      html += '<div class="loadout-hw-replace-list" data-cat="' + cat + '">';
+      html += '<div class="loadout-hw-replace-list" data-cat="' + cat + '" data-part="' + _escapeMarkupValue(item.id ?? "") + '">';
       html += '<input type="text" class="loadout-hw-replace-search" placeholder="Search..." data-i18n-placeholder-key="popup.search2" data-cat="' + cat + '">';
       html += '<div class="replace-items-wrap" data-cat="' + cat + '">';
       replacements.forEach((r) => {
@@ -4433,8 +4496,8 @@
         html += '<div class="replace-stats">' + hwSpecRowsSmall(r.specs || {}, r.itemVulnerability, "replace-stat-row") + "</div>";
         html += "</div>";
         html += '<div class="replace-right">';
-        html += '<button class="replace-btn" data-id="' + _escapeMarkupValue(r.id) + '">' + LOADOUT_CHANGE_SVG + "CHANGE</button>";
-        html += '<button class="replace-info-btn" data-hw-id="' + _escapeMarkupValue(r.id) + '">' + LOADOUT_INFO_SVG + '<span style="margin-top: 1px;">INFO</span></button>';
+        html += '<button type="button" class="replace-btn" data-id="' + _escapeMarkupValue(r.id) + '">' + LOADOUT_CHANGE_SVG + '<span data-i18n-key="popup.equipHardware">Equip</span></button>';
+        html += '<button class="replace-info-btn" data-hw-id="' + _escapeMarkupValue(r.id) + '">' + LOADOUT_INFO_SVG + '<span data-i18n-key="popup.view">View</span></button>';
         html += "</div>";
         html += "</div>";
       });
@@ -4451,19 +4514,32 @@
         e.stopPropagation();
         const cat = btn.dataset.cat;
         const list = loadoutHwContainer.querySelector('.loadout-hw-replace-list[data-cat="' + cat + '"]');
-        if (list) list.classList.toggle("open");
+        if (list) btn.setAttribute("aria-expanded",String(list.classList.toggle("open")));
+        if (list) globalThis.Cor3RelayMotion?.disclose(list,list.classList.contains("open"));
       });
     });
     loadoutHwContainer.querySelectorAll(".loadout-hw-replace-search").forEach((input) => {
-      input.addEventListener("input", () => {
-        const cat = input.dataset.cat;
+      const cat = input.dataset.cat;
+      const filter = () => {
         const val = input.value.toLowerCase().trim();
         const wrap = loadoutHwContainer.querySelector('.replace-items-wrap[data-cat="' + cat + '"]');
         if (!wrap) return;
         wrap.querySelectorAll(".loadout-hw-replace-item").forEach((item) => {
           item.style.display = !val || item.dataset.searchName.includes(val) ? "" : "none";
         });
-      });
+      };
+      input.addEventListener("input", filter);
+      const saved = expanded.get(cat);
+      const list = input.closest(".loadout-hw-replace-list");
+      if (!saved || saved.part !== list.dataset.part) return;
+      list.classList.add("open");
+      loadoutHwContainer.querySelector('.loadout-hw-change-btn[data-cat="' + cat + '"]').setAttribute("aria-expanded", "true");
+      input.value = saved.value;
+      if (saved.value) filter();
+      if (saved.selection) {
+        input.focus({preventScroll: true});
+        input.setSelectionRange(...saved.selection);
+      }
     });
     loadoutHwContainer.querySelectorAll(".replace-btn").forEach((btn) => {
       btn.addEventListener("click", async (e) => {
@@ -4575,6 +4651,8 @@
       loadoutSwContainer.replaceChildren(_noData(["popup.noSoftwareData", "No software data"]));
       return;
     }
+    const expanded = new Set(Array.from(loadoutSwContainer.querySelectorAll(".loadout-sw-details.open"),
+      node => node.dataset.detailsId).filter(Boolean));
     const equipped = data.equippedSoftware || [];
     const available = data.ownedSoftware || [];
     const softwarePower = data.resources && data.resources.softwarePower || [];
@@ -4632,7 +4710,7 @@
       });
       html += '<div class="loadout-sw-func">';
       html += '<div class="func-left">' + funcLines.join(" ") + "</div>";
-      html += '<button class="loadout-sw-info-btn" data-sw-id="' + _escapeMarkupValue(sw.id) + '">' + LOADOUT_INFO_SVG + ' <span style="margin-top: 1px;">INFO</span></button>';
+      html += '<button class="loadout-sw-info-btn" data-sw-id="' + _escapeMarkupValue(sw.id) + '">' + LOADOUT_INFO_SVG + ' <span data-i18n-key="popup.view">View</span></button>';
       html += "</div>";
       html += '<div class="loadout-sw-details" data-details-id="' + _escapeMarkupValue(sw.id) + '">';
       html += "<div class=\"loadout-sw-details-header\" data-i18n-key=\"popup.basicRequired\">Basic Required</div>";
@@ -4803,9 +4881,14 @@
       });
     });
     loadoutSwContainer.querySelectorAll(".loadout-sw-info-btn").forEach((btn) => {
+      const details = btn.closest(".loadout-sw-card")?.querySelector(".loadout-sw-details");
+      if (!details) return;
+      const open = expanded.has(btn.dataset.swId);
+      btn.setAttribute("aria-expanded", String(open));
+      details.classList.toggle("open", open);
       btn.addEventListener("click", () => {
-        const details = btn.closest(".loadout-sw-card")?.querySelector(".loadout-sw-details");
-        if (details) details.classList.toggle("open");
+        btn.setAttribute("aria-expanded", String(details.classList.toggle("open")));
+        globalThis.Cor3RelayMotion?.disclose(details, details.classList.contains("open"));
       });
     });
   }
@@ -5013,6 +5096,7 @@
   archivedExpSectionToggle.addEventListener("click", () => {
     archivedExpSectionToggle.classList.toggle("open");
     archivedExpSectionBody.classList.toggle("open");
+    globalThis.Cor3RelayMotion?.disclose(archivedExpSectionBody, archivedExpSectionBody.classList.contains("open"));
   });
   function requestArchivedExpeditions() {
     return requestCachedRefresh(archivedExpContainer, "archivedExpeditionsUpdatedAt",
@@ -5091,6 +5175,7 @@
         const loot = _h("div", { className: "expandable-body" });
         lootButton.addEventListener("click", () => {
           const open = loot.classList.toggle("openExtended");
+          globalThis.Cor3RelayMotion?.disclose(loot, loot.classList.contains("openExtended"));
           lootButton.setAttribute("aria-expanded", String(open));
           lootButton.classList.toggle("open", open);
         });
@@ -7308,7 +7393,7 @@
   function checkAutoRefreshFromPopup() {
   }
   var { marketContainer: marketContainer2, darkMarketContainer: darkMarketContainer2, soyuzMarketContainer: soyuzMarketContainer2, usolMarketContainer: usolMarketContainer2 } = getMarketContainers();
-  function updatePopupCountdowns() {
+  function updatePopupCountdowns(includeCollapsed = false) {
     if (document.hidden) return;
     const now = Date.now();
     const readings = new Map();
@@ -7316,7 +7401,7 @@
       if (!readings.has(deadline)) readings.set(deadline, formatTimeRemaining(deadline, now));
       return readings.get(deadline);
     };
-    const visible = element => element && !element.closest(".expandable-body:not(.open)");
+    const visible = element => element && (includeCollapsed || !element.closest(".expandable-body:not(.open,.openExtended)"));
     const setReset = (element, deadline) => {
       if (!visible(element) || !deadline) return;
       const countdown = remaining(deadline);
@@ -7345,6 +7430,8 @@
     updatePopupCountdowns();
     checkAutoRefreshFromPopup();
   }, 1e3);
+  // Reformat both the sentence and its localized duration before the next paint.
+  onLangChange(() => updatePopupCountdowns(true));
   setInterval(() => {
     if (!document.hidden) refreshAllTimestamps();
   }, 3e4);
@@ -7354,7 +7441,7 @@
       renderExpeditionWarning();
       return;
     }
-    updatePopupCountdowns();
+    updatePopupCountdowns(true);
     refreshAllTimestamps();
     observeCenterRead(loadExpeditionWarning());
   });

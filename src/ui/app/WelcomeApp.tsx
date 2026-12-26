@@ -103,23 +103,13 @@ export function WelcomeApp({ portal }: WelcomeAppProps) {
 
     return (
         <LanguageProvider language={language}>
-        <main class="v2-shell v2-welcome">
-            <BrandHeader>
-                <span class={`v2-status v2-status-${ping === 'ok' ? 'ok' : ping === 'error' ? 'error' : ''}`} title={t(language, 'status.pingHint')}>
-                    {ping === 'ok' ? t(language, 'status.ok') : ping === 'error' ? t(language, 'status.offline') : '…'}
-                </span>
-                <span class={`v2-status ${auth?.authenticated ? 'v2-status-ok' : 'v2-status-bad'}`} title={t(language, 'status.authHint')}>
-                    {auth?.authenticated ? t(language, 'status.auth') : t(language, 'status.needsRefresh')}
-                </span>
-                <span class={`v2-status ${hasEndpoint ? 'v2-status-ok' : 'v2-status-muted'}`} title={t(language, 'status.endpointHint')}>
-                    {hasEndpoint ? t(language, 'status.endpoint') : t(language, 'status.noEndpoint')}
-                </span>
-            </BrandHeader>
+        <main class="v2-shell v2-welcome" lang={language}>
+            <BrandHeader language={language} ping={ping} connected={Boolean(auth?.authenticated)} hasEndpoint={hasEndpoint} />
 
-            <section class="v2-card">
+            <section class="v2-card v2-welcome-entry">
                 <h2>{t(language, 'welcome.title')}</h2>
                 <p class="v2-muted">{t(language, 'welcome.description')}</p>
-                {message ? <p class="v2-text-warn">{message}</p> : null}
+                {message ? <p class="v2-text-warn" role="alert">{message}</p> : null}
                 <div class="v2-actions">
                     <button type="button" class="v2-primary" onClick={() => void openSidePanel()}>
                         {t(language, 'welcome.open')}

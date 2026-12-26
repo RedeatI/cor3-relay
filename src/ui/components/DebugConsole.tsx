@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useT } from '../i18n-context.js';
+import { Fold } from './Fold.js';
 
 export interface DebugLogLine {
     readonly at: number;
@@ -123,9 +124,9 @@ export function DebugConsole({
                 aria-expanded={open}
                 onClick={() => setOpen((value) => !value)}
             >
-                <span>{open ? '▼' : '▶'} {resolvedTitle}</span>
+                <span>{resolvedTitle}</span>
             </button>
-            {open ? body : null}
+            <Fold open={open}>{body}</Fold>
         </section>
     );
 }

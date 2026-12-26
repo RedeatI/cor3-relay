@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useT } from '../i18n-context.js';
+import { Fold } from './Fold.js';
 
 export interface AutomationCardProps {
     readonly title: string;
@@ -104,12 +105,12 @@ export function AutomationCard({
                             setConfirmingDisable(false);
                         }}
                     >
-                        <span>{open ? '▲' : '▼'}</span>
+                        <span aria-hidden="true" />
                     </button>
                 ) : null}
             </header>
 
-            {available && open ? (
+            <Fold open={available && open}>
                 <div class="v2-automation-body">
                     {children}
                     {onDisable && !persistentSwitch ? (
@@ -134,7 +135,7 @@ export function AutomationCard({
                         </div>
                     ) : null}
                 </div>
-            ) : null}
+            </Fold>
         </section>
     );
 }

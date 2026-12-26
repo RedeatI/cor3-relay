@@ -38,18 +38,11 @@ export function AppShell({
         ['settings', t(language, 'nav.settings')],
         ...(developerMode ? [['developer', t(language, 'nav.developer')] as const] : []),
     ];
+    const slot = Math.max(0, pages.findIndex(([page]) => activePage === page));
+    const columns = Math.ceil(pages.length / 2);
     return (
-        <main class={`v2-shell${windowMode ? ' v2-window-shell' : ''}`}>
-            <BrandHeader>
-                <span class={`v2-status v2-status-${ping === 'ok' ? 'ok' : ping === 'error' ? 'error' : ''}`} title={t(language, 'status.pingHint')}>
-                    {ping === 'ok' ? t(language, 'status.ok') : ping === 'error' ? t(language, 'status.offline') : '…'}
-                </span>
-                <span class={`v2-status ${authenticated ? 'v2-status-ok' : 'v2-status-bad'}`} title={t(language, 'status.authHint')}>
-                    {authenticated ? t(language, 'status.auth') : t(language, 'status.needsRefresh')}
-                </span>
-                <span class={`v2-status ${hasEndpoint ? 'v2-status-ok' : 'v2-status-muted'}`} title={t(language, 'status.endpointHint')}>
-                    {hasEndpoint ? t(language, 'status.endpoint') : t(language, 'status.noEndpoint')}
-                </span>
+        <main class={`v2-shell${windowMode ? ' v2-window-shell' : ''}`} lang={language}>
+            <BrandHeader language={language} ping={ping} connected={authenticated} hasEndpoint={hasEndpoint}>
                 {onOpenWindow ? (
                     <button
                         type="button"
@@ -63,9 +56,15 @@ export function AppShell({
                 ) : null}
             </BrandHeader>
 
-            <nav class="v2-top-nav">
+            <nav class="v2-top-nav" style={{
+                '--count': String(pages.length),
+                '--slot': String(slot),
+                '--compact-count': String(columns),
+                '--compact-slot': String(slot % columns),
+                '--compact-row': String(Math.floor(slot / columns)),
+            }}>
                 {pages.map(([page, label]) => (
-                    <button key={page} type="button" class={activePage === page ? 'active' : ''} onClick={() => onPageChange(page)}>{label}</button>
+                    <button key={page} type="button" aria-current={activePage === page ? 'page' : undefined} class={activePage === page ? 'active' : ''} onClick={() => onPageChange(page)}>{label}</button>
                 ))}
             </nav>
 

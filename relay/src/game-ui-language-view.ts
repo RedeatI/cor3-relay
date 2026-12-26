@@ -154,6 +154,7 @@ export function followGameLanguageInExtension(
     api: GameLanguageExtensionApi,
     location: Pick<Location, 'pathname' | 'search'>,
     publish: (language: Language) => void,
+    onFirstRead?: () => void,
 ): { refresh(): void; dispose(): void } {
     const isPopup = location.pathname === '/popup.html';
     const isDevtools = location.pathname === '/devtools-panel.html';
@@ -235,9 +236,14 @@ export function followGameLanguageInExtension(
                 retryTimer = undefined;
                 if (!disposed && issued === revision) void update(issued, false);
             }, popupReadyRetryMs);
+            return;
         } else if (!isPopup || tabId === undefined) {
             report(localeRegistry.defaultId);
         }
+        // The initial English value is a fallback. Only a current read settles first paint.
+        const notify = onFirstRead;
+        onFirstRead = undefined;
+        notify?.();
     }
 
     function refresh() {

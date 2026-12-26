@@ -319,7 +319,7 @@ const ZH: Dictionary = {
 
     'links.title': '相关链接',
     'links.description': '官方与社区资源。',
-    'links.arg': 'COR3 网页 ARG 解密',
+    'links.arg': 'COR3 网页游戏',
     'links.site': 'Fragmentary Order 官网',
     'links.discord': '官方 Discord 社区',
     'links.x': '官方 X · Fragmentary Order',

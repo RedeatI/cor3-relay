@@ -2,6 +2,7 @@ import type { ActivityState, OverviewState } from '../../application/popup/porta
 import type { GameReadiness } from '../../application/game/readiness.js';
 import { isGameReady } from '../../application/game/readiness.js';
 import { formatRemaining } from '../format.js';
+import { Fold } from './Fold.js';
 import { useT, type TranslateSource } from '../i18n-context.js';
 import {
     automationTone,
@@ -143,7 +144,7 @@ export function ExtensionStatusCard({
                     title={expanded ? tr('Hide details') : tr('Show details')}
                     onClick={onToggleExpanded}
                 >
-                    <span>{expanded ? '▲' : '▼'}</span>
+                    <span aria-hidden="true" />
                 </button>
             </div>
             <div class="v2-activity-head">
@@ -165,8 +166,8 @@ export function ExtensionStatusCard({
                 </div>
             ) : null}
 
-            {expanded ? (
-                overview ? (
+            <Fold open={expanded}>
+                {overview ? (
                     <div class="v2-extension-status-details">
                         <div class="v2-status-grid">
                             <div class="v2-status-row">
@@ -228,8 +229,8 @@ export function ExtensionStatusCard({
                     </div>
                 ) : (
                     <p class="v2-muted">{tr('Status data is not loaded yet.')}</p>
-                )
-            ) : null}
+                )}
+            </Fold>
         </section>
     );
 }

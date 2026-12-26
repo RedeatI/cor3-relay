@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { Appearance } from './appearance.js';
 import { WelcomeApp } from '../../ui/app/WelcomeApp.js';
 import { BridgeClient } from '../../infrastructure/bridge/bridge-client.js';
 import { ChromeRuntimeBridgeTransport } from '../../infrastructure/bridge/chrome-runtime-transport.js';
@@ -11,4 +12,4 @@ const transport = new ChromeRuntimeBridgeTransport('background');
 const client = new BridgeClient(transport, 'popup', 'background');
 const portal = new ChromePopupPortal(client);
 
-render(<WelcomeApp portal={portal} />, root);
+render(<Appearance><WelcomeApp portal={portal} /></Appearance>, root);

@@ -1504,7 +1504,7 @@
             background: var(--btn-small-hover) !important;
         }
         .header-icon-btn.spinning {
-            animation: spin 1s linear infinite;
+            animation: spin .9s linear 2;
         }
         @keyframes spin {
             from { transform: rotate(0deg); }
@@ -3041,13 +3041,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
     #centerVersion { white-space: normal; }
     .daily-ops-panel { padding: 8px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-    @keyframes relay-popup-reveal {
-        from { opacity: .7; transform: translateY(3px) }
-        to { opacity: 1; transform: none }
-    }
-    .theme-dropdown.open, #togglesBody, #runtimeStatus[open] > pre { animation: relay-popup-reveal 145ms ease-out }
-}
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
 }
@@ -3140,7 +3133,12 @@ html { scroll-padding-top: 64px; scrollbar-color:var(--border) var(--bg-primary)
 #mainView .toggles-section {border-top:0;padding-top:4px}
 #mainView .toggle-label {font-size:13px}
 #mainView #togglesShowMoreBtn {min-height:33px;border-radius:9px;font-size:13px}
-@media(max-width:360px){#inventorySectionBody .inv-batch-tools{grid-template-columns:auto minmax(0,1fr)}}
+@media(max-width:445px){
+ #inventorySectionBody .inv-batch-tools {grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 9px}
+ #inventorySectionBody .inv-batch-tools label {grid-row:1;font-size:12px;color:var(--text-secondary)}
+ #inventorySectionBody #invBatchCount {grid-column:1;min-width:0;overflow-wrap:anywhere}
+ #inventorySectionBody #invBatchSellBtn {grid-column:2;min-width:0;white-space:normal}
+}
 
 #inventoryContainer .sell-btn {min-height:30px;font-size:12px;border-radius:8px}
 #inventoryContainer .inv-info-btn {min-width:30px;min-height:30px}
@@ -3188,6 +3186,29 @@ html { scroll-padding-top: 64px; scrollbar-color:var(--border) var(--bg-primary)
 #mainView .daily-ops-header {flex-wrap:wrap;gap:8px}
 #mainView .daily-ops-panel {padding:10px 12px}
 #mainView .daily-ops-actions {align-items:center}
+#dailyHackDiagDetails {min-width:0}
+#dailyHackDiagDetails > summary {font-size:12px;line-height:1.5;padding-block:5px;cursor:pointer;color:var(--text-secondary);overflow-wrap:anywhere}
+#dailyHackDiagDetails > summary:hover {color:var(--accent-cyan)}
+#dailyHackLog {
+    box-sizing:border-box;max-height:180px;overflow:auto;overscroll-behavior:contain;
+    margin-top:6px;padding:8px;border-radius:8px;border:1px solid var(--border);
+    background:var(--bg-card);color:var(--text-secondary);white-space:pre-wrap;
+    overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace
+}
+#dailyHackDiagActions {gap:6px;flex-wrap:wrap;margin-top:6px}
+#dailyHackDiagActions .refresh-btn-small {font-size:12px;width:auto;padding:4px 8px}
+/* A late diagnostic record should not push the rest of the dashboard down. */
+@supports selector(details::details-content) {
+    #mainView .daily-ops-actions {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;row-gap:0}
+    #dailyHackDiagDetails {display:contents}
+    #dailyHackDiagDetails > summary {grid-area:1 / 1}
+    #dailyHackDiagDetails::details-content {grid-area:2 / 1 / 3 / -1;min-width:0}
+    #dailyLastUpdated {grid-area:1 / 2;min-width:0;text-align:end;overflow-wrap:anywhere}
+    #refreshDailyBtn {grid-area:1 / 3}
+    #pinDailyBtn {grid-area:1 / 4}
+}
+#mainView .auto-choose-row {min-height:28px}
+#mainView .auto-choose-row > span {min-width:0;font-size:12px!important;line-height:1.45}
 #mainView #dailyHackStatus {font:600 13px/1.5 system-ui,sans-serif}
 #mainView .market-rank {display:flex;flex-wrap:wrap;gap:3px 9px;align-items:center;margin:3px 0;font-size:12px;font-variant-numeric:tabular-nums}
 .market-rank-locked {color:var(--accent-orange)}
@@ -3228,3 +3249,199 @@ html { scroll-padding-top: 64px; scrollbar-color:var(--border) var(--bg-primary)
 
 .relay-cost {color:var(--accent-orange);line-height:1.45;font-size:12px;overflow-wrap:anywhere}
 #cleanupNotice {position:sticky;top:52px;background:var(--bg-card);z-index:3;border-left:2px solid var(--accent-orange);padding:6px 8px;margin:3px 0 6px}
+
+/* Relay surfaces: keep the live indicators distinct from settings and navigation. */
+body {
+ --relay-ice: color-mix(in srgb,var(--accent-cyan) 74%,var(--text));
+ --relay-quiet: color-mix(in srgb,var(--text-secondary) 90%,var(--text));
+ --relay-success: color-mix(in srgb,var(--accent-green) 70%,var(--text));
+ --relay-edge: color-mix(in srgb,var(--border) 78%,var(--accent-cyan));
+ --relay-panel: color-mix(in srgb,var(--bg-card) 86%,var(--bg-primary));
+ --relay-wash: color-mix(in srgb,var(--accent-cyan) 8%,transparent);
+}
+#mainView .header-row {
+ position:relative; margin-bottom:6px; padding:10px 11px 9px;
+ background:radial-gradient(ellipse at 0 0,var(--relay-wash),transparent 72%),
+   linear-gradient(120deg,var(--relay-panel),var(--bg-primary));
+ border:1px solid var(--border);border-radius:15px 15px 9px 9px;
+ box-shadow:inset 0 1px var(--relay-wash),0 3px 0 -1px var(--bg-primary),0 4px 0 -1px var(--border)
+}
+#mainView #centerVersion {font-size:13px;letter-spacing:-.012em;line-height:1.35}
+/* Keep the brand in place while the first localized labels and navigation are built.
+   The layout still participates in sizing a browser popup during this brief first paint. */
+html:is(:not([lang]),[data-awaiting-locale]) #mainView > :not(.header-row),
+html:is(:not([lang]),[data-awaiting-locale]) #mainView .header-row > :not(.popup-brand) {
+ visibility:hidden;
+ animation:none;
+}
+html:is(:not([lang]),[data-awaiting-locale]) #mainView .header-row::before {
+ content:"";position:absolute;pointer-events:none;inset:auto 12px 14px;
+ height:7px;border-radius:6px;background:linear-gradient(90deg,var(--relay-edge),var(--relay-wash) 46%,transparent 46%)
+}
+#mainView .popup-connection {position:relative; margin-top:1px; padding-top:8px}
+#centerConnectionStatus {display:flex;align-items:baseline;gap:8px;line-height:1.5}
+#centerConnectionStatus::before {
+ content:"";width:6px;height:6px;flex:none;align-self:center;border-radius:50%;
+ background:var(--link-color,var(--text-muted)); box-shadow:0 0 0 3px color-mix(in srgb,var(--link-color,var(--text-muted)) 14%,transparent)
+}
+.popup-connection[data-connection="ready"] {--link-color:var(--relay-success)}
+.popup-connection[data-connection="attention"] {--link-color:var(--accent-orange)}
+.popup-connection .relay-sparks {inset:16px auto auto 2px!important}
+#mainView .popup-connection p {margin-block:0;font-size:12px;color:var(--relay-quiet)}
+#mainView .popup-connection #centerAccountWarning {color:var(--accent-orange);padding-block:4px}
+#mainView .popup-connection > details[open] {width:100%}
+#mainView .popup-connection > details[open] p {padding:8px;border-radius:8px;background:var(--bg-option)}
+#mainView .relay-jump {gap:3px;margin-block:0 10px;padding-block:6px;box-shadow:0 6px 6px -5px #0004}
+#mainView .relay-jump button {border-radius:10px;min-height:40px;color:var(--relay-quiet);line-height:1.35}
+#mainView .relay-jump button[aria-current] {
+ color:var(--relay-ice);background:linear-gradient(155deg,var(--btn-bg),var(--bg-option));
+ box-shadow:inset 0 -2px var(--relay-ice),inset 0 1px var(--relay-wash)
+}
+#mainView .relay-jump button[aria-current] svg {stroke-width:2}
+#mainView .relay-jump button:not([aria-current]):hover {background:var(--bg-card);color:var(--text)}
+#mainView button:focus-visible, #mainView summary:focus-visible {outline-offset:-2px}
+#mainView .auto-jobs-tabs {
+ border:1px solid var(--border);border-radius:11px;
+ background:var(--bg-primary);padding:3px;gap:3px;margin-block:8px
+}
+#mainView .auto-jobs-tabs .auto-jobs-tab {
+ margin:0;min-width:0;background:transparent;color:var(--relay-quiet);
+ padding:6px 5px;border-radius:8px;border:0;font:600 12px/1.45 system-ui,sans-serif;overflow-wrap:anywhere
+}
+#mainView .auto-jobs-tabs .auto-jobs-tab:hover {background:var(--bg-option);color:var(--text)}
+#mainView .auto-jobs-tabs .auto-jobs-tab.active {
+ color:var(--relay-ice);background:var(--btn-bg);box-shadow:inset 0 -2px var(--relay-ice)
+}
+#mainView #themeDropdown {
+ background:var(--bg-card);border:1px solid var(--relay-edge);box-shadow:0 14px 32px #0009;
+ min-width:155px;max-height:min(410px,calc(100vh - 64px));padding:5px;border-radius:13px;scrollbar-width:thin
+}
+#mainView #themeDropdown .theme-option {
+ margin:0;min-height:31px;gap:9px;padding:6px 9px;border-radius:8px;
+ color:var(--text-secondary);font:500 13px/1.35 system-ui,sans-serif
+}
+#mainView #themeDropdown .theme-option.active {color:var(--text);background:var(--btn-bg)}
+#themeDropdown .theme-option.active::after {
+ content:'';width:5px;height:9px;border:solid currentColor;border-width:0 1.7px 1.7px 0;transform:rotate(45deg);margin-left:auto
+}
+#themeDropdown .theme-swatch {width:13px;height:13px;border-radius:50%}
+#mainView #dailyOpsAutomationPanel {
+ border-radius:14px; border:1px solid var(--border);border-top-color:var(--relay-edge);
+ background:linear-gradient(125deg,var(--relay-wash),transparent 68%),var(--relay-panel);
+ box-shadow:0 3px 0 -1px var(--bg-primary),0 4px 0 -1px var(--border);
+ margin-bottom:14px
+}
+#mainView :is(#dailyHackSchedule,#dailyStatusLine,.daily-ops-subtitle,.last-updated) {
+ font-size:12px!important;line-height:1.55;font-style:normal;color:var(--relay-quiet)!important
+}
+#mainView :is(.last-updated,.daily-ops-timer,.item-price,.market-item-price,.exp-status,#dailyHackSchedule) {font-variant-numeric:tabular-nums}
+#mainView :is(.item-card,.expedition-card,.market-item-card,.popout-card) {
+ border-radius:12px;min-width:0;box-shadow:inset 0 1px #ffffff06,0 3px 9px #0000000e
+}
+#mainView :is(.item-card,.expedition-card,.market-item-card) {background:var(--relay-panel)}
+#mainView .expedition-card .exp-header {gap:8px;flex-wrap:wrap;align-items:baseline}
+#mainView .expedition-card .exp-title {font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:normal;color:var(--relay-ice)}
+#mainView .expedition-card .exp-status {
+ font:650 11px/1.4 system-ui,sans-serif; border-radius:10px;padding:2px 7px;
+ color:var(--text-secondary);background:var(--bg-option);max-width:100%;overflow-wrap:anywhere
+}
+#mainView .expedition-card .exp-status.running {background:var(--relay-wash);color:var(--relay-ice)}
+#mainView .expedition-card :is(.detail-row,.detail-row .label) {font-size:12px;line-height:1.55}
+#mainView :is(.detail-row .label,.toggle-label,.auto-jobs-type-row,.market-sub-label,.market-item-name,.item-name) {overflow-wrap:anywhere}
+#mainView :is(.toggle-row,.detail-row,.expand-label,.toggle-info,.auto-jobs-type-row) {font-size:12px;line-height:1.5}
+#mainView .detail-row .label {color:var(--text-secondary)}
+#mainView .market-sub-header {gap:6px}
+#mainView .market-sub-header .expandable-header {padding:3px 4px}
+#mainView .market-item-name {font-size:13px;line-height:1.4;min-width:0}
+#mainView .expandable-header {border-radius:7px}
+#mainView .expandable-header .expand-arrow {font-size:10px}
+#mainView .market-job-table {table-layout:auto}
+#mainView .market-job-table :is(th,td) {padding:6px 3px;line-height:1.45}
+#mainView .market-job-table td:nth-child(3) {overflow-wrap:normal;word-break:normal;hyphens:auto;min-width:3.5em}
+#mainView .market-job-table td:last-child {font-variant-numeric:tabular-nums}
+#inventoryContainer .item-price {width:auto;flex:none;white-space:nowrap;font-size:13px}
+#inventoryContainer .item-action-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+#inventoryContainer .sell-btn {width:auto;min-width:min(98px,100%);max-width:100%;white-space:normal}
+#mainView .loadout-hw-replace-item .replace-right {min-width:0}
+#mainView :is(.replace-btn,.replace-info-btn,.loadout-hw-info-btn) {min-width:0;white-space:normal;overflow-wrap:anywhere;justify-content:center}
+#mainView .loadout-hw-replace-item .replace-stat-row {font-size:11px}
+#mainView .loadout-hw-replace-item :is(.replace-btn,.replace-info-btn) {padding:5px;min-height:29px}
+#mainView #centerConnectionStatus[hidden] {display:none}
+#mainView :is(.market-item-info-btn,.loadout-hw-info-btn,.loadout-sw-info-btn,.replace-info-btn) {
+ line-height:1.35;gap:4px;min-height:27px;font-size:12px;color:var(--relay-ice);overflow-wrap:anywhere
+}
+#mainView .loadout-hw-card {border-radius:10px;background:var(--relay-panel);border-color:var(--border);clip-path:none}
+#mainView :is(.loadout-hw-stat-row,.loadout-hw-cat,.loadout-hw-change-btn,.replace-btn) {font-size:12px;line-height:1.45}
+#mainView :is(.loadout-hw-name,.loadout-sw-name) {font-size:13px;overflow-wrap:anywhere}
+#mainView :is(.loadout-hw-stats,.loadout-hw-cat,.loadout-hw-right,.loadout-hw-header,.loadout-hw-change-btn,.loadout-sw-details) {border-color:var(--border)}
+#mainView .loadout-hw-change-btn {clip-path:none;background:var(--btn-bg);color:var(--relay-ice);white-space:normal;overflow-wrap:anywhere}
+#mainView .loadout-hw-replace-list {border:1px solid var(--relay-edge);border-radius:10px;background:var(--bg-primary);padding:8px}
+#mainView :is(.loadout-hw-replace-search,#inventorySearch) {background:var(--bg-option);font-size:13px;border-radius:7px;min-height:32px}
+#mainView :is(.market-info-popup,.loadout-hw-info-popup,.item-info-popup) {border-radius:14px}
+#mainView .alarm-toggle-switch .slider-track {box-shadow:inset 0 0 0 1px #fff2}
+#mainView .alarm-toggle-switch input:checked + .slider-track:before {background:var(--bg-primary)}
+@media(max-width:365px) {
+ #mainView #centerVersion {font-size:12px}
+ #mainView .header-row {padding-inline:8px}
+ #mainView .market-job-table :is(th,td) {padding-inline:2px;font-size:11px}
+}
+@media(max-width:310px) {
+ #mainView .header-row {grid-template-columns:minmax(0,1fr)}
+ #mainView .header-btns {justify-content:start}
+}
+@media(forced-colors:active) {
+ #mainView :is(.auto-jobs-tab.active,.relay-jump button[aria-current],.theme-option.active) {outline:2px solid Highlight;outline-offset:-3px}
+}
+
+/* All feedback ends on its own. Never snapshot account content or mirror text. */
+.relay-mirror {position:fixed;inset:0;z-index:2147483646;overflow:clip;pointer-events:none;contain:strict}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+ .relay-mirror::before,.relay-mirror::after {
+  content:'';position:absolute;inset:0 50% 0 0;
+  background:linear-gradient(to right,transparent,color-mix(in srgb,var(--relay-previous) 64%,transparent) 60%,var(--relay-wash) 94%,var(--relay-ice));
+  transform-origin:left center;animation:relay-wing 340ms cubic-bezier(.24,.72,.26,1) both
+ }
+ .relay-mirror::after {inset:0 0 0 50%;scale:-1 1;transform-origin:center}
+ @keyframes relay-wing {
+  from {translate:0}
+  to {translate:-102%}
+ }
+ .relay-mirror::after {animation-name:relay-wing-right}
+ @keyframes relay-wing-right {to{translate:102%}}
+ #mainView .header-row::after,#refreshFeedback:not([hidden])::after {
+  content:'';position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+  padding:1px;background:linear-gradient(118deg,transparent 40%,var(--relay-ice) 49%,transparent 58%) 100% 0/270% 100%;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);mask-composite:exclude;
+  animation:relay-edge 640ms ease-out both
+ }
+ @keyframes relay-edge {to{background-position:0 0;opacity:0}}
+ #mainView .header-row, #mainView .relay-jump, #dailyOpsAutomationPanel {
+  animation:relay-layers 220ms cubic-bezier(.18,.74,.26,1) backwards
+ }
+ #mainView .relay-jump {animation-delay:36ms}
+ #dailyOpsAutomationPanel {animation-delay:68ms}
+ @keyframes relay-layers {from{opacity:.3;transform:perspective(650px) translateY(5px) rotateX(-3deg)}}
+ #mainView .relay-jump button[aria-current] svg, #mainView .auto-jobs-tab.active {
+  animation:relay-fuse 255ms cubic-bezier(.18,.8,.32,1)
+ }
+ @keyframes relay-fuse {0%{scale:.9 1.05}52%{scale:1.06 .94}80%{scale:.985 1.015}}
+ #mainView .alarm-toggle-switch .slider-track:before {
+  transition:transform 210ms cubic-bezier(.26,1.5,.46,1),scale 165ms ease-out,background-color 130ms ease-out
+ }
+ #mainView .alarm-toggle-switch:active input:enabled + .slider-track:before {scale:1.27 .88}
+ #mainView .auto-jobs-tab-content.active,
+ #mainView .loadout-hw-info-popup.open, #mainView .market-fit-preview,
+ #mainView .valuable-detail-table.open > * {animation:relay-turn 170ms ease-out;transform-origin:top}
+ @keyframes relay-turn {from{opacity:.48;transform:perspective(740px) translateY(-3px) rotateX(-3deg)}}
+ #mainView :is(.item-card,.market-item-card,.expedition-card,.loadout-hw-card) {
+  transition:border-color 130ms ease,box-shadow 160ms ease-out
+ }
+ #mainView :is(.item-card,.market-item-card,.expedition-card,.loadout-hw-card):is(:hover,:focus-within) {
+  box-shadow:inset 0 0 0 1px var(--relay-edge),0 4px 10px #0002
+ }
+ #mainView :is(input,select):not([type=checkbox]) {transition:border-color .14s,box-shadow .14s,background-color .14s}
+ #mainView :is(input,select):not([type=checkbox]):focus-visible {box-shadow:0 0 0 3px var(--relay-wash)}
+}
+@media(prefers-reduced-motion:reduce),(forced-colors:active){
+ .relay-mirror,.relay-sparks{display:none}
+}

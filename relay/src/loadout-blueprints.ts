@@ -53,7 +53,8 @@ const number=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(
 const textId=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x);
 const recent=(at:unknown,now:number,ms:number)=>number(at)&&at>0&&at<=now&&now-at<=ms;
 export type OfferState='owned'|'unknown'|'stale'|'absent'|'locked'|'stock'|'funds'|'ready'|'ambiguous'|'pending';
-type Quote={state:OfferState;price?:number;lotId?:string;levelNow?:number;balance?:number};
+const quoteLifetime=120000;
+type Quote={state:OfferState;price?:number;lotId?:string;levelNow?:number;balance?:number;validUntil?:number};
 export type BuildRow=Part & Quote;
 const unavailable=(v:unknown)=>v!=null&&v!==false&&v!=='';
 function offer(part:Part,cache:Fields,markets:Markets,now:number):Quote{
@@ -62,7 +63,7 @@ function offer(part:Part,cache:Fields,markets:Markets,now:number):Quote{
     const data=record(cache[market.key]);
     if(part.market!=='home'&&cache[part.market+'MarketAvailable']===false)return {state:'stale'};
     if(!data||record(data.market)?.id!==market.id||data.relayLotsMarketId!==market.id||
-        !recent(data.relayLotsReadAt,now,120000)||!recent(data.relayOptionsReadAt,now,120000)||!Array.isArray(data.lots))return {state:'stale'};
+        !recent(data.relayLotsReadAt,now,quoteLifetime)||!recent(data.relayOptionsReadAt,now,quoteLifetime)||!Array.isArray(data.lots))return {state:'stale'};
     const failure=cache[market.key+'QuoteInvalidAt'];
     if(number(failure)&&(Number(data.relayOptionsReadAt)<=failure||Number(data.relayLotsReadAt)<=failure))return {state:'stale'};
     const rows=data.lots.filter(l=>normalizeName(record(record(l)?.details)?.name)===normalizeName(part.name));
@@ -83,7 +84,8 @@ function offer(part:Part,cache:Fields,markets:Markets,now:number):Quote{
     if(!lot.availableCount)return {state:'stock',price};
     if(level<need)return {state:'locked',price};
     if(price>balance)return {state:'funds',price,balance};
-    return {state:'ready',price,lotId:id,levelNow:need,balance};
+    return {state:'ready',price,lotId:id,levelNow:need,balance,
+        validUntil:Math.min(Number(data.relayOptionsReadAt),Number(data.relayLotsReadAt))+quoteLifetime};
 }
 
 export function inspectBuild(cache:Fields,markets:Markets,selected:Fields,now:number){
@@ -144,6 +146,6 @@ export function inspectBuild(cache:Fields,markets:Markets,selected:Fields,now:nu
     });
     const times=proofTimes.filter(at=>at>0);
     return {parts,cost,estimated,missing:missing.length,goal:match.goal,quotedAt:missing.length?Math.min(...proofTimes):now,
-        expiresAt:times.length?Math.min(...times)+120000:0};
+        expiresAt:times.length?Math.min(...times)+quoteLifetime:0};
 }
 export type Report=NonNullable<ReturnType<typeof inspectBuild>>;

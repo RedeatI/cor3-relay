@@ -106,7 +106,7 @@
       color:#dcebef;
       font:12px/1.5 var(--c3-ui-font,system-ui,sans-serif);
       overflow-wrap:anywhere;
-      --status-accent:#8bd3df;
+      --status-accent:var(--relay-accent,#8bd3df);
       --status-muted:#adc2cb;
       --status-rule:#254452;
       --status-mono:var(--c3-code-font,ui-monospace,Consolas,monospace);
@@ -244,11 +244,7 @@
     @media (prefers-reduced-motion:no-preference) {
       .diagnostic-group summary { transition:background-color 140ms ease; }
       .diagnostic-group summary::after { transition:transform 140ms ease; }
-      .diagnostic-group[open] > :not(summary) { animation:c3-status-reveal 150ms ease-out both; }
-      @keyframes c3-status-reveal {
-        from { opacity:.65; transform:translateY(-3px); }
-        to { opacity:1; transform:none; }
-      }
+      .event-filters button { transition:background-color 140ms ease, color 140ms ease; }
     }
     .diagnostic-group p { padding:8px 9px; }
     .diagnostic-week article { padding:8px 9px; border-top:1px solid #30505a; overflow-wrap:anywhere; }
@@ -346,6 +342,21 @@
     :host(:lang(zh)) .connection-report { font-family:var(--c3-ui-font,system-ui,sans-serif); font-size:13px; }
     :host(:lang(zh)) .events time { font-size:12px; }
     :host(:lang(zh)) #diagnostic-update:not(:empty) { font-size:12px; }
+    .diagnostic-overview {
+      border-inline-start-color:var(--status-accent);
+      background:linear-gradient(125deg,color-mix(in srgb,var(--status-accent) 16%,var(--relay-base,#0b1720)),var(--relay-base,#102630));
+      box-shadow:0 3px 0 -1px var(--relay-base,#0b1720),0 4px 0 -1px var(--status-rule)
+    }
+    .diagnostic-group[open] summary,.event-filters button[aria-pressed=true] {
+      background:color-mix(in srgb,var(--status-accent) 17%,var(--relay-base,#0b1720));color:#effbff
+    }
+    .events li{border-radius:7px;min-width:0}
+    .events li:hover {background:#99dbe607}
+    .events time {font-variant-numeric:tabular-nums}
+    .event-filters{gap:6px}
+    .event-filters button{min-height:32px}
+    .diagnostic-group summary{min-height:39px}
+    .diagnostic-group summary:focus-visible{outline-offset:-2px}
   `;
   const shadow = host.attachShadow({ mode: "open" });
   const details = document.createElement("details");

@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { Appearance } from '../popup/appearance.js';
 import { SidePanelApp } from '../../ui/app/SidePanelApp.js';
 import { BridgeClient } from '../../infrastructure/bridge/bridge-client.js';
 import { ChromeRuntimeBridgeTransport } from '../../infrastructure/bridge/chrome-runtime-transport.js';
@@ -12,4 +13,4 @@ const client = new BridgeClient(transport, 'popup', 'background');
 const portal = new ChromePopupPortal(client);
 const windowMode = new URLSearchParams(window.location.search).get('mode') === 'window';
 
-render(<SidePanelApp portal={portal} windowMode={windowMode} />, root);
+render(<Appearance><SidePanelApp portal={portal} windowMode={windowMode} /></Appearance>, root);

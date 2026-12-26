@@ -1,6 +1,37 @@
 # Relay test results
 
-## 2.5.3
+## 2.5.6
+
+Tested on Windows with Node.js 24.14.1. Both archives contain 107 runtime files.
+After extraction every file matched its build digest. The two sets of runtime
+files differ only in `manifest.json`.
+
+| Check | Result |
+| --- | --- |
+| TypeScript checks and linters for Relay and the reference app | Passed |
+| Relay source tests | 51 passed |
+| Chromium package | 1,341 passed, none skipped |
+| Firefox package | 1,341 passed, none skipped |
+| Reference app | 573 passed across 109 files, both builds passed |
+
+### Package and UI checks
+
+- Chrome for Testing 160 loaded the extracted Chromium package with a local game fixture. Account binding, changing the game language, reloading and reconnecting the sidebar passed. The first usable menus opened in Chinese on a Chinese fixture. An unresponsive tab fell back to English in about 0.6 seconds.
+- Firefox 162 accepted the original unsigned ZIP as a temporary add-on. A separate instrumented copy checked startup, settings access and the panel with no game tab. Mozilla's `web-ext lint` reported zero errors and two existing warnings, for Android compatibility of the data declaration and the toolbar template renderer.
+- Isolated Chrome 159, Edge 159 and Firefox 162 ran the toolbar, sidebar and popout with simulated game data. Layout checks covered all seven languages, narrow panels from 300 to 420 px and popouts at 680 and 1,100 px. Tests exercised keyboard navigation, filtering, live updates, reduced motion, theme changes and closing disclosures mid-transition.
+- The DevTools panel and log viewer passed 1,176 layout checks across the same three browsers. No horizontal overflow was observed.
+
+### Shopping and recovery
+
+In all three browsers the C3 fixture exercised the four task categories, six file extensions and alternate CPUs. The USOL path recovered from a dropped node click, connected once, selected the shop and opened the requested product title. The CORE fixture recovered from a missed title click. The guide sent zero purchase clicks.
+
+Additional fixtures replaced the live market button during verification, expired an offer, changed the price, lot, balance or stock, dropped the quote response and changed the active document. Checks covered cancellation, stale review cleanup and preventing a second purchase before inventory reconciliation.
+
+### Live Edge check
+
+With Relay 2.5.6 loaded in Edge, the test started on an idle game desktop with the network map and market both closed. One **Go to item** click on **Search → CEDRT public → 8Pro Series 1870** reached the USOL purchase dialog via URM7-M in about four seconds. The game showed 61,320 CR, CRL 2.0 and one unit in stock. After **Cancel**, reopening C3 showed no stale prompt. The account stayed connected and the queue was idle. No purchase was submitted.
+
+## 2.5.3 (withdrawn)
 
 Verified on Windows with Node.js 24.14.1. The two generated extensions have 105 files each. A file-by-file comparison found one platform-specific file, `manifest.json`. Both release archives were extracted and compared with their build hashes.
 

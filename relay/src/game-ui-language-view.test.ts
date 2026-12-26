@@ -78,6 +78,29 @@ function fixture() {
     };
 }
 
+test('initial popup paint uses the first current read, even when it agrees with the fallback', async () => {
+    for (const lang of ['en', 'zh'] as const) {
+        const f = fixture();
+        const reply = f.hold();
+        const painted: Language[] = [];
+        const view = followGameLanguageInExtension(f.api, {pathname:'/popup.html', search:''},
+            value => f.values.push(value), () => painted.push(f.values.at(-1)!));
+        await turn();
+        assert.deepEqual(f.values, ['en']);
+        assert.deepEqual(painted, []);
+        f.language.set(11, lang);
+        view.refresh();
+        await turn();
+        assert.deepEqual(painted, [lang]);
+        reply({language: 'fr'});
+        view.refresh();
+        await turn();
+        assert.deepEqual(painted, [lang]);
+        assert.equal(f.values.at(-1), lang);
+        view.dispose();
+    }
+});
+
 test('popup and side panels pin their own window and filter other tabs and inactive documents', async () => {
     const f = fixture();
     const view = f.follow('/popup.html', '?mode=sidepanel');
@@ -175,12 +198,16 @@ test('a late receiver in a complete game tab gets one retry without a tab event'
         }
         return reply;
     };
-    const view = f.follow();
+    const painted: Language[] = [];
+    const view = followGameLanguageInExtension(f.api, {pathname:'/popup.html', search:''},
+        value => f.values.push(value), () => painted.push(f.values.at(-1)!));
     await turn();
     assert.deepEqual(f.reads, [11]);
+    assert.deepEqual(painted, []);
     t.mock.timers.tick(400);
     await turn();
     assert.deepEqual(f.reads, [11, 11]);
+    assert.deepEqual(painted, ['zh']);
     assert.deepEqual(f.values, ['en', 'zh']);
     t.mock.timers.tick(6000);
     await turn();

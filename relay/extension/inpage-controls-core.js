@@ -1,7 +1,13 @@
 /* Isolated-world page controls. No MAIN-world command bridge or credential projection. */
 (function(root){'use strict';
- const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionRewardSaleTiers','expeditionRewardSalePriceLimits','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','mercLaunchDecisionV1','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
- const REFRESH=Object.freeze({markets:['refreshAllMarketsSeq'],loadout:['requestLoadout'],expeditions:['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig'],drone:['requestDroneOptions'],daily:['fetchDailyOps']});
+ const KEYS=Object.freeze(['selectedTheme','pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionRewardSaleTiers','expeditionRewardSalePriceLimits','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','mercLaunchDecisionV1','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
+ const REFRESH=Object.freeze({
+  markets:['refreshAllMarketsSeq'],loadout:['requestLoadout'],
+  'quote:home':['requestMarket'],'quote:dark':['requestDarkMarket'],
+  'quote:soyuz':['requestSoyuzMarket'],'quote:usol':['requestUsolMarket'],
+  expeditions:['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig'],
+  drone:['requestDroneOptions'],daily:['fetchDailyOps']
+ });
  const error=code=>Object.assign(Error(code),{code});
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
  const clean=x=>String(x??'').slice(0,160),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x),CACHE_MS=5*60*1000;
@@ -58,7 +64,7 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.5.3',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.5.6',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
   let cachedScope=null,equipmentView=null,cacheReadSequence=0;
   const heavyFields=Object.freeze({
@@ -276,7 +282,7 @@
    const droneError=data.droneOptionsReadError?.documentId===scope.documentId&&Number(data.droneOptionsReadError.at)>=Number(data.droneDataUpdatedAt||0)?clean(data.droneOptionsReadError.code):null;
    const readStatus={coreMercenaries:coreMercs===null?'unread':coreMercs.length?'ready':'empty',usolMercenaries:usolMercs===null?'unread':usolMercs.length?'ready':'empty',drone:droneError?'error':droneStatus(data.droneData),droneError};
    const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','autoInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','smartBudgetEnabled']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
-   return {scope,version,mercDecision:project(data.mercLaunchDecisionV1,['at','cover','premium','cap','total','method','reason','estimated']),autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
+   return {scope,version,selectedTheme:clean(data.selectedTheme),mercDecision:project(data.mercLaunchDecisionV1,['at','cover','premium','cap','total','method','reason','estimated']),autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
     rewardSaleTiers:root.Cor3StashSpace?.readSaleTiers(data.expeditionRewardSaleTiers)??null,
     rewardSalePriceLimits:root.Cor3StashSpace?.readSalePriceLimits(data.expeditionRewardSalePriceLimits)??null,
     rewardKeepRules:data.expeditionRewardKeepRules===undefined?[]:root.Cor3StashSpace?.readKeepRules(data.expeditionRewardKeepRules)??null,

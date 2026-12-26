@@ -2,6 +2,14 @@
 (function(root){'use strict';const api=root.chrome||root.browser;let fixed=null,fixedBrowserDocument=null,invalid=false,inflight=null,initialization=null,ownerWindowId=null,ownerWindow=null,lastTransient=null,retryAfter=0,closed=false,parked=false,viewGeneration=0,retryTimer=null,cancelRetry=null;
  const fields=['windowId','tabId','accountId','documentId','url','epoch'];const same=(a,b)=>a&&b&&fields.every(k=>a[k]===b[k]);
  function status(id,values){
+  const card=root.document?.querySelector?.('.popup-connection');
+  if(card?.dataset){
+   const state=id==='binding.accountVerified'?'ready':id==='binding.retrying'?'reading':'attention';
+   if(card.dataset.connection!==state){
+    card.dataset.connection=state;
+    if(state==='ready')root.Cor3RelayMotion?.celebrate(card);
+   }
+  }
   const node=root.document?.getElementById('centerAccountStatus')||root.document?.getElementById('centerConnectionStatus');
   if(node)root.Cor3UiLanguage?.setMessage?.(node,id,values);
   const warning=root.document?.getElementById('centerAccountWarning');

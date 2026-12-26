@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'preact/hooks';
 import type { DevToolsPortal, DevToolsStorageInspection } from '../../application/devtools/portal.js';
 import { useT } from '../i18n-context.js';
 import { RefreshButton } from '../components/RefreshButton.js';
+import { ThemeToggle } from '../components/ThemeToggle.js';
 
 interface DevToolsPanelProps {
     readonly portal: DevToolsPortal;
@@ -104,12 +105,13 @@ export function DevToolsPanel({ portal }: DevToolsPanelProps) {
                     <p class="devtools-eyebrow">cor3-helper 2.0</p>
                     <h1>{tr('Diagnostics')}</h1>
                 </div>
+                <ThemeToggle />
                 <div class="devtools-actions">
                     <label><input type="checkbox" checked={autoRefresh} onChange={() => setAutoRefresh((value) => !value)} /> {tr('Auto refresh')}</label>
+                    <RefreshButton onClick={refresh} />
+                    <a class="devtools-link-button" href="devtools-log-viewer.html" target="_blank" rel="noreferrer"> {tr('Offline viewer')}</a>
                     <button type="button" onClick={exportJson}> {tr('Export JSON')}</button>
                     <button type="button" onClick={exportMarkdown}> {tr('Export MD')}</button>
-                    <a class="devtools-link-button" href="devtools-log-viewer.html" target="_blank" rel="noreferrer"> {tr('Offline viewer')}</a>
-                    <RefreshButton onClick={refresh} />
                 </div>
             </header>
             <p class="devtools-status">{status}{actionStatus ? ` · ${actionStatus}` : ''}</p>
@@ -119,8 +121,8 @@ export function DevToolsPanel({ portal }: DevToolsPanelProps) {
             <section class="devtools-json">
                 <h2>{tr('Recent logs')} <button type="button" onClick={() => void clearCategory('logs')}>{tr('Clear')}</button></h2>
                 <div class="devtools-filters">
-                    <input placeholder={tr('Filter logs')} value={logFilter} onInput={(event) => setLogFilter((event.currentTarget as HTMLInputElement).value)} />
-                    <select value={logLevel} onInput={(event) => setLogLevel((event.currentTarget as HTMLSelectElement).value)}>
+                    <input aria-label={tr('Filter logs')} placeholder={tr('Filter logs')} value={logFilter} onInput={(event) => setLogFilter((event.currentTarget as HTMLInputElement).value)} />
+                    <select aria-label={tr('Log level')} value={logLevel} onInput={(event) => setLogLevel((event.currentTarget as HTMLSelectElement).value)}>
                         <option value="all">{tr('all levels')}</option>
                         {['debug', 'info', 'warn', 'error'].map((level) => <option key={level} value={level}>{level}</option>)}
                     </select>
@@ -144,7 +146,7 @@ export function DevToolsPanel({ portal }: DevToolsPanelProps) {
             <section class="devtools-json">
                 <h2>{tr('Bridge requests')} <button type="button" onClick={() => void clearCategory('bridge')}>{tr('Clear')}</button></h2>
                 <div class="devtools-filters">
-                    <input placeholder={tr('Filter bridge type/source/code')} value={bridgeFilter} onInput={(event) => setBridgeFilter((event.currentTarget as HTMLInputElement).value)} />
+                    <input aria-label={tr('Filter bridge type/source/code')} placeholder={tr('Filter bridge type/source/code')} value={bridgeFilter} onInput={(event) => setBridgeFilter((event.currentTarget as HTMLInputElement).value)} />
                 </div>
                 <ol class="devtools-log-list">
                     {bridgeLogs
@@ -167,15 +169,15 @@ export function DevToolsPanel({ portal }: DevToolsPanelProps) {
             <section class="devtools-json">
                 <h2>{tr('WebSocket frames')} <button type="button" onClick={() => void clearCategory('ws')}>{tr('Clear')}</button></h2>
                 <div class="devtools-filters">
-                    <input placeholder={tr('Filter event/action/text')} value={wsFilter} onInput={(event) => setWsFilter((event.currentTarget as HTMLInputElement).value)} />
-                    <select value={wsDirection} onInput={(event) => setWsDirection((event.currentTarget as HTMLSelectElement).value as 'all' | 'in' | 'out')}>
+                    <input aria-label={tr('Filter event/action/text')} placeholder={tr('Filter event/action/text')} value={wsFilter} onInput={(event) => setWsFilter((event.currentTarget as HTMLInputElement).value)} />
+                    <select aria-label={tr('Frame direction')} value={wsDirection} onInput={(event) => setWsDirection((event.currentTarget as HTMLSelectElement).value as 'all' | 'in' | 'out')}>
                         <option value="all">{tr('all directions')}</option>
                         <option value="in">{tr('in')}</option>
                         <option value="out">{tr('out')}</option>
                     </select>
                 </div>
                 <div class="devtools-filters">
-                    <input placeholder={tr('42[...] frame to send')} value={wsSendText} onInput={(event) => setWsSendText((event.currentTarget as HTMLInputElement).value)} />
+                    <input aria-label={tr('42[...] frame to send')} placeholder={tr('42[...] frame to send')} value={wsSendText} onInput={(event) => setWsSendText((event.currentTarget as HTMLInputElement).value)} />
                     <button type="button" disabled={wsSendText.trim().length === 0} onClick={() => void sendWs()}> {tr('Send WS')}</button>
                 </div>
                 <ol class="devtools-log-list">

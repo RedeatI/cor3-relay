@@ -372,6 +372,56 @@ for(const file of [panel,viewer]){
     });
 }
 
+for (const file of [panel, viewer]) {
+    test(file + ' highlights literal matches without duplicating payload text or rebuilding the next match', () => {
+        const original = 'İdia: aaaa [.+] 👀';
+        const label = {};
+        const body = {
+            children: [{textContent: original}],
+            get textContent() { return this.children.map(node => node.textContent).join(''); },
+            replaceChildren(node) { this.children = node.children ?? [node]; },
+            querySelector(selector) {
+                return this.children.find(node => selector.split('.').slice(1).every(token =>
+                    node.className === token || node.classList?.has(token)));
+            },
+        };
+        const box = context({document: {
+            createDocumentFragment: () => ({children: [], appendChild(child) { this.children.push(child); }}),
+            createTextNode: textContent => ({textContent}),
+            createElement: () => ({
+                classList: Object.assign(new Set(), {remove(token) {this.delete(token);}}),
+                scrollIntoView() {},
+            }),
+        }});
+        vm.runInContext(section(file, '  function setDevToolsLabel', '  function stripSioPrefix') +
+            section(file, '  var detailSearchMatches', '  // src/devtools-'), box);
+        box.initDetailSearch(body, label, () => 'pretty');
+        box.performDetailSearch('aa');
+        assert.equal(label.textContent, '1/2');
+        assert.equal(body.textContent, original);
+        const first = body.querySelector('.search-highlight.current');
+        const children = body.children;
+        box.nextDetailMatch('aa');
+        assert.equal(label.textContent, '2/2');
+        assert.equal(body.children, children);
+        assert.notEqual(body.querySelector('.search-highlight.current'), first);
+        box.performDetailSearch('[.+]');
+        assert.equal(body.querySelector('.search-highlight.current').textContent, '[.+]');
+        box.performDetailSearch('MISSING');
+        assert.equal(label.textContent, '0 matches');
+        assert.equal(body.querySelector('.search-highlight'), undefined);
+        box.performDetailSearch('👀');
+        box.performDetailSearch('');
+        assert.equal(body.querySelector('.search-highlight'), undefined);
+        assert.equal(body.textContent, original);
+        const long = 'A'.repeat(65536);
+        body.replaceChildren({textContent: long});
+        box.performDetailSearch(long.toLowerCase());
+        assert.equal(label.textContent, '1/1');
+        assert.equal(body.textContent, long);
+    });
+}
+
 test('viewer import uses keyed feedback without changing file parsing or data admission',async()=>{
     const alerts=[], seen=[];
     const fileInput={value:'', addEventListener(_type,handler){this.change=handler;}};

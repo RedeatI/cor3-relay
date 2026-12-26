@@ -202,6 +202,22 @@ test('the close button and a panel Escape restore focus without intercepting the
  assert.equal(shell.isOpen(),false);assert.equal(launcher.focusCount,2);
 });
 
+test('opening the map, server, shop and item programmatically keeps the C3 owner alive',()=>{
+ const {doc,shell}=fixture();
+ shell.show('operations');
+ for(const step of ['map','server','connect','market','item']){
+  doc.emit('click',{isTrusted:false,composedPath:()=>[{step}]});
+  assert.equal(shell.isOpen(),true,step);
+ }
+ doc.emit('click',{isTrusted:true,composedPath:()=>[shell.host]});
+ assert.equal(shell.isOpen(),true);
+ doc.emit('click',{isTrusted:true,composedPath:()=>[]});
+ assert.equal(shell.isOpen(),false);
+ shell.show('operations');
+ doc.emit('pointerdown',{isTrusted:true,composedPath:()=>[]});
+ assert.equal(shell.isOpen(),false);
+});
+
 test('only an open C3 watches game DOM and overlay detection remains frame-coalesced',()=>{
  let onMutation,busy=false,reads=0,frameId=0,observations=0;
  const frames=new Map();

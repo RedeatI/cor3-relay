@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
+import { Fold } from './Fold.js';
 
 export interface InfoPanelProps {
     readonly title: string;
@@ -18,10 +19,10 @@ export function InfoPanel({ title, meta, defaultOpen = false, children }: InfoPa
                 aria-expanded={open}
                 onClick={() => setOpen((value) => !value)}
             >
-                <span>{open ? '▼' : '▶'} {title}</span>
+                <span>{title}</span>
                 {meta ? <span class="v2-muted">{meta}</span> : null}
             </button>
-            {open ? <div class="v2-info-panel-body">{children}</div> : null}
+            <Fold open={open}><div class="v2-info-panel-body">{children}</div></Fold>
         </section>
     );
 }

@@ -6,6 +6,7 @@ import type { DroneState } from '../../../domains/drone/model.js';
 import type { ExpeditionOverview } from '../../../domains/expeditions/model.js';
 import { DRONE_EXPEDITION_PROFILE, MERC_EXPEDITION_PROFILES, buildDroneCardState, mercProfileKeyForMarket, partitionExpeditions } from '../../../application/expeditions/view.js';
 import { AutomationCard } from '../../components/AutomationCard.js';
+import { Fold } from '../../components/Fold.js';
 import { InfoTip } from '../../components/InfoTip.js';
 import { RefreshButton } from '../../components/RefreshButton.js';
 import { formatRemaining } from '../../format.js';
@@ -126,7 +127,7 @@ function Switch({ checked, disabled, label, onClick }: {
     );
 }
 
-function Fold({ title, open, onToggle, children }: {
+function ExpeditionSection({ title, open, onToggle, children }: {
     readonly title: string;
     readonly open: boolean;
     readonly onToggle: () => void;
@@ -137,7 +138,7 @@ function Fold({ title, open, onToggle, children }: {
             <button type="button" class="v2-loadout-section-head" data-open={open ? 'true' : 'false'} aria-expanded={open} onClick={onToggle}>
                 <span class="v2-expedition-fold-title">{title}</span>
             </button>
-            {open ? <div class="v2-loadout-section-body">{children}</div> : null}
+            <Fold open={open}><div class="v2-loadout-section-body">{children}</div></Fold>
         </div>
     );
 }
@@ -250,8 +251,8 @@ export function AutoExpeditionCard({
             onOpenChange={onOpenChange}
         >
             <div class="v2-expedition-tabs">
-                <button type="button" class={tab === 'merc' ? 'active' : ''} onClick={() => setTab('merc')}>{tr('Mercenaries')}</button>
-                <button type="button" class={tab === 'drone' ? 'active' : ''} onClick={() => setTab('drone')}>{tr('Drone')}</button>
+                <button type="button" aria-pressed={tab === 'merc'} class={tab === 'merc' ? 'active' : ''} onClick={() => setTab('merc')}>{tr('Mercenaries')}</button>
+                <button type="button" aria-pressed={tab === 'drone'} class={tab === 'drone' ? 'active' : ''} onClick={() => setTab('drone')}>{tr('Drone')}</button>
             </div>
 
             {tab === 'merc' ? (
@@ -340,7 +341,7 @@ export function AutoExpeditionCard({
                         ) : null}
                     </section>
 
-                    <Fold
+                    <ExpeditionSection
                         title={tr('Auto expedition options')}
                         open={mercOptionsOpen}
                         onToggle={() => updatePanelOpen('auto-expedition.merc.options', !mercOptionsOpen)}
@@ -481,7 +482,7 @@ export function AutoExpeditionCard({
                                 />
                             </div>
                         </div>
-                    </Fold>
+                    </ExpeditionSection>
 
                     <div class="v2-expedition-plain-section">
                         <label class="v2-field">
@@ -592,7 +593,7 @@ export function AutoExpeditionCard({
                         ) : null}
                     </section>
 
-                    <Fold
+                    <ExpeditionSection
                         title={tr('Auto expedition options')}
                         open={droneOptionsOpen}
                         onToggle={() => updatePanelOpen('auto-expedition.drone.options', !droneOptionsOpen)}
@@ -656,7 +657,7 @@ export function AutoExpeditionCard({
                                 </div>
                             </div>
                         ) : null}
-                    </Fold>
+                    </ExpeditionSection>
 
                     <div class="v2-expedition-plain-section">
                         <label class="v2-field">

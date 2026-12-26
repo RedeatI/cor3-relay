@@ -1,4 +1,6 @@
 import { render } from 'preact';
+import { Appearance } from '../popup/appearance.js';
+import { ThemeToggle } from '../../ui/components/ThemeToggle.js';
 import { useMemo, useRef, useState } from 'preact/hooks';
 import { settingsV1Schema } from '../../contracts/storage.js';
 import { LanguageProvider, useT } from '../../ui/i18n-context.js';
@@ -45,12 +47,13 @@ function LogViewer() {
                     <p class="devtools-eyebrow">COR3 Helper · SaltA Fork</p>
                     <h1>{tr('Offline log viewer')}</h1>
                 </div>
+                <ThemeToggle />
                 <label class="devtools-link-button">
                     {tr('Import JSON')}
                     <input
                         type="file"
                         accept="application/json,.json"
-                        style="display:none"
+                        class="devtools-file-input"
                         onChange={(event) => {
                             const input = event.currentTarget as HTMLInputElement;
                             const file = input.files?.[0] ?? null;
@@ -60,19 +63,19 @@ function LogViewer() {
                     />
                 </label>
             </header>
-            {error ? <p class="devtools-status devtools-log-error">{error}</p> : null}
+            {error ? <p class="devtools-status devtools-log-error" role="alert">{error}</p> : null}
             <p class="devtools-status">
                 {bundle
                     ? `Imported ${bundle.exportedAt ?? 'unknown time'} · ${bundle.logs?.length ?? 0} logs · ${bundle.bridgeLogs?.length ?? 0} bridge · ${bundle.wsLogs?.length ?? 0} WS`
                     : tr('Choose a DevTools JSON export to inspect it offline.')}
             </p>
             <div class="devtools-filters">
-                <select value={category} onInput={(event) => setCategory((event.currentTarget as HTMLSelectElement).value as Category)}>
+                <select aria-label={tr('Log category')} value={category} onInput={(event) => setCategory((event.currentTarget as HTMLSelectElement).value as Category)}>
                     <option value="logs">{tr('Logs')}</option>
                     <option value="bridge">{tr('Bridge requests')}</option>
                     <option value="ws">{tr('WebSocket frames')}</option>
                 </select>
-                <input placeholder={tr('Filter')} value={filter} onInput={(event) => setFilter((event.currentTarget as HTMLInputElement).value)} />
+                <input aria-label={tr('Filter')} placeholder={tr('Filter')} value={filter} onInput={(event) => setFilter((event.currentTarget as HTMLInputElement).value)} />
             </div>
             {category === 'logs' ? (
                 <ol class="devtools-log-list">
@@ -132,6 +135,6 @@ async function bootstrap(): Promise<void> {
     } catch {
         // Default to English when storage is unavailable.
     }
-    render(<LanguageProvider language={language}><LogViewer /></LanguageProvider>, root as HTMLElement);
+    render(<Appearance><LanguageProvider language={language}><LogViewer /></LanguageProvider></Appearance>, root as HTMLElement);
 }
 void bootstrap();

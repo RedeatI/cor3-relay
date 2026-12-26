@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { useT } from '../i18n-context.js';
 
 export interface ModalProps {
@@ -11,31 +11,39 @@ export interface ModalProps {
 
 export function Modal({ open, title, onClose, children }: ModalProps) {
     const tr = useT();
-    useEffect(() => {
-        if (!open) return;
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onClose();
+    const dialog = useRef<HTMLDialogElement>(null);
+    useLayoutEffect(() => {
+        const element = dialog.current;
+        if (!open || !element) return;
+        const doc = element.ownerDocument;
+        const trigger = doc.activeElement;
+        element.showModal();
+        return () => {
+            element.close();
+            // A conditional render can remove the dialog before native focus restoration.
+            if (doc.activeElement === doc.body && trigger instanceof HTMLElement && trigger.isConnected) {
+                trigger.focus({ preventScroll: true });
+            }
         };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [open, onClose]);
+    }, [open]);
 
     if (!open) return null;
     return (
-        <div class="v2-modal-backdrop" role="presentation" onClick={onClose}>
-            <section
-                class="v2-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label={title}
-                onClick={(event) => event.stopPropagation()}
-            >
-                <header class="v2-modal-header">
-                    <h2>{title}</h2>
-                    <button type="button" class="v2-modal-close" aria-label={tr('Close')} onClick={onClose}>×</button>
-                </header>
-                <div class="v2-modal-body">{children}</div>
-            </section>
-        </div>
+        <dialog
+            ref={dialog}
+            class="v2-modal"
+            aria-label={title}
+            onCancel={(event) => { event.preventDefault(); onClose(); }}
+            onClick={(event) => {
+                event.stopPropagation();
+                if (event.target === event.currentTarget) onClose();
+            }}
+        >
+            <header class="v2-modal-header">
+                <h2>{title}</h2>
+                <button type="button" class="v2-modal-close" aria-label={tr('Close')} onClick={onClose}>×</button>
+            </header>
+            <div class="v2-modal-body">{children}</div>
+        </dialog>
     );
 }

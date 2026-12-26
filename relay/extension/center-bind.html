@@ -2,10 +2,51 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>COR3 Relay</title>
+    <style>
+        :root { color-scheme: dark; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            background: radial-gradient(ellipse at 50% 18%, #133342, #08151f 70%);
+            color: #e5f5f8;
+            font: 15px/1.7 system-ui, "Microsoft YaHei UI", sans-serif;
+        }
+        main {
+            position: relative;
+            width: min(424px, 76vw);
+            padding: clamp(18px, 5vw, 32px);
+            margin-block: 28px;
+            border: 1px solid #365565;
+            border-radius: 18px;
+            background: linear-gradient(140deg, #163542, #0d202b 74%);
+            box-shadow: 0 8px 0 -4px #1d3b48, 0 16px 0 -8px #122d3b, 0 18px 64px #0004;
+        }
+        main::before {
+            content: "";
+            position: absolute;
+            inset: -1px 12px auto;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, #89e1ed, transparent) center / 65% 100% no-repeat;
+        }
+        h1 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 21px; }
+        p { margin: 14px 0 0; color: #c0dce3; overflow-wrap: anywhere; }
+        @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+            main { animation: arrive 245ms cubic-bezier(.2,.8,.3,1); }
+            main::before { animation: glint 640ms ease-out; }
+            @keyframes arrive { from { opacity: .45; transform: translateY(8px) scale(.985); } }
+            @keyframes glint { from { background-position: -180% center; } }
+        }
+    </style>
     <script src="ui-language.js" defer></script>
 </head>
 <body>
-    <p data-i18n-key="center.binding.retired">This version no longer uses a separate binding page. Open COR3 Relay in the browser to identify the single verified account in the current window.</p>
+    <main>
+        <h1><img src="icon/favicon48.png" width="32" height="32" alt="">COR3 Relay</h1>
+        <p data-i18n-key="center.binding.retired">This version no longer uses a separate binding page. Open COR3 Relay in the browser to identify the single verified account in the current window.</p>
+    </main>
 </body>
 </html>

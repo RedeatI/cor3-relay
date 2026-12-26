@@ -74,12 +74,15 @@ test('the shipped bundle sends only the current game language to an open popup a
         documentElement: {
             getAttribute: name => htmlAttributes.get(name),
             setAttribute: (name, value) => htmlAttributes.set(name, value),
+            removeAttribute: name => htmlAttributes.delete(name),
         },
     });
     assert.equal(popup.get(), 'en');
+    assert.equal(htmlAttributes.has('data-awaiting-locale'), true);
     await flush();
     assert.equal(game.get(), 'zh');
     assert.equal(popup.get(), 'zh');
+    assert.equal(htmlAttributes.has('data-awaiting-locale'), false);
     assert.equal(htmlAttributes.get('lang'), 'zh-CN');
 
     for (const [nextTitle, expected] of [

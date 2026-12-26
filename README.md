@@ -53,7 +53,9 @@ Try **Best value** to compare the cost of a successful trip across CORE and USOL
 
 ## Find a loadout
 
-Open **C3 → Operations → Loadout → Recommended kits & shopping**. Pick a kit and a target. Compare your best owned option with the [five reference kits](relay/LOADOUT.md), preview the changes and choose **Apply suggestion**. For a missing part, check stock and price, open its listing and confirm the purchase in the game. The kit updates when the item reaches your inventory.
+Open **C3 → Operations → Loadout → Recommended kits & shopping**. Choose **All-round**, **Search**, **Server access** or **File decryption**. For a file ending in `.xvct`, pick **File decryption → .xvct**. C3 explains why Lyapun AA8 fits and shows which parts you already own.
+
+Use **Best owned** to compare your gear with the [reference kits](relay/LOADOUT.md). Preview the changes before applying them. To fill a gap, check stock and prices, then choose **Go to item**. Relay opens the right market and item details. You confirm the price and purchase in the game.
 
 ## Common questions
 

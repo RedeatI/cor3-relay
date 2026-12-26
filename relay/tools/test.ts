@@ -3,12 +3,15 @@ import { spawnSync } from 'node:child_process';
 import { buildPlatforms } from './build.ts';
 import { files, outputRoot, platforms, runtimeRoot } from './release-paths.ts';
 
-const localeTests = spawnSync(process.execPath, ['--test',
+const sourceTests = spawnSync(process.execPath, ['--test',
     join(runtimeRoot, 'src', 'locales', 'catalog.test.ts'),
     join(runtimeRoot, 'src', 'game-ui-language.test.ts'),
     join(runtimeRoot, 'src', 'game-ui-language-view.test.ts'),
+    join(runtimeRoot, 'src', 'loadout-market.test.ts'),
+    join(runtimeRoot, 'src', 'loadout-choices.test.ts'),
+    join(runtimeRoot, 'src', 'relay-motion.test.ts'),
 ], { stdio: 'inherit' });
-if (localeTests.status !== 0) throw localeTests.error || new Error('Locale catalog tests failed');
+if (sourceTests.status !== 0) throw sourceTests.error || new Error('Relay source tests failed');
 buildPlatforms();
 for (const platform of platforms) {
     const directory = join(outputRoot, platform);

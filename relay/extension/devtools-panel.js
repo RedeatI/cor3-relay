@@ -180,9 +180,12 @@
       const entries = isArray ? value.map((v, i) => [i, v]) : Object.entries(value);
       const openBracket = isArray ? "[" : "{";
       const closeBracket = isArray ? "]" : "}";
-      const toggle = document.createElement("span");
+      const toggle = document.createElement("button");
+      toggle.type = "button";
       toggle.className = "tree-toggle";
-      toggle.textContent = expanded ? "\u25BC" : "\u25B6";
+      toggle.textContent = "\u25B6";
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.setAttribute("aria-label", String(key ?? (globalThis.Cor3UiLanguage?.message("devtools.detail.tree") || "Tree View")));
       node.appendChild(toggle);
       if (key !== null) {
         const keySpan = document.createElement("span");
@@ -192,18 +195,16 @@
       }
       const bracket = document.createElement("span");
       bracket.className = "tree-bracket";
-      if (entries.length === 0) {
-        bracket.textContent = openBracket + closeBracket;
-      } else {
-        bracket.textContent = openBracket;
-      }
+      bracket.textContent = entries.length ? openBracket : openBracket + closeBracket;
       node.appendChild(bracket);
+      if (!entries.length) {
+        toggle.remove();
+        parent.appendChild(node);
+        return;
+      }
       const previewSpan = document.createElement("span");
       previewSpan.className = "tree-preview";
-      previewSpan.style.color = "#6c7086";
-      if (entries.length > 0) {
-        previewSpan.textContent = expanded ? "" : " " + objectPreview(value, 120);
-      }
+      previewSpan.textContent = expanded ? "" : " " + objectPreview(value, 120);
       node.appendChild(previewSpan);
       const children = document.createElement("div");
       children.className = "tree-children" + (expanded ? "" : " collapsed");
@@ -221,8 +222,8 @@
       parent.appendChild(children);
       toggle.addEventListener("click", () => {
         const isCollapsed = children.classList.toggle("collapsed");
-        toggle.textContent = isCollapsed ? "\u25B6" : "\u25BC";
-        previewSpan.textContent = isCollapsed && entries.length > 0 ? " " + objectPreview(value, 120) : "";
+        toggle.setAttribute("aria-expanded", String(!isCollapsed));
+        previewSpan.textContent = isCollapsed ? " " + objectPreview(value, 120) : "";
       });
     } else {
       const indent = document.createElement("span");
@@ -300,24 +301,35 @@
     if (_detailSearchCount) setDevToolsLabel(_detailSearchCount, null, "");
   }
   function performDetailSearch(query) {
+    _detailBody.querySelector(".tree-node.current")?.classList.remove("current");
+    if (_detailBody.querySelector(".search-highlight")) {
+      _detailBody.replaceChildren(document.createTextNode(_detailBody.textContent));
+    }
     detailSearchQuery = query;
     detailSearchMatches = [];
     detailSearchCurrent = -1;
     setDevToolsLabel(_detailSearchCount, null, "");
     if (!query) return;
-    if (_getDetailFormat() === "tree") {
+    if (_getDetailFormat() === "tree" && _detailBody.querySelector(".tree-view")) {
       performTreeSearch(query);
       return;
     }
     const text = _detailBody.textContent;
-    const lower = text.toLowerCase();
-    const queryLower = query.toLowerCase();
-    let idx = 0;
-    while (idx < lower.length) {
-      const found = lower.indexOf(queryLower, idx);
-      if (found === -1) break;
-      detailSearchMatches.push({ start: found, end: found + query.length });
-      idx = found + 1;
+    // Case folding can expand Unicode characters. Keep offsets aligned with the original.
+    const fold = value => {
+      const lower = value.toLowerCase();
+      if (lower.length === value.length) return lower;
+      return Array.from(value, char => {
+        const folded = char.toLowerCase();
+        return folded.length === char.length ? folded : char;
+      }).join("");
+    };
+    const haystack = fold(text), needle = fold(query);
+    let start = haystack.indexOf(needle);
+    while (start >= 0) {
+      const end = start + query.length;
+      detailSearchMatches.push({ start, end });
+      start = haystack.indexOf(needle, end);
     }
     if (detailSearchMatches.length === 0) {
       setDevToolsLabel(_detailSearchCount, "devtools.match.none", "0 matches");
@@ -331,8 +343,10 @@
     const nodes = _detailBody.querySelectorAll(".tree-node");
     detailSearchMatches = [];
     nodes.forEach((node) => {
-      const text = node.textContent.toLowerCase();
-      if (text.includes(queryLower)) {
+      // A collapsed preview duplicates child values. Find the real leaf and open its ancestors.
+      const text = node.lastElementChild?.classList.contains("tree-preview")
+        ? node.querySelector(".tree-key")?.textContent ?? "" : node.textContent;
+      if (text.toLowerCase().includes(queryLower)) {
         detailSearchMatches.push({ node });
       }
     });
@@ -344,7 +358,7 @@
     highlightTreeMatch();
   }
   function highlightTreeMatch() {
-    _detailBody.querySelectorAll(".tree-node").forEach((n) => n.style.background = "");
+    _detailBody.querySelector(".tree-node.current")?.classList.remove("current");
     if (detailSearchMatches.length === 0) return;
     const m = detailSearchMatches[detailSearchCurrent];
     if (!m || !m.node) return;
@@ -355,51 +369,50 @@
         const prev = el.previousElementSibling;
         if (prev) {
           const tog = prev.querySelector(".tree-toggle");
-          if (tog) tog.textContent = "\u25BC";
+          if (tog) tog.setAttribute("aria-expanded", "true");
           const pv = prev.querySelector(".tree-preview");
           if (pv) pv.textContent = "";
         }
       }
       el = el.parentElement;
     }
-    m.node.style.background = "#f9e2af33";
-    m.node.scrollIntoView({ block: "center", behavior: "smooth" });
+    m.node.classList.add("current");
+    m.node.scrollIntoView({ block: "center" });
     const index = detailSearchCurrent + 1, count = detailSearchMatches.length;
     setDevToolsLabel(_detailSearchCount, "devtools.match.position", `${index}/${count}`, { index, count });
   }
   function highlightDetailMatches() {
     if (detailSearchMatches.length === 0) return;
-    const text = _detailBody.textContent;
-    const fragment = document.createDocumentFragment();
-    let lastEnd = 0;
-    for (let i = 0; i < detailSearchMatches.length; i++) {
-      const m = detailSearchMatches[i];
-      if (m.start > lastEnd) {
-        fragment.appendChild(document.createTextNode(text.substring(lastEnd, m.start)));
+    // Keep the data and layout stable when moving through a long message.
+    if (!detailSearchMatches[0].node) {
+      const text = _detailBody.textContent;
+      const fragment = document.createDocumentFragment();
+      let lastEnd = 0;
+      for (const match of detailSearchMatches) {
+        if (match.start > lastEnd) fragment.appendChild(document.createTextNode(text.slice(lastEnd, match.start)));
+        match.node = document.createElement("span");
+        match.node.className = "search-highlight";
+        match.node.textContent = text.slice(match.start, match.end);
+        fragment.appendChild(match.node);
+        lastEnd = match.end;
       }
-      const span = document.createElement("span");
-      span.className = "search-highlight" + (i === detailSearchCurrent ? " current" : "");
-      span.textContent = text.substring(m.start, m.end);
-      if (i === detailSearchCurrent) span.id = "currentSearchMatch";
-      fragment.appendChild(span);
-      lastEnd = m.end;
+      if (lastEnd < text.length) fragment.appendChild(document.createTextNode(text.slice(lastEnd)));
+      _detailBody.replaceChildren(fragment);
     }
-    if (lastEnd < text.length) {
-      fragment.appendChild(document.createTextNode(text.substring(lastEnd)));
-    }
-    _detailBody.replaceChildren(fragment);
+    _detailBody.querySelector(".search-highlight.current")?.classList.remove("current");
+    const current = detailSearchMatches[detailSearchCurrent].node;
+    current.classList.add("current");
     const index = detailSearchCurrent + 1, count = detailSearchMatches.length;
     setDevToolsLabel(_detailSearchCount, "devtools.match.position", `${index}/${count}`, { index, count });
-    const current = document.getElementById("currentSearchMatch");
-    if (current) current.scrollIntoView({ block: "center", behavior: "smooth" });
+    current.scrollIntoView({ block: "center" });
   }
   function nextDetailMatch(searchInputValue) {
-    if (detailSearchMatches.length === 0) {
+    if (detailSearchMatches.length === 0 || detailSearchQuery !== searchInputValue) {
       performDetailSearch(searchInputValue);
       return;
     }
     detailSearchCurrent = (detailSearchCurrent + 1) % detailSearchMatches.length;
-    if (_getDetailFormat() === "tree") {
+    if (_getDetailFormat() === "tree" && _detailBody.querySelector(".tree-view")) {
       highlightTreeMatch();
     } else {
       highlightDetailMatches();
@@ -957,6 +970,8 @@
     if (filteredMessages.length === 0) {
       messageList.replaceChildren();
       messageList.appendChild(emptyState);
+      const key = allMessages.length ? "devtools.match.none" : isLogCategory() ? "devtools.entries.count" : "devtools.panel.empty";
+      globalThis.Cor3UiLanguage?.setMessage(emptyState, key, { count: 0 });
       emptyState.style.display = "";
       return;
     }
@@ -968,6 +983,9 @@
         const row = document.createElement("div");
         row.className = "log-row" + (i === selectedIndex ? " selected" : "");
         row.dataset.index = i;
+        row.id = "entry-" + i;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === selectedIndex));
         row.setAttribute("data-language-raw", "");
         const time = document.createElement("span");
         time.className = "msg-time";
@@ -982,7 +1000,6 @@
         msg.textContent = m.message || "";
         msg.title = m.message || "";
         row.appendChild(msg);
-        row.addEventListener("click", () => selectMessage(i));
         fragment.appendChild(row);
       }
     } else {
@@ -995,6 +1012,9 @@
         const row = document.createElement("div");
         row.className = "msg-row" + (i === selectedIndex ? " selected" : "");
         row.dataset.index = i;
+        row.id = "entry-" + i;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === selectedIndex));
         const dir = document.createElement("span");
         dir.className = "msg-dir " + m.direction;
         dir.textContent = m.direction === "sent" ? "\u25B2" : "\u25BC";
@@ -1046,22 +1066,41 @@
         size.textContent = formatSize(m.message);
         size.setAttribute("data-language-raw", "");
         row.appendChild(size);
-        row.addEventListener("click", () => selectMessage(i));
         fragment.appendChild(row);
       }
     }
     messageList.replaceChildren(fragment);
+    if (selectedIndex >= 0) messageList.setAttribute("aria-activedescendant", "entry-" + selectedIndex);
     if (liveMode) {
       messageList.scrollTop = messageList.scrollHeight;
     }
   }
+  messageList.addEventListener("click", event => {
+    const row = event.target.closest("[data-index]");
+    if (row?.parentElement === messageList) selectMessage(Number(row.dataset.index));
+  });
+  function clearListSelection() {
+    const previous = messageList.children[selectedIndex];
+    if (previous) {
+      previous.classList.remove("selected");
+      previous.setAttribute("aria-selected", "false");
+    }
+    messageList.removeAttribute("aria-activedescendant");
+  }
   function selectMessage(index) {
-    selectedIndex = index;
     const m = filteredMessages[index];
-    if (!m) return;
-    const rows = messageList.querySelectorAll(".msg-row, .log-row");
-    rows.forEach((r, i) => r.classList.toggle("selected", i === index));
+    const row = messageList.children[index];
+    if (!m || !row) return;
+    clearListSelection();
+    selectedIndex = index;
+    row.classList.add("selected");
+    row.setAttribute("aria-selected", "true");
+    messageList.setAttribute("aria-activedescendant", row.id);
+    detailPanel.inert = false;
     detailPanel.classList.add("open");
+    if (window.matchMedia("(max-width: 715px)").matches && !detailPanel.contains(document.activeElement)) {
+      detailClose.focus({preventScroll: true});
+    }
     if (isLogCategory()) {
       detailMeta.replaceChildren(metadata("Time", formatTime(m.timestamp)), metadata("Level", m.level, true),
         metadata("Category", m.category || currentCategory, true));
@@ -1101,10 +1140,13 @@
     }
   }
   function closeDetail() {
+    const restoreListFocus = detailPanel.contains(document.activeElement);
     detailPanel.classList.remove("open");
+    detailPanel.inert = true;
+    clearListSelection();
     selectedIndex = -1;
-    const rows = messageList.querySelectorAll(".msg-row, .log-row");
-    rows.forEach((r) => r.classList.remove("selected"));
+    resetDetailSearch();
+    if (restoreListFocus) messageList.focus({preventScroll: true});
   }
   function updateStats() {
     if (isLogCategory()) {
@@ -1254,7 +1296,7 @@
     e.stopPropagation();
     const cssVar = COL_VAR_MAP[col];
     const startX = e.clientX;
-    const startWidth = parseInt(getComputedStyle(document.body).getPropertyValue(cssVar)) || 80;
+    const startWidth = e.target.parentElement.offsetWidth;
     e.target.classList.add("active");
     resizeState = { cssVar, startX, startWidth, handle: e.target };
   }
@@ -1279,10 +1321,7 @@
     filterSent.parentElement.style.display = logMode ? "none" : "";
     filterReceived.parentElement.style.display = logMode ? "none" : "";
     btnSendToggle.style.display = logMode ? "none" : "";
-    if (logMode && sendPanel.classList.contains("open")) {
-      sendPanel.classList.remove("open");
-      btnSendToggle.classList.remove("active");
-    }
+    if (logMode) setComposerOpen(false);
     setLive(false);
     allMessages = [];
     filteredMessages = [];
@@ -1318,9 +1357,7 @@
   detailSearchInput.addEventListener("input", () => {
     performDetailSearch(detailSearchInput.value.trim());
   });
-  detailSearchBtn.addEventListener("click", () => {
-    performDetailSearch(detailSearchInput.value.trim());
-  });
+  detailSearchBtn.addEventListener("click", () => nextDetailMatch(detailSearchInput.value.trim()));
   pageSelector.addEventListener("change", () => {
     currentPage = Math.max(0, Number.parseInt(pageSelector.value, 10) || 0);
     setLive(false);
@@ -1334,19 +1371,44 @@
     if (Number.isSafeInteger(tabId) && tabId >= 0) url.searchParams.set("sourceTab", String(tabId));
     window.open(url.href, "_blank", "width=1200,height=700,menubar=no,toolbar=no,location=no,status=no");
   });
+  function setExportOpen(open) {
+    if (open === exportMenu.classList.contains("open")) return;
+    exportMenu.inert = !open;
+    exportMenu.classList.toggle("open", open);
+    btnExport.setAttribute("aria-expanded", String(open));
+    if (open) positionExport();
+  }
+  const toolbar = btnExport.closest(".toolbar");
+  function positionExport() {
+    if (!exportMenu.classList.contains("open")) return;
+    const anchor = btnExport.getBoundingClientRect();
+    if (anchor.bottom <= 0 || anchor.top >= toolbar.clientHeight) {
+      setExportOpen(false);
+      return;
+    }
+    const left = Math.min(anchor.left, window.innerWidth - exportMenu.offsetWidth - 6);
+    const top = Math.min(anchor.bottom + 4, window.innerHeight - exportMenu.offsetHeight - 6);
+    exportMenu.style.setProperty("--menu-left", Math.max(6, left) + "px");
+    exportMenu.style.setProperty("--menu-top", Math.max(6, top) + "px");
+  }
   btnExport.addEventListener("click", (e) => {
     e.stopPropagation();
-    exportMenu.classList.toggle("open");
+    setExportOpen(!exportMenu.classList.contains("open"));
   });
   btnExportJson.addEventListener("click", () => {
-    exportMenu.classList.remove("open");
+    setExportOpen(false);
     exportAsJson();
   });
   btnExportMd.addEventListener("click", () => {
-    exportMenu.classList.remove("open");
+    setExportOpen(false);
     exportAsMd();
   });
-  document.addEventListener("click", () => exportMenu.classList.remove("open"));
+  document.addEventListener("click", () => setExportOpen(false));
+  document.addEventListener("focusin", e => {
+    if (!btnExport.parentElement.contains(e.target)) setExportOpen(false);
+  });
+  window.addEventListener("resize", positionExport);
+  toolbar.addEventListener("scroll", positionExport, { passive: true });
   (function initDetailResize() {
     let startX, startW;
     function onMouseDown(e) {
@@ -1361,7 +1423,7 @@
     function onMouseMove(e) {
       const dx = startX - e.clientX;
       const newW = Math.max(200, Math.min(startW + dx, window.innerWidth * 0.85));
-      detailPanel.style.width = newW + "px";
+      detailPanel.style.setProperty("--detail-width", newW + "px");
     }
     function onMouseUp() {
       detailPanel.classList.remove("resizing");
@@ -1371,11 +1433,14 @@
     }
     detailResizeHandle.addEventListener("mousedown", onMouseDown);
   })();
-  btnSendToggle.addEventListener("click", () => {
-    const isOpen = sendPanel.classList.toggle("open");
-    btnSendToggle.classList.toggle("active", isOpen);
-    if (isOpen) sendInput.focus();
-  });
+  function setComposerOpen(open) {
+    sendPanel.inert = !open;
+    sendPanel.classList.toggle("open", open);
+    btnSendToggle.classList.toggle("active", open);
+    btnSendToggle.setAttribute("aria-expanded", String(open));
+    if (open) sendInput.focus();
+  }
+  btnSendToggle.addEventListener("click", () => setComposerOpen(!sendPanel.classList.contains("open")));
   btnSend.addEventListener("click", sendWsMessage);
   sendInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1387,24 +1452,37 @@
   filterSent.addEventListener("change", applyFilters);
   filterReceived.addEventListener("change", applyFilters);
   document.addEventListener("keydown", (e) => {
-    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
-    if (e.key === "Escape") {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (exportMenu.classList.contains("open")) {
+      if (e.key === "Escape") {
+        setExportOpen(false);
+        btnExport.focus({preventScroll: true});
+      }
+      return;
+    }
+    if (e.key === "Escape" && sendPanel.contains(e.target)) {
+      setComposerOpen(false);
+      btnSendToggle.focus({preventScroll: true});
+      return;
+    }
+    if (e.key === "Escape" && e.target.tagName !== "SELECT" && detailPanel.classList.contains("open")) {
       closeDetail();
       return;
     }
+    if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
     if (filteredMessages.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       const next = Math.min(selectedIndex + 1, filteredMessages.length - 1);
       selectMessage(next);
-      const rows = messageList.querySelectorAll(".msg-row, .log-row");
+      const rows = messageList.children;
       if (rows[next]) rows[next].scrollIntoView({ block: "nearest" });
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
       const prev = Math.max(selectedIndex - 1, 0);
       selectMessage(prev);
-      const rows = messageList.querySelectorAll(".msg-row, .log-row");
+      const rows = messageList.children;
       if (rows[prev]) rows[prev].scrollIntoView({ block: "nearest" });
     }
   });

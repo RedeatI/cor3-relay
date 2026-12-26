@@ -328,8 +328,22 @@ if (api && typeof window !== 'undefined' && typeof document !== 'undefined' && !
     host.Cor3UiLanguage = language;
     let source: { refresh(): void; dispose(): void } | undefined;
     if (/^(chrome|moz)-extension:$/.test(location.protocol)) {
-        source = followGameLanguageInExtension(api, location, language.useGameLanguage);
-        const mount = () => bindDocument(language, document);
+        const popup = location.pathname === '/popup.html' ? document.documentElement : null;
+        let awaitingLocale = !!popup;
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        function reveal() {
+            if (!awaitingLocale) return;
+            awaitingLocale = false;
+            clearTimeout(deadline);
+            popup?.removeAttribute('data-awaiting-locale');
+        }
+        popup?.setAttribute('data-awaiting-locale', '');
+        source = followGameLanguageInExtension(api, location, language.useGameLanguage, popup ? reveal : undefined);
+        const mount = () => {
+            bindDocument(language, document);
+            // Slow or sleeping game tabs should never hold up access to the extension.
+            if (awaitingLocale) deadline = setTimeout(reveal, 520);
+        };
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true });
         else mount();
     } else if (window.top === window && (location.origin === 'https://cor3.gg' || location.origin === 'https://os.cor3.gg')) {

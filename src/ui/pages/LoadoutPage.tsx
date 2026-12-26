@@ -390,20 +390,38 @@ export function LoadoutPage({
                         </button>
                     </div>
                     <div>
-                        <div class="v2-loadout-row">
-                            <select value={ability} onInput={(event) => changeAbility((event.currentTarget as HTMLSelectElement).value as LoadoutAbility)}>
-                                {ABILITY_OPTIONS.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
-                            </select>
-                            <select value={target} onInput={(event) => onTargetChange((event.currentTarget as HTMLSelectElement).value)}>
-                                {targetOptions.length === 0 ? (
-                                    <option value="">{tr('No {type} available', { type: ability === 'DECRYPT' ? tr('file types') : tr('server types') })}</option>
-                                ) : targetOptions.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
-                            </select>
-                            <input type="number" min={0} value={power} onInput={(event) => onPowerChange(Number((event.currentTarget as HTMLInputElement).value))} />
+                        <div class="v2-loadout-row v2-loadout-goal">
+                            <label>
+                                {tr('Purpose')}
+                                <select value={ability} onInput={(event) => changeAbility((event.currentTarget as HTMLSelectElement).value as LoadoutAbility)}>
+                                    {ABILITY_OPTIONS.map((entry) => (
+                                        <option key={entry} value={entry}>
+                                            {entry === 'HACK' ? tr('Server access') : entry === 'DECRYPT' ? tr('File decryption') : tr('Search')}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label>
+                                {ability === 'DECRYPT' ? tr('File type') : tr('Server type')}
+                                <select value={target} disabled={!targetOptions.length} onInput={(event) => onTargetChange((event.currentTarget as HTMLSelectElement).value)}>
+                                    {targetOptions.length === 0 ? (
+                                        <option value="">{tr('No {type} available', { type: ability === 'DECRYPT' ? tr('file types') : tr('server types') })}</option>
+                                    ) : !target ? <option disabled value="">{tr('Choose a type')}</option> : null}
+                                    {targetOptions.map((entry) => <option key={entry} value={entry}>{entry}</option>)}
+                                </select>
+                            </label>
+                            <label>
+                                {tr('Required power')}
+                                <input type="number" min={0} value={power} onInput={(event) => onPowerChange(Number((event.currentTarget as HTMLInputElement).value))} />
+                            </label>
                         </div>
-                        <div class="v2-actions">
-                            <button type="button" disabled={busy || target.length === 0} onClick={() => void onApplyWeakest()}>{tr('Apply weakest (min power)')}</button>
-                            <button type="button" disabled={busy || target.length === 0} onClick={() => void onApply()}>{tr('Apply optimized (keep current if sufficient)')}</button>
+                        <div class="v2-actions v2-loadout-plans">
+                            <button type="button" disabled={busy || target.length === 0} onClick={() => void onApplyWeakest()}>
+                                {tr('Apply minimum')} <small>{tr('Lowest power that fits')}</small>
+                            </button>
+                            <button type="button" disabled={busy || target.length === 0} onClick={() => void onApply()}>
+                                {tr('Optimize')} <small>{tr('Keep current gear if sufficient')}</small>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -415,7 +433,7 @@ export function LoadoutPage({
                 onToggle={(event) => onPanelOpenChange('loadout.hardware', (event.currentTarget as HTMLDetailsElement).open)}
             >
                 <summary class="v2-loadout-section-head">
-                    {tr('Hardwares')}
+                    {tr('Hardware')}
                     <span class="v2-muted">{tr('{count} owned', { count: loadout.ownedHardware })}</span>
                 </summary>
                 <div class="v2-loadout-section-body">
@@ -455,7 +473,7 @@ export function LoadoutPage({
                 onToggle={(event) => onPanelOpenChange('loadout.software', (event.currentTarget as HTMLDetailsElement).open)}
             >
                 <summary class="v2-loadout-section-head">
-                    {tr('Softwares')}
+                    {tr('Software')}
                     <span class="v2-muted">
                         {tr('{equipped} equipped / {owned} owned', { equipped: loadout.equippedSoftwareIds.length, owned: loadout.software.length })}
                     </span>
@@ -618,7 +636,7 @@ function LoadoutFeedbackLine({
         : active?.tone === 'ok'
             ? 'v2-text-ok'
             : active?.tone === 'warn' ? 'v2-text-warn' : '';
-    return <p class={`v2-muted v2-loadout-feedback ${tone}`}>{message}</p>;
+    return <p role="status" class={`v2-muted v2-loadout-feedback ${tone}`}>{message}</p>;
 }
 
 export function LoadoutNotes() {
