@@ -50,7 +50,7 @@ export function compileLanguage(): void {
         const messages = { extension_description: { message: uiCatalog.format(locale.id, 'extension.description') } };
         writeGenerated(join(directory, 'messages.json'), JSON.stringify(messages, null, 2) + '\n');
     }
-    for (const name of ['ui-language', 'game-ui-language-worker', 'loadout-details', 'loadout-plan-cache', 'expedition-goals', 'loadout-presets', 'stash-space', 'expedition-mailbox']) generateScript(name, true);
+    for (const name of ['activity-history', 'desk-window', 'preference-transfer', 'workspace-tools', 'ui-language', 'game-ui-language-worker', 'loadout-details', 'loadout-plan-cache', 'expedition-goals', 'mercenary-value', 'loadout-presets', 'loadout-finder', 'stash-space', 'stash-rental', 'market-cleanup', 'job-resources', 'sai-markers', 'expedition-mailbox']) generateScript(name, true);
 }
 
 if (process.argv[1]?.endsWith('compile-language.ts')) compileLanguage();

@@ -19,7 +19,7 @@ What did you expect to see, and what happened instead?
 ## Your setup
 
 - Relay version shown in C3
-- Chrome or Edge version and operating system
+- Chrome, Edge or Firefox version and operating system
 - Game language
 
 ## Useful details

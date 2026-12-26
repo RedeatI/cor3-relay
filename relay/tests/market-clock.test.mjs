@@ -119,3 +119,31 @@ test('turning off the real page market switch during a checkpoint prevents queue
  await tick;
  assert.deepEqual(admissions,[]);
 });
+
+test('a scoped cooldown asks for one fresh market read without advancing the scheduled reset',()=>{
+ const f=factory(),reset=iso(at+7200000),until=at+10000;
+ const d={...cached(at+7200000),autoJobsCooldownsV1:[{id:'game',market:'dark',until,reset,taken:true}]};
+ assert.equal(f.plan(d,{},at).at,until+2000);
+ const due=f.plan(d,{},until+2000);
+ assert.deepEqual(Array.from(due.markets),['dark']);
+ assert.equal(due.deadlines.dark,Date.parse(reset));
+ for(const flags of [{autoRunMarketJobsEnabled:false},{autoFinishAllJobsEnabled:true},{autoUpdateMarkets:false}])
+  assert.equal(f.plan({...d,...flags},{},until+2000).due,false);
+ d.marketReadProofs={dark:{status:'ok',at:until+1,complete:false}};
+ assert.equal(f.plan(d,{},until+2000).due,true);
+ d.marketReadProofs.dark.complete=true;
+ assert.equal(f.plan(d,{},until+2000).due,false);
+ d.marketReadProofs.dark.at=until-1;
+ d.darkMarketData.nextJobsResetAt=iso(at+7100000);
+ assert.equal(f.plan(d,{},until+2000).due,false);
+});
+
+test('one job recheck cannot delay the next cooldown or the market reset',()=>{
+ const f=factory(),deadline=at+90000,reset=iso(deadline),d=cached(deadline);
+ const saved={retryByMarket:{dark:{deadline,recheck:at+4000,nextAt:at+130000,count:3}}};
+ d.autoJobsCooldownsV1=[{market:'dark',reset,until:at+2000}];
+ assert.equal(f.plan(d,saved,at+5000).due,false);
+ d.autoJobsCooldownsV1[0].until+=10000;
+ assert.deepEqual(Array.from(f.plan(d,saved,at+14000).markets),['dark']);
+ assert.ok(f.plan(d,saved,deadline+2000).markets.includes('dark'));
+});

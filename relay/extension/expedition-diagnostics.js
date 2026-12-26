@@ -251,6 +251,11 @@
       }
     }
     .diagnostic-group p { padding:8px 9px; }
+    .diagnostic-week article { padding:8px 9px; border-top:1px solid #30505a; overflow-wrap:anywhere; }
+    .diagnostic-week article strong { color:var(--accent, #8bd7e1); font-variant-numeric:tabular-nums; }
+    .diagnostic-week article p { padding:2px 0; line-height:1.55; }
+    .diagnostic-week article .attention { color:#ffd491; }
+    .diagnostic-week > p { opacity:.8; }
     .diagnostic-flags p + p:not(:empty) { border-block-start:1px solid var(--status-rule); }
     .diagnostic-cache p:not(:empty), #diagnostic-event-history:not([hidden]) {
       margin:6px 8px 8px;
@@ -387,6 +392,9 @@
   const cacheSummary = textNode("p", "");
   const cacheRows = document.createElement("dl");
   cacheCard.append(cacheSummary, cacheRows);
+  const weekCard = addStatusSection(c3Copy("c3.activity.title","近 7 天运行记录"), "c3.activity.title", "week", true);
+  const weekRows = document.createElement("div");
+  weekCard.append(weekRows, textNode("p", c3Copy("c3.activity.note","只统计已记录的事件 · 北京时间"), "c3.activity.note"));
   const eventCard = addStatusSection(c3Copy("c3.status.events","近期事件"), "c3.status.events", "events", true);
   const eventFilters = document.createElement("div");
   eventFilters.className = "event-filters";
@@ -427,6 +435,41 @@
   eventHistory.id = "diagnostic-event-history";
   eventHistory.hidden = true;
   eventCard.append(eventFilters, eventsList, noEvents, eventHistory);
+  let weekKey;
+  function renderWeek(history) {
+    const days = Array.isArray(history) ? history.slice(0, 7) : [];
+    const key = JSON.stringify([formatTag(), days]);
+    if (key === weekKey) return;
+    weekKey = key;
+    const rows = [];
+    for (const day of days) {
+      if (!Number.isFinite(day?.lastAt) || !day.counts) continue;
+      const line = document.createElement("article");
+      line.append(textNode("strong", time(day.lastAt)));
+      const detail = (id, fallback, names, alert = false) => {
+        const counts = {};
+        let show = false;
+        for (const name of names) {
+          const n = day.counts[name];
+          counts[name] = Number.isSafeInteger(n) && n > 0 ? n : 0;
+          if (counts[name]) show = true;
+        }
+        if (!show) return;
+        const p = textNode("p", c3Copy(id, fallback, counts));
+        if (alert) p.className = "attention";
+        line.append(p);
+      };
+      detail("c3.activity.jobs", "委托 · 成功 {done} · 失败 {failed} · 跳过 {skipped}", ["done","failed","skipped"]);
+      detail("c3.activity.reasons", "冷却或维护 {cooldown} · 能力不足 {power} · 未确认 {unconfirmed}", ["cooldown","power","unconfirmed"], true);
+      detail("c3.activity.terminal", "终端 · 提交 {submitted} · 收到反馈 {feedback} · 重新定位 {repositioned}", ["submitted","feedback","repositioned"]);
+      detail("c3.activity.issues", "参数切换异常 {navigation} · 无回包 {noReply} · 其他异常 {puzzleErrors}", ["navigation","noReply","puzzleErrors"], true);
+      detail("c3.activity.ice", "ICE Wall · 完成 {iceComplete} · 报错 {iceErrors}", ["iceComplete","iceErrors"]);
+      detail("c3.activity.interruptions", "后台检查间隔过长 {heartbeat} · 批次停滞 {watchdog}", ["heartbeat","watchdog"], true);
+      rows.push(line);
+    }
+    if (!rows.length) rows.push(textNode("p", c3Copy("c3.activity.empty","暂无运行记录")));
+    weekRows.replaceChildren(...rows);
+  }
   details.append(title, output);
   shadow.append(style, details);
   if (!document.body) return;
@@ -517,6 +560,7 @@
     publish(cacheSummary, c3Copy("c3.status.account-cache-unconfirmed","账号缓存未确认"));
     cacheSummary.hidden = false;
     renderCache([]);
+    renderWeek([]);
     renderEvents([]);
     displayedDocument = null;
     confirmedCache = null;
@@ -601,6 +645,7 @@
     publish(cacheSummary, cacheVerified ? "" : cached ? c3Copy("c3.status.read-unconfirmed-showing-the-last-verified-cache","读取暂未确认，显示上次缓存") : c3Copy("c3.status.account-cache-unconfirmed-2","账号缓存未确认{value1}",{value1:cacheCode}));
     cacheSummary.hidden = cacheVerified;
     renderCachedRows(cached);
+    renderWeek(cached?.activityHistory);
     const operations = Array.isArray(cached?.operationEvents) ? cached.operationEvents.slice(-24) : [];
     const dailyDescription = entry => {
       if (!label(entry.step) || operations.some(row => row?.code === "daily." + entry.step && Math.abs(row.at - entry.at) <= 1000)) return "";

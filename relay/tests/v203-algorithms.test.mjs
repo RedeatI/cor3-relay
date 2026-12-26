@@ -177,3 +177,14 @@ test('the actual decoded-file flow refreshes legacy job conditions before comple
  const f=decryptFlow({getMarketNameById:()=> 'HOME',waitForEvent:async(type,_ms,predicate)=>{assert.equal(type,'COR3_WS_MARKET');const r={market:{recentJobs:[{id:'job-1',conditions:{items:[{type:'DecryptFile',details:{fileExtension:'eb52x'}}]},canComplete:true}]}};assert.ok(predicate(r));return r;},stepCompleteJob:async()=>{completions++;if(!job.canComplete)throw Error('job-conditions-not-met');return {credits:100};}});
  assert.equal((await f.c.runDecryptFlow('file','file.eb52x',job,false)).credits,100);assert.equal(completions,2);assert.equal(job.conditions[0].type,'DecryptFile');assert.deepEqual(f.actions,['get.jobs']);
 });
+
+test('highest attainable power is reported for an unknown or impossible requirement regardless of equipment',()=>{
+ const {a}=algorithms(),data=loadout();
+ for(const minimum of [0,500]){
+  const plan=a.plan(data,null,'DECRYPT','.eb52x',minimum);
+  assert.equal(plan.power,50);
+  assert.equal(plan.sufficient,minimum===0);
+ }
+ const minimum=a.plan(data,null,'DECRYPT','.eb52x',15,'weakest');
+ assert.ok(minimum.sufficient&&minimum.power>=15&&minimum.power<50);
+});

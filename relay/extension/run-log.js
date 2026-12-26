@@ -4,6 +4,31 @@
  const URL_USERINFO = /\b((?:https?|wss?):\/\/)[^\s/?#@:]+:[^\s/?#@]*@/gi;
  const headers=/(^|[\s,])((?:set-cookie|cookie|proxy-authorization|authorization|x-(?:api-key|csrf-token|xsrf-token))[ \t]*:[ \t]*)[^\r\n]*/gi;
  const fields=/(\b(?:authorization|cookie|password|secret|token|jwt|session(?:[_-]?id)?|sid|(?:bearer|access|refresh|auth|id|api|csrf|xsrf)[_-]?token|client[_-]?secret|api[_-]?key)["']?\s*[:=]\s*)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|"[^\r\n]*|'[^\r\n]*|\[REDACTED\]|[^\s,;}&\]]+)/gi;
+ // Old game search logs are HTML fragments. Read their text without
+ // handing page-provided markup to an HTML element or loading its resources.
+ function plainLog(value){
+  if(typeof value!=='string')return '';
+  const source=value.slice(0,65536),out=[];
+  const tags=/<(\/?)([a-z][a-z0-9-]*)(?=[\s/>])[^<>]*>/gi;
+  let match,last=0,skip=null;
+  while((match=tags.exec(source))){
+   const name=match[2].toLowerCase(),closing=!!match[1];
+   if(!skip){
+    out.push(source.slice(last,match.index));
+    if(!closing&&['script','style','template'].includes(name))skip=name;
+    if(name==='br'||(closing&&['div','p','li','tr'].includes(name)))out.push('\n');
+   }else if(closing&&name===skip)skip=null;
+   last=tags.lastIndex;
+  }
+  if(!skip)out.push(source.slice(last));
+  const entities={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' '};
+  const decoded=out.join('').replace(/&(amp|lt|gt|quot|apos|nbsp|#\d{1,7}|#x[0-9a-f]{1,6});/gi,(full,token)=>{
+   if(token[0]!=='#')return entities[token.toLowerCase()]||full;
+   const code=Number(token.slice(1).replace(/^x/i,'0x'));
+   return code>0&&code<=0x10ffff&&!(code>=0xd800&&code<=0xdfff)?String.fromCodePoint(code):full;
+  });
+  return text(decoded.trim());
+ }
  function text(value){
   return String(value).replace(URL_USERINFO,'$1[REDACTED]@').replace(headers,'$1$2[REDACTED]')
    .replace(/\bBearer\s+(?!\[REDACTED\])[A-Za-z0-9._~+/=-]+/gi,'Bearer [REDACTED]')
@@ -107,5 +132,5 @@
   function snapshot(){const current=scope();return current?.accountId&&current?.documentId&&current.accountId+':'+current.documentId===key?copyRows(entries):[];}
   return Object.freeze({log,flush:async()=>{while(flight||pending){if(!flight)drain();await flight;}},snapshot,stats:()=>({...stats})});
  }
- root.Cor3RunLog=Object.freeze({text,redact,diagnosticMessage,diagnosticRows,errorRows,create});
+ root.Cor3RunLog=Object.freeze({text,plainLog,redact,diagnosticMessage,diagnosticRows,errorRows,create});
 })(globalThis);

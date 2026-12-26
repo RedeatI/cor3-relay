@@ -386,7 +386,7 @@
       const glyph=document.createElementNS(svg.namespaceURI,'path');
       svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
       glyph.setAttribute('d',path);svg.append(glyph);
-      button.type='button';button.append(svg,caption);nav.append(button);
+      button.type='button';button.dataset.relayJump=key;button.append(svg,caption);nav.append(button);
       function translate(){
         setPopupMessage(caption,key,{},label);
         setPopupAttribute(button,'aria-label',key,{},label);
@@ -588,6 +588,11 @@
   }
   function updateDailyTimer(now) {
     const remaining = formatDailyCountdown(now);
+    if (remaining === "--:--:--") {
+      dailyTimerLine.hidden = true;
+      return;
+    }
+    dailyTimerLine.hidden = false;
     setPopupMessage(dailyTimerLine, "popup.dailyNextTaskRemaining", { remaining }, `⏳ Next Task: ${remaining}`);
   }
   function calcStreakBonus(streak, rewardsData) {
@@ -608,6 +613,8 @@
     const streak = Number.isSafeInteger(data.currentStreak) && data.currentStreak >= 0 ? String(data.currentStreak) : "--";
     const difficulty = typeof data.difficulty === "string" ? data.difficulty : "";
     state.dailyNextTaskTime = data.nextTaskTime ? new Date(data.nextTaskTime).getTime() : null;
+    const meta = dailyClaimed.closest?.(".daily-ops-meta");
+    if (meta) meta.hidden = typeof data.hasClaimedToday !== "boolean" && streak === "--" && !difficulty;
     if (typeof data.hasClaimedToday === "boolean") {
       if (data.hasClaimedToday) setPopupMessage(dailyClaimed, "popup.yes", {}, "Yes");
       else setPopupMessage(dailyClaimed, "popup.no", {}, "No");
@@ -981,7 +988,7 @@
     });
   }
   async function sendAutoRefreshToContent() {
-    const tab = await getCor3Tab();
+    const tab = await getCor3Tab().catch(()=>null);
     if (tab) {
       Cor3CenterUi.send(tab.id, {
         action: "updateAutoRefresh",
@@ -2503,16 +2510,17 @@
       html += `<div style="font-size:11px;color:var(--accent-green);margin-bottom:4px;"><span data-i18n-key="popup.credits">💰 Credits:</span> ${_escapeMarkupValue(md.userCredits.toLocaleString(popupLocaleTag()))}</div>`;
     }
     if (rep) {
-      const pct = rep.requiredReputation > 0 ? Math.min(100, Math.floor(rep.progress / rep.requiredReputation * 100)) : 0;
-      const formatMetric = value => _escapeMarkupValue(Number.isFinite(value) ? value.toLocaleString(popupLocaleTag()) : value);
-      const flag = value => value ? '<span data-i18n-key="popup.yes">Yes</span>' : '<span data-i18n-key="popup.no">No</span>';
-      html += `<div style="font-size:11px;color:var(--text-muted);margin-bottom:2px;"><span data-i18n-key="popup.reputationLevel">Reputation — Level</span> ${_escapeMarkupValue(rep.level)}</div>`;
-      html += `<div class="market-rep-bar"><div class="market-rep-fill" style="width:${_escapeMarkupValue(pct)}%"></div></div>`;
-      html += `<div style="font-size:10px;color:var(--text-dim);margin-bottom:4px;">`;
-      html += `<span data-i18n-key="popup.marketReputationProgress">Progress</span>: ${formatMetric(rep.progress)}/${formatMetric(rep.requiredReputation)} · `;
-      html += `<span data-i18n-key="popup.marketReputationLocked">Level locked</span>: ${flag(rep.isLevelLocked)} · `;
-      html += `<span data-i18n-key="popup.marketReputationMax">Max level</span>: ${flag(rep.isMaxLevel)}`;
-      html += `</div>`;
+      const rank = globalThis.Cor3JobBatchFactory.reputationState(rep);
+      const formatMetric = value => Number.isFinite(value) && value >= 0 ? _escapeMarkupValue(value.toLocaleString(popupLocaleTag())) : "—";
+      const hint = rank.restricted ? ' data-i18n-title-key="c3.market.levelRestriction"' : '';
+      html += `<div class="market-rank"><span${hint}><span data-i18n-key="popup.reputationLevel">Reputation — Level</span> ${formatMetric(rep.level)}</span>`;
+      if (rank.max) html += '<span class="market-rank-max" data-i18n-key="c3.copy.max-level">Max level</span>';
+      else if (rank.locked) html += '<span class="market-rank-locked" data-i18n-key="c3.copy.level-locked">Level locked</span>';
+      if (rank.known) {
+        html += `<span class="market-xp"><span data-i18n-key="popup.marketReputationProgress">Progress</span> ${formatMetric(rep.progress)} / ${formatMetric(rep.requiredReputation)}</span>`;
+      }
+      html += "</div>";
+      if (rank.known) html += `<div class="market-rep-bar"><div class="market-rep-fill" style="width:${rank.percent}%"></div></div>`;
     }
     const { current: currentJobs, history: jobHistory } = marketJobRows(md);
     const lots = Array.isArray(md.lots) ? md.lots.filter(lot => lot && typeof lot === "object") : [];
@@ -2678,7 +2686,7 @@
     const cleanupBtnMap = { home: "cleanupCoreMarketBtn", dark: "cleanupDarkMarketBtn", soyuz: "cleanupSoyuzMarketBtn", usol: "cleanupUsolMarketBtn" };
     const cleanupBtn = document.getElementById(cleanupBtnMap[idPrefix]);
     if (cleanupBtn) {
-      const hasFailedJobs = Array.isArray(md.recentJobs) && md.recentJobs.some(job => job?.status === "FAILED");
+      const hasFailedJobs = Array.isArray(md.recentJobs) && md.recentJobs.some(job => job?.status === "FAILED" || job?.status === "EXPIRED");
       cleanupBtn.style.display = hasFailedJobs ? "" : "none";
     }
   }
@@ -2845,6 +2853,7 @@
         observeCenterRead(loadUsolMarket());
         refreshAllTimestamps();
       }
+      if (changes.networkMapSummaryV1) renderMapSummary(changes.networkMapSummaryV1.newValue);
       if (changes.serverMaintenanceMap) {
         Cor3CenterStore.get(["darkMarketData", "darkMarketAvailable", "soyuzMarketData", "soyuzMarketAvailable", "usolMarketData", "usolMarketAvailable"], (r) => {
           const map = changes.serverMaintenanceMap.newValue;
@@ -2869,8 +2878,18 @@
     message.dataset.marketCacheMissing = "";
     return message;
   }
+  function renderMapSummary(row){
+    const el=document.getElementById('mapSummary');
+    if(!el)return;
+    el.hidden=!row||![row.servers,row.links,row.hidden,row.at].every(v=>Number.isSafeInteger(v)&&v>=0)||row.hidden>row.links;
+    if(el.hidden)return;
+    setPopupMessage(el,'popup.mapSummary',{servers:row.servers,links:row.links,hidden:row.hidden},
+      'Map · '+row.servers+' servers · '+row.links+' links · '+row.hidden+' hidden');
+    el.title=new Date(row.at).toLocaleString();
+  }
   function initMarketCacheLoad() {
-    Cor3CenterStore.get(["marketData", "darkMarketData", "darkMarketAvailable", "darkMarketMaintenanceEndsAt", "darkMarketBlockerServer", "soyuzMarketData", "soyuzMarketAvailable", "soyuzMarketMaintenanceEndsAt", "soyuzMarketBlockerServer", "usolMarketData", "usolMarketAvailable", "usolMarketMaintenanceEndsAt", "usolMarketBlockerServer", "serverMaintenanceMap"], (result) => {
+    Cor3CenterStore.get(["marketData", "darkMarketData", "darkMarketAvailable", "darkMarketMaintenanceEndsAt", "darkMarketBlockerServer", "soyuzMarketData", "soyuzMarketAvailable", "soyuzMarketMaintenanceEndsAt", "soyuzMarketBlockerServer", "usolMarketData", "usolMarketAvailable", "usolMarketMaintenanceEndsAt", "usolMarketBlockerServer", "serverMaintenanceMap", "networkMapSummaryV1"], (result) => {
+      renderMapSummary(result.networkMapSummaryV1);
       if (result.marketData) {
         if (result.marketData.nextJobsResetAt) state.coreNextJobsResetAt = result.marketData.nextJobsResetAt;
         if (result.marketData.market && result.marketData.market.marketName) {
@@ -3167,13 +3186,15 @@
   }
   function initAutoDailyHack() {
     Cor3CenterStore.get("autoDailyHackEnabled", (data) => {
-      if(typeof data.autoDailyHackEnabled!=="boolean") {
+      if(typeof data?.autoDailyHackEnabled!=="boolean") {
+        if(centerFullPreferenceReady)return;
         autoDailyHackToggle.indeterminate=true;autoDailyHackToggle.disabled=true;
         if(dailyHackStatus)setPopupMessage(dailyHackStatus, "popup.notRead", {}, "未读取");
         return;
       }
       autoDailyHackToggle.checked = !!data.autoDailyHackEnabled;
       autoDailyHackToggle.indeterminate=false;
+      autoDailyHackToggle.disabled=!!state.isHelper||!centerFullPreferenceReady;
       updateDailyHackStatusLabel(autoDailyHackToggle.checked);
       Cor3CenterStore.get("dailyHackNextCheckAt", (local) => {
         renderDailyHackSchedule(local.dailyHackNextCheckAt);
@@ -3255,12 +3276,31 @@
       }
     });
   }
+  let marketPreferenceRevision=0;
+  async function syncMarketPreference(){
+    if(!autoUpdateMarketsToggle)return;
+    const revision=++marketPreferenceRevision;
+    try{
+      const values=await Cor3CenterStore.get('autoUpdateMarkets');
+      if(revision!==marketPreferenceRevision)return;
+      if(typeof values.autoUpdateMarkets!=='boolean')throw Error();
+      autoUpdateMarketsToggle.checked=values.autoUpdateMarkets;
+      autoUpdateMarketsToggle.indeterminate=false;
+      autoUpdateMarketsToggle.disabled=!!state.isHelper||!centerFullPreferenceReady;
+      updateAutoUpdateMarketsStatus();
+    }catch{
+      if(revision===marketPreferenceRevision)showCenterPreferenceUnknown(autoUpdateMarketsToggle,autoUpdateMarketsStatus);
+    }
+  }
   function initAutoUpdateMarketsToggle() {
     if (!autoUpdateMarketsToggle) return;
-    autoUpdateMarketsToggle.addEventListener("change", () => {
-      const isEnabled = autoUpdateMarketsToggle.checked;
-      Cor3CenterStore.set({ autoUpdateMarkets: isEnabled });
-      updateAutoUpdateMarketsStatus();
+    autoUpdateMarketsToggle.addEventListener("change", async () => {
+      const enabled=autoUpdateMarketsToggle.checked;
+      ++marketPreferenceRevision;
+      autoUpdateMarketsToggle.disabled=true;
+      try{await Cor3CenterStore.set({autoUpdateMarkets:enabled});}
+      catch{setPopupMessage(autoUpdateMarketsStatus,'popup.toolsRetry');}
+      await syncMarketPreference();
     });
   }
   function autoChatStatusLabel(entry) {
@@ -3325,12 +3365,7 @@
       secretFinderLogEl.style.display = "none";
       return;
     }
-    const template = document.createElement("template");
-    template.innerHTML = value.slice(0, 65536);
-    for (const node of template.content.querySelectorAll("script, style, template")) node.remove();
-    for (const node of template.content.querySelectorAll("br")) node.replaceWith(document.createTextNode("\n"));
-    for (const node of template.content.querySelectorAll("div, p, li, tr")) node.append(document.createTextNode("\n"));
-    const text = template.content.textContent.trim();
+    const text = globalThis.Cor3RunLog?.plainLog(value) || "";
     secretFinderLogEl.textContent = text;
     secretFinderLogEl.style.whiteSpace = "pre-wrap";
     secretFinderLogEl.style.display = text ? "" : "none";
@@ -3379,7 +3414,7 @@
         const expanded = togglesBody.style.display !== "none";
         togglesShowMoreBtn.setAttribute("aria-expanded", String(expanded));
         setPopupMessage(togglesShowMoreBtn, expanded ? "popup.hideToggles" : "popup.showToggles",
-          undefined, expanded ? "Hide toggles ▴" : "Show toggles ▾");
+          undefined, expanded ? "Collapse" : "Settings");
       };
       togglesShowMoreBtn.addEventListener("click", () => {
         togglesBody.style.display = togglesBody.style.display === "none" ? "" : "none";
@@ -3417,6 +3452,7 @@
   function initToggleStorageListeners() {
     let dailyRevision = 0;
     Cor3CenterStore.onChanged.addListener((changes, area) => {
+      if(area==='local'&&changes.autoUpdateMarkets)void syncMarketPreference();
       if (area === "local" && (changes.dailyHackDiagnostics || changes.dailyHackLog)) {
         renderDailyHackDiagnostics();
       }
@@ -3536,6 +3572,60 @@
     const { stashData } = await Cor3CenterStore.get("stashData");
     renderInventory(stashData);
   }
+  function renderRentalActions(saved) {
+    const root=document.getElementById('rentalTools');
+    if(!root)return;
+    const notice=document.getElementById('rentalNotice'),renew=document.getElementById('renewStorage');
+    const {offers,renewal}=globalThis.Cor3StashRental.catalog(saved.specialistsData);
+    const box=document.getElementById('rentalOffers'),pending=saved.stashRentalIntentV1;
+    const report=key=>{notice.hidden=!key;if(key)setPopupMessage(notice,key);};
+    const waiting=pending?.status==='waiting';
+    report(waiting?'popup.rentalWaiting':pending?.updated>Date.now()-600000?(pending.status==='confirmed'?'popup.rentalConfirmed':'popup.rentalReview'):null);
+    renew.checked=saved.autoStashRenewEnabled===true;
+    renew.disabled=false;
+    renew.onchange=async()=>{
+      renew.disabled=true;
+      try{await Cor3CenterStore.set({autoStashRenewEnabled:renew.checked});}
+      catch{renew.checked=saved.autoStashRenewEnabled===true;report('popup.toolsRetry');}
+      finally{renew.disabled=false;}
+    };
+    function attach(button,plan){
+      if(!button||!plan)return;
+      button.disabled=waiting;
+      let until=0;
+      const label=()=>setPopupMessage(button,plan.prior?'popup.extendRental':'popup.rentalBuy',plan.prior?{price:plan.credits}:{price:plan.credits,slots:plan.bonusSlots});
+      label();
+      button.onclick=async()=>{
+        if(button.disabled)return;
+        if(Date.now()>=until){
+          until=Date.now()+8000;
+          setPopupMessage(button,'popup.rentalConfirm',{price:plan.credits});
+          setTimeout(()=>{if(button.isConnected&&!button.disabled&&Date.now()>=until)label();},8100);
+          return;
+        }
+        until=0;
+        button.disabled=true;
+        report('popup.rentalCheck');
+        try{
+          const tab=await getCor3Tab();
+          if(!tab||!button.isConnected)throw Error();
+          const result=await Cor3CenterUi.send(tab.id,{action:'purchaseSpecialist',plan});
+          if(!result?.queued)throw Error();
+          setTimeout(()=>observeCenterRead(loadSpecialistTimers()),11000);
+        }catch{
+          report('popup.rentalReview');
+          label();button.disabled=false;
+        }
+      };
+    }
+    box.replaceChildren();
+    for(const offer of offers){
+      const btn=document.createElement('button');
+      btn.type='button';
+      box.append(btn);attach(btn,offer);
+    }
+    attach(document.getElementById('stashExtendBtn'),renewal);
+  }
   function clearSpecialistCard() {
     specialistClock = null;
     specialistTimerInfo.style.display = "none";
@@ -3544,9 +3634,11 @@
   async function loadSpecialistTimers() {
     const revision = ++specialistReadRevision;
     try {
-      const { specialistsData } = await Cor3CenterStore.get("specialistsData");
+      const saved = await Cor3CenterStore.get(["specialistsData","autoStashRenewEnabled","stashRentalIntentV1"]);
+      const {specialistsData}=saved;
       if (revision !== specialistReadRevision) return;
       await renderSpecialistTimers(specialistsData, revision);
+      if(revision===specialistReadRevision&&globalThis.Cor3StashRental)renderRentalActions(saved);
     } catch (e) {
       if (revision === specialistReadRevision) clearSpecialistCard();
     }
@@ -3554,25 +3646,26 @@
   async function renderSpecialistTimers(data, revision) {
     clearSpecialistCard();
     if (!Array.isArray(data?.specialists)) return;
-    let activeTemp = null;
-    let activeSpecialist = null;
+    const catalog=globalThis.Cor3StashRental?.catalog(data);
+    let activeTemp = catalog?.current?.item || null;
+    if(!catalog){
     for (const specialist of data.specialists) {
       if (!Array.isArray(specialist?.temporary)) continue;
       for (const temp of specialist.temporary) {
         if (temp?.owned && temp.expiresAt) {
           activeTemp = temp;
-          activeSpecialist = specialist;
           break;
         }
       }
       if (activeTemp) break;
     }
+    }
     if (!activeTemp || !activeTemp.expiresAt) return;
-    const expiresAt = new Date(activeTemp.expiresAt).getTime();
-    const gracePeriodEndAt = activeTemp.gracePeriodEndAt ? new Date(activeTemp.gracePeriodEndAt).getTime() : null;
+    const expiresAt = catalog?.current?.until ?? new Date(activeTemp.expiresAt).getTime();
+    const gracePeriodEndAt = catalog?.current ? catalog.current.grace || null : activeTemp.gracePeriodEndAt ? new Date(activeTemp.gracePeriodEndAt).getTime() : null;
     if (!Number.isFinite(expiresAt)) return;
     const bonusSlots = activeTemp.bonusSlots ?? "?";
-    const isInGrace = activeTemp.status === "IN_GRACE";
+    const isInGrace = catalog?.current ? expiresAt<=Date.now()&&gracePeriodEndAt>Date.now() : activeTemp.status === "IN_GRACE";
     let extendPriceId = null;
     let extendCredits = null;
     const prices = Array.isArray(activeTemp.prices) ? activeTemp.prices.filter(Boolean) : [];
@@ -3583,6 +3676,10 @@
       var priceEntry = creditsOnly || prices[0];
       extendPriceId = priceEntry.id;
       extendCredits = priceEntry.credits;
+    }
+    if(catalog){
+      extendPriceId=catalog.renewal?.priceId;
+      extendCredits=catalog.renewal?.credits;
     }
     var itemsToLose = 0;
     if (isInGrace) {
@@ -3662,38 +3759,6 @@
       detailsEl
     ));
     specialistTimerInfo.style.display = "";
-    var extBtn = document.getElementById("stashExtendBtn");
-    if (extBtn && extendPriceId) {
-      extBtn.addEventListener("click", function() {
-        extBtn.disabled = true;
-        setPopupMessage(extBtn, "popup.extending", {}, "Extending...");
-        getCor3Tab().then(function(tab) {
-          if (!tab) {
-            extBtn.disabled = false;
-            renderExtendLabel(extBtn);
-            return;
-          }
-          Cor3CenterUi.send(tab.id, {
-            action: "purchaseSpecialist",
-            specialistType: activeSpecialist.specialistType || "ENGINEER",
-            kind: activeTemp.kind || "TEMPORARY",
-            level: activeTemp.level,
-            priceId: extendPriceId
-          }).then(function() {
-            setPopupMessage(extBtn, "popup.sentRefreshing", {}, "Sent! Refreshing...");
-            setTimeout(function() {
-              Cor3CenterUi.send(tab.id, { action: "requestSpecialists" });
-            }, 2e3);
-            setTimeout(function() {
-              observeCenterRead(loadSpecialistTimers());
-            }, 4e3);
-          }).catch(function() {
-            extBtn.disabled = false;
-            renderExtendLabel(extBtn);
-          });
-        });
-      });
-    }
     specialistClock = now => {
       if (!isInGrace) setClockText(expiry, formatCountdown(expiresAt - now));
       if (isInGrace || gracePeriodEndAt !== null) {
@@ -3893,7 +3958,7 @@
         observeCenterRead(loadSpecialistTimers());
         refreshAllTimestamps();
       }
-      if (changes.specialistsData) {
+      if (changes.specialistsData || changes.autoStashRenewEnabled || changes.stashRentalIntentV1) {
         observeCenterRead(loadSpecialistTimers());
       }
     });
@@ -4825,6 +4890,7 @@
     return {
       enabled: !!settings.enabled,
       hasInsurance: !!settings.hasInsurance,
+      autoInsurance: settings.autoInsurance===true,
       disabledReason: settings.disabledReason || null
     };
   }
@@ -4875,7 +4941,10 @@
   function applySettingsToUi2(raw) {
     _settings = normalizeSettings(raw);
     if (autoSendMercenaryToggle) autoSendMercenaryToggle.checked = _settings.enabled;
-    if (mercInsuranceToggle) mercInsuranceToggle.checked = _settings.hasInsurance;
+    if (mercInsuranceToggle) {
+      mercInsuranceToggle.checked = _settings.hasInsurance;
+      mercInsuranceToggle.disabled = _settings.autoInsurance;
+    }
     renderWarning();
   }
   Cor3CenterStore.get("autoSendMerc", (data) => {
@@ -4914,7 +4983,7 @@
   }
   if (mercInsuranceToggle) {
     mercInsuranceToggle.addEventListener("change", async () => {
-      if (state.isHelper) return;
+      if (state.isHelper || _settings.autoInsurance) return;
       const finish = beginExpeditionPreferenceSave("mercSaveStatus");
       try {
         await Cor3CenterStore.update("autoSendMerc", { hasInsurance: mercInsuranceToggle.checked });
@@ -5701,75 +5770,53 @@
     Cor3CenterUi.command({ action: "scheduleAutoFinishAll" }).catch(() => {
     });
   });
-  async function dismissFailedJobsForMarket(marketKey, btn) {
-    const storageKey = { home: "marketData", dark: "darkMarketData", soyuz: "soyuzMarketData", usol: "usolMarketData" }[marketKey];
-    const data = await Cor3CenterStore.get(storageKey);
-    const md = data[storageKey];
-    if (!md || !md.recentJobs) return;
-    const failedJobs = md.recentJobs.filter((j) => j.status === "FAILED");
-    if (failedJobs.length === 0) return;
-    const marketId = MARKET_IDS2[marketKey];
-    if (!marketId) return;
-    const tab = await getCor3Tab();
-    if (!tab) return;
-    const dismissList = failedJobs.map((j) => ({ marketId, jobId: j.id }));
-    let resp;
-    try {
-      resp = await Cor3CenterUi.send(tab.id, {
-        action: "dismissFailedJobs",
-        jobs: dismissList,
-        marketKey
-      });
-    } catch (e) {
-      console.log("[COR3 Helper] dismissFailedJobs sendMessage error:", e);
-      return;
-    }
-    if (resp && (resp.queueResult === "queued" || resp.queueResult === "already-running")) {
-      const activeType = resp.queueStatus?.active;
-      const labels = {
-        "auto-jobs": ["popup.autoJobSolver", "Auto Job Solver"],
-        "auto-valuable": ["popup.autoValuableSeller", "Auto Valuable Seller"],
-        "auto-update-markets": ["popup.autoUpdateMarkets", "Auto Update Markets"],
-        "auto-send": ["popup.mercenaryAutoExpeditionQueue", "Mercenary Auto Expedition"],
-        "clear-failed-jobs": ["popup.clearFailedJobsQueue", "Clear Failed Jobs"],
-      };
-      const label = activeType && Object.hasOwn(labels, activeType) ? labels[activeType] : null;
-      const activeName = label ? popupMessage(label[0], undefined, label[1])
-        : activeType || popupMessage("popup.otherAutomationQueue", undefined, "another automation");
-      if (btn) {
-        setPopupAttribute(btn, "title", "popup.waitForActiveJob", { name: activeName }, `Delayed — waiting for "${activeName}" to finish`);
-        btn.style.cursor = "help";
-      }
-    }
-    while (true) {
-      await new Promise((r) => setTimeout(r, 1500));
-      const qs = await Cor3CenterStore.get("automationQueueStatus");
-      const status = qs.automationQueueStatus || {};
-      if (status.active !== "clear-failed-jobs" && !(status.queued || []).includes("clear-failed-jobs")) break;
-    }
-    addAutoJobLog(`\u{1F9F9} Dismissed ${failedJobs.length} failed job(s) from ${marketKey} market`, "info");
+  const cleanupNotice=document.getElementById('cleanupNotice');
+  function showCleanup(id,args){
+    if(!cleanupNotice)return;
+    cleanupNotice.hidden=!id;
+    if(id)setPopupMessage(cleanupNotice,id,args);
   }
-  ["home", "dark", "soyuz", "usol"].forEach((key) => {
-    const btnId = { home: "cleanupCoreMarketBtn", dark: "cleanupDarkMarketBtn", soyuz: "cleanupSoyuzMarketBtn", usol: "cleanupUsolMarketBtn" }[key];
-    const btn = document.getElementById(btnId);
-    if (btn) {
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        btn.textContent = "\u23F3";
-        const origTitle = btn.title;
-        try {
-          await dismissFailedJobsForMarket(key, btn);
-        } catch (e) {
-          console.log("[COR3 Helper] Cleanup error:", e);
-          cor3LogError("popup.js", e, { action: "dismissFailedJobs", market: key });
+  function showCleanupResult(result){
+    if(!result||Date.now()-result.at>180000)return;
+    if(!result.submitted)showCleanup('popup.cleanupNone');
+    else showCleanup('popup.cleanupDone',{count:result.cleared,waiting:result.outstanding});
+  }
+  if(cleanupNotice){
+    Cor3CenterStore.get('marketCleanupResultV1',d=>showCleanupResult(d?.marketCleanupResultV1));
+    Cor3CenterStore.onChanged.addListener((changes,area)=>{
+      if(area==='local'&&changes.marketCleanupResultV1)showCleanupResult(changes.marketCleanupResultV1.newValue);
+    });
+  }
+  for(const [marketKey,id] of Object.entries({home:'cleanupCoreMarketBtn',dark:'cleanupDarkMarketBtn',soyuz:'cleanupSoyuzMarketBtn',usol:'cleanupUsolMarketBtn'})){
+    const btn=document.getElementById(id);
+    if(!btn)continue;
+    let signature='',until=0;
+    btn.addEventListener('click',async()=>{
+      if(btn.disabled)return;
+      btn.disabled=true;
+      try{
+        const {key}=Cor3JobBatchFactory.markets[marketKey];
+        const data=await Cor3CenterStore.get([key,'autoJobsUnconfirmedIds','autoJobsReceiptHoldsV1','marketDismissPendingV1','autoJobsDispatch']);
+        const jobs=Cor3MarketCleanup.eligible(data[key],marketKey,MARKET_IDS2[marketKey],{failed:true,expired:true},data);
+        if(!jobs.length){showCleanup('popup.cleanupNone');return;}
+        const next=JSON.stringify(jobs);
+        if(signature!==next||until<=Date.now()){
+          signature=next;until=Date.now()+10000;
+          showCleanup('popup.cleanupConfirm',{count:jobs.length});
+          btn.textContent='✓';
+          setTimeout(()=>{
+            if(until&&Date.now()>=until){until=0;btn.textContent='🧹';showCleanup(null);}
+          },10100);
+          return;
         }
-        btn.disabled = false;
-        btn.textContent = "\u{1F9F9}";
-        btn.title = origTitle;
-        btn.style.cursor = "";
-      });
-    }
-  });
+        signature='';until=0;btn.textContent='🧹';
+        const tab=await getCor3Tab();
+        const reply=tab&&await Cor3CenterUi.send(tab.id,{action:'dismissFailedJobs',jobs,marketKey});
+        showCleanup(reply?.success?'popup.cleanupChecking':'popup.toolsRetry');
+      }catch{showCleanup('popup.toolsRetry');}
+      finally{btn.disabled=false;}
+    });
+  }
   function addAutoJobLog(msg, level = "info") {
     autoJobsDebugLogs.push({ timestamp: (/* @__PURE__ */ new Date()).toISOString(), msg, level });
     if (autoJobsDebugLogs.length > AUTO_JOBS_MAX_LOGS) {
@@ -6786,15 +6833,49 @@
   // Master switch keeps individual preferences intact. Resume needs a fresh game document.
   var centerPreferenceReady = false;
   var centerFullPreferenceReady = false;
-  Cor3CenterUi.ready.then(async () => { try {
-    await Cor3CenterUi.binding();
-    const values=await Cor3CenterStore.get(['autoUpdateMarkets','autoDailyHackEnabled']);
-    if(typeof values.autoUpdateMarkets!=='boolean'||typeof values.autoDailyHackEnabled!=='boolean')return;
-    centerFullPreferenceReady=true;
-    if(autoUpdateMarketsToggle){autoUpdateMarketsToggle.checked=values.autoUpdateMarkets;autoUpdateMarketsToggle.indeterminate=false;updateAutoUpdateMarketsStatus();}
-    if(autoDailyHackToggle){autoDailyHackToggle.checked=values.autoDailyHackEnabled;autoDailyHackToggle.indeterminate=false;updateDailyHackStatusLabel(values.autoDailyHackEnabled);}
-    renderMaster(state.isHelper);
-  } catch (_) {} });
+  // A delayed account read can outlive the first popup initialization. Only
+  // retry the two reads, and discard anything returned after this panel left.
+  let preferenceReadTimer=null, preferenceReadGeneration=0;
+  async function readAccountPreferences(generation,attempt=0){
+    if(generation!==preferenceReadGeneration||centerFullPreferenceReady)return;
+    try{
+      await Cor3CenterUi.binding();
+      if(generation!==preferenceReadGeneration)return;
+      const values=await Cor3CenterStore.get(['autoUpdateMarkets','autoDailyHackEnabled']);
+      // The scoped store checks the original binding again before resolving.
+      if(generation!==preferenceReadGeneration)return;
+      if(typeof values?.autoUpdateMarkets!=='boolean'||typeof values.autoDailyHackEnabled!=='boolean')throw Error('CENTER_ACCOUNT_NOT_READY');
+      centerFullPreferenceReady=true;
+      if(autoUpdateMarketsToggle){autoUpdateMarketsToggle.checked=values.autoUpdateMarkets;autoUpdateMarketsToggle.indeterminate=false;updateAutoUpdateMarketsStatus();}
+      if(autoDailyHackToggle){autoDailyHackToggle.checked=values.autoDailyHackEnabled;autoDailyHackToggle.indeterminate=false;autoDailyHackToggle.disabled=!!state.isHelper;updateDailyHackStatusLabel(values.autoDailyHackEnabled);}
+      renderMaster(state.isHelper);
+    }catch(error){
+      if(generation!==preferenceReadGeneration||attempt>=3||![
+        'CENTER_RECEIVER_UNAVAILABLE','CENTER_PROBE_TIMEOUT','CENTER_ACCOUNT_NOT_READY',
+        'CENTER_IDENTITY_SELECTOR_MISSING','CENTER_IDENTITY_HIDDEN','CENTER_STORE_TIMEOUT','CENTER_STORE_UNAVAILABLE'
+      ].includes(error?.message))return;
+      preferenceReadTimer=setTimeout(()=>{preferenceReadTimer=null;void readAccountPreferences(generation,attempt+1);},2500*2**attempt);
+    }
+  }
+  window.addEventListener('pagehide',()=>{++preferenceReadGeneration;clearTimeout(preferenceReadTimer);preferenceReadTimer=null;});
+  window.addEventListener('pageshow',e=>{if(e.persisted)void readAccountPreferences(preferenceReadGeneration);});
+  function retryPagePreferences(){
+    if(centerPreferenceReady)return;
+    clearTimeout(masterReadRetry);
+    masterReadRetry=null;
+    masterReadAttempts=0;
+    void refreshMasterAdmission();
+  }
+  Cor3CenterUi.onGamePage?.(retryPagePreferences);
+  Cor3CenterUi.ready.then(result=>{
+    if(!result)Cor3CenterUi.onBound?.(()=>{
+      clearTimeout(preferenceReadTimer);
+      preferenceReadTimer=null;
+      void readAccountPreferences(++preferenceReadGeneration);
+      retryPagePreferences();
+    });
+    void readAccountPreferences(0);
+  });
   var helperModeToggle = document.getElementById("helperModeToggle");
   var helperStatus = document.getElementById("helperMasterStatus");
   if (helperStatus) setPopupMessage(helperStatus, "popup.settingsNotRead", {}, "Settings not read");
@@ -6817,15 +6898,19 @@
       else setClockText(helperStatus, "");
       helperStatus.style.color = failed ? "var(--accent-red)" : "var(--text-secondary)";
     }
-    document.querySelectorAll(".auto-decrypt-row input, .auto-choose-row input, .pinned-auto-refresh input").forEach(el => { el.disabled = paused || !centerFullPreferenceReady; });
+    document.querySelectorAll(".auto-decrypt-row input, .auto-choose-row input, .pinned-auto-refresh input, #autoDailyHackToggle").forEach(el => { el.disabled = paused || !centerFullPreferenceReady; });
     for (const id of ["autoDecryptToggle","autoIceWallToggle","autoSimpleDecryptToggle"]) { const el=document.getElementById(id); if(el) el.disabled=!centerPreferenceReady || el.indeterminate===true; }
   }
   // Global safety-flag read grants no account access or action.
-  let masterReadRetry = null, masterReadAttempts = 0;
+  let masterReadRetry = null, masterReadAttempts = 0, masterReadGeneration = 0;
+  globalThis.addEventListener?.('pagehide',()=>{++masterReadGeneration;clearTimeout(masterReadRetry);masterReadRetry=null;});
+  globalThis.addEventListener?.('pageshow',event=>{if(event.persisted)void refreshMasterAdmission();});
   async function refreshMasterAdmission(preserveMessage = false) {
+    const generation=++masterReadGeneration;
     if(helperModeToggle)helperModeToggle.disabled=true;
     try {
       const result=await Cor3SolverPopup.current();
+      if(generation!==masterReadGeneration)return false;
       clearTimeout(masterReadRetry); masterReadRetry = null; masterReadAttempts = 0;
       centerPreferenceReady=true;
       if(!preserveMessage)renderMaster(result.values.helperMode);
@@ -6835,6 +6920,7 @@
       if(helperModeToggle)helperModeToggle.disabled=false;
       return true;
     } catch (_) {
+      if(generation!==masterReadGeneration)return false;
       renderMasterUnknown(["popup.pageSettingsUnconfirmed", {}, "The game page is unconfirmed. Settings have yet to be read."], preserveMessage);
       if (!masterReadRetry && masterReadAttempts++ < 8) masterReadRetry = setTimeout(() => {
         masterReadRetry = null; void refreshMasterAdmission();
@@ -7206,7 +7292,7 @@
   });
   // src/popup/auto-refresh.js
   async function sendAutoRefreshToContent2() {
-    const tab = await getCor3Tab();
+    const tab = await getCor3Tab().catch(()=>null);
     if (tab) {
       Cor3CenterUi.send(tab.id, {
         action: "updateAutoRefresh",

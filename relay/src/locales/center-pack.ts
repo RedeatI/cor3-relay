@@ -1,7 +1,7 @@
 import type { MessageTemplate } from './catalog.ts';
 
 export const centerEnglish = {
-    'binding.receiverUnavailable': "The game page did not receive the identity probe. Check that the extension is loaded.",
+    'binding.receiverUnavailable': "Refresh the game tab to reconnect",
     'binding.probeTimeout': "Game page identity probe timed out. Nothing was started.",
     'binding.identityMissing': "Account identity is not visible yet. Nothing was started.",
     'binding.identityAmbiguous': "Multiple account identities were found. Nothing was started.",
@@ -26,14 +26,14 @@ export const centerEnglish = {
     'binding.bindingRevoked': "The page or account changed. Reopen the extension to identify it again.",
     'binding.reopen': "The account or page changed. Close and reopen the COR3 Relay panel.",
     'binding.devtoolsAttached': "Attached to the existing account connection of the inspected tab.",
-    'binding.retrying': "Waiting for the game account; retrying automatically…",
-    'binding.unavailable': "Cannot verify the COR3 account in this window. No other window or tab was selected.",
-    'binding.accountVerified': "Account in this window: {account}. Saved settings for this account apply.",
+    'binding.retrying': "Checking account…",
+    'binding.unavailable': "Account not verified",
+    'binding.accountVerified': "Connected · {account}",
     'extension.description': "COR3 Relay — browser-scoped COR3 automation, market scheduling, expeditions and diagnostics. Based on COR3 Helper.",
 } as const satisfies Readonly<Record<string, MessageTemplate>>;
 
 export const centerChinese = {
-    'binding.receiverUnavailable': "游戏页未能接收插件身份探测；请确认扩展已载入此页面。",
+    'binding.receiverUnavailable': "刷新游戏页以重新连接",
     'binding.probeTimeout': "游戏页身份探测超时，本次未启动。",
     'binding.identityMissing': "页面尚未显示指定账号身份元素，本次未启动。",
     'binding.identityAmbiguous': "页面出现多个账号身份元素，无法唯一确认，本次未启动。",
@@ -58,8 +58,8 @@ export const centerChinese = {
     'binding.bindingRevoked': "页面或账号发生变化，请重新打开插件后识别。",
     'binding.reopen': "账号或页面已变化。请关闭后重新打开 COR3 Relay 面板。",
     'binding.devtoolsAttached': "已附着当前检查标签的既有账号连接。",
-    'binding.retrying': "正在等待当前游戏页账号就绪，自动重试中…",
-    'binding.unavailable': "暂时无法核实当前窗口的 COR3 账号；未选择其他窗口或标签。",
-    'binding.accountVerified': "已识别当前窗口账号：{account}。功能状态遵循此账号的已保存设置。",
+    'binding.retrying': "正在确认账号…",
+    'binding.unavailable': "账号待确认",
+    'binding.accountVerified': "已连接 · {account}",
     'extension.description': "COR3 Relay，提供按浏览器窗口运行的辅助功能，包括市场调度、远征和诊断。基于 COR3 Helper。",
 } as const satisfies Readonly<Record<string, MessageTemplate>>;

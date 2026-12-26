@@ -206,7 +206,7 @@
    if(profile)await profile.verify(account,()=>check(account));
    const prefix = 'center:' + account + ':';
    const keys = [...cacheSummaryKeys, ...marketSummaryKeys.map(key=>key+'SummaryV1'), 'expeditionsData', 'droneData', 'autoSendMerc', 'autoDrone',
-    'autoDailyHackEnabled','dailyOpsData','dailyHackDiagnostics','dailyHackNextCheckAt','sessionAuthDocumentId','sessionAuthReadyAt','networkRuntimeStatus','automationRunLogs'];
+    'autoDailyHackEnabled','dailyOpsData','dailyHackDiagnostics','dailyHackNextCheckAt','sessionAuthDocumentId','sessionAuthReadyAt','networkRuntimeStatus','automationRunLogs','activityHistoryV1'];
    const raw = await api.storage.local.get(keys.map(key => prefix + key));
    const counts = {}, legacy = [];
    for (const key of marketSummaryKeys) {
@@ -269,7 +269,8 @@
     }
     return event;
    }):[];
-   return { ok: true, values, counts, expeditionSettings, dailyState, dailyEvents, operationState, operationEvents };
+   const activityHistory=root.Cor3ActivityHistory?.clean(raw[prefix+'activityHistoryV1'])||[];
+   return { ok: true, values, counts, expeditionSettings, dailyState, dailyEvents, operationState, operationEvents, activityHistory };
   }
   const matchesProbe=(p,sender)=>p&&p.epoch===epoch&&p.tabId===sender.tab.id&&p.windowId===sender.tab.windowId&&p.url===sender.url&&(!p.browserDocumentId||p.browserDocumentId===senderDocument(sender));
   function message(m,sender,respond){

@@ -3152,4 +3152,79 @@ html { scroll-padding-top: 64px; scrollbar-color:var(--border) var(--bg-primary)
 
 #profileRecovery { padding: 8px; border: 1px solid currentColor; border-radius: 8px; overflow-wrap: anywhere; line-height: 1.5 }
 #profileRecoveryText {margin: 0 0 8px}
-#profileRecoveryConfirm {width:100%; padding: 8px; white-space: normal}
+#profileRecoveryConfirm, #centerReopen {width:100%; padding: 8px; white-space: normal}
+#centerReopen { grid-column:1/-1; overflow-wrap:anywhere }
+#centerReopen[hidden] { display:none }
+
+/* One compact header in the toolbar and the sidebar. */
+#mainView .popup-connection {
+ display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px;
+ align-items:start; padding-top:6px; font:500 12px/1.5 system-ui,sans-serif;
+}
+#centerConnectionStatus {grid-area:1 / 1; color:var(--text-secondary)}
+#mainView .popup-connection > :is(#centerAccountWarning,#profileRecovery,#sidePanelStatus) {grid-column:1/-1}
+#mainView .popup-connection > details {grid-area:1 / 2; min-width:0}
+#mainView .popup-connection > details[open] {grid-area:auto / 1 / auto / -1}
+#mainView .popup-connection > details[open] ~ * {grid-column:1/-1}
+#mainView .popup-connection summary {
+ list-style:none; margin:0; text-align:end; color:var(--accent-light-cyan); font-weight:600;
+}
+#mainView .popup-connection summary::-webkit-details-marker { display:none }
+#mainView .popup-connection summary::after, #togglesShowMoreBtn::after {
+ display:inline-block; width:6px; height:6px; margin:0 4px 3px 8px;
+ content:""; border-right:1.5px solid; border-bottom:1.5px solid; transform:rotate(45deg);
+}
+#mainView .popup-connection details[open] summary::after,
+#togglesShowMoreBtn[aria-expanded=true]::after { transform:rotate(225deg); margin-block:3px 0 }
+#mainView .popup-connection:has(details[open]) #centerConnectionStatus { grid-column:1/-1 }
+#mainView .popup-connection:has(details[open]) #centerAccountWarning { display:none }
+#mainView #centerAccountWarning {margin:0;color:var(--accent-orange)}
+#centerAccountStatus {padding:4px 0 0;text-align:end}
+#mainView .toggle-heading {display:flex;align-items:center;gap:6px;justify-content:space-between}
+#mainView .toggle-heading .daily-section-title {font-size:14px;overflow-wrap:anywhere}
+#mainView #togglesShowMoreBtn {width:auto;max-width:54%;padding:6px 11px;line-height:1.4;overflow-wrap:anywhere}
+#mainView .daily-ops-meta[hidden], #dailyTimerLine[hidden] {display:none}
+#mainView .daily-ops-timer {font-size:13px;color:var(--accent-light-cyan)}
+#mainView .daily-ops-header {flex-wrap:wrap;gap:8px}
+#mainView .daily-ops-panel {padding:10px 12px}
+#mainView .daily-ops-actions {align-items:center}
+#mainView #dailyHackStatus {font:600 13px/1.5 system-ui,sans-serif}
+#mainView .market-rank {display:flex;flex-wrap:wrap;gap:3px 9px;align-items:center;margin:3px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.market-rank-locked {color:var(--accent-orange)}
+.market-rank-max {color:var(--accent-green)}
+.market-xp {margin-inline-start:auto;color:var(--text-secondary)}
+#mainView button, #mainView select, #mainView input {font-family:inherit}
+#mainView :is(button,summary,select,input):focus-visible {outline:2px solid var(--accent-cyan);outline-offset:2px}
+#mainView :is(input,button)::-moz-focus-inner {padding:0;border:0}
+
+/* Tools share the settings drawer, leaving the quick actions in the header. */
+#relayTools {padding-block:6px;border-bottom:1px solid var(--border);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#relayTools [hidden] {display:none!important}
+#relayTools summary {padding-block:7px;cursor:pointer;color:var(--accent-cyan);font-weight:600}
+#relayTools :is(button,input[type=search]) {box-sizing:border-box;line-height:1.4;min-width:0;padding:7px;border:1px solid var(--border);background:var(--bg-option);border-radius:7px;color:var(--text);font:inherit}
+#relayTools input[type=search] {width:100%;margin:4px 0 10px}
+#relayTools button:not(:disabled):hover, #relayTools button:focus-visible {border-color:var(--accent-cyan);color:var(--accent-cyan)}
+#relayTools .tool-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:5px}
+#relayTools :is(small,p,pre) {display:block;margin:6px 0 10px;font-size:12px;white-space:pre-wrap;color:var(--text-secondary)}
+#relayTools :is(a,small[role=status]) {color:var(--accent-cyan)}
+#relayTools section p {color:var(--accent-orange)}
+#relayTools section pre {max-height:185px;overflow:auto;background:none;font-family:inherit}
+#relayTools section button {width:auto;margin:0 4px 4px 0}
+#relayTools .tool-order [data-panel] {display:flex;align-items:center;gap:4px;padding-block:3px;cursor:grab}
+#relayTools .tool-order span {flex:1}
+#relayTools .tool-order [data-panel] button {width:30px;padding:4px}
+
+#rentalTools {margin:5px 0 10px;font-size:13px}
+#rentalTools summary {cursor:pointer;color:var(--accent);padding:6px 0}
+#rentalTools label {display:flex;align-items:flex-start;gap:6px;margin:5px 0 9px;line-height:1.4}
+#rentalTools input {accent-color:var(--accent-cyan)}
+#rentalOffers {display:grid;gap:4px}
+#rentalOffers button {font-weight:500;color:var(--text);background:var(--btn-bg);border:1px solid var(--border)}
+#rentalOffers button:hover {background:var(--btn-hover)}
+#rentalNotice {margin-bottom:8px;font-size:12px;color:var(--accent-light-cyan)}
+
+.desk-stale #popoutGrid, .desk-stale .relay-jump, .desk-stale #centerConnectionStatus {display:none!important}
+.desk-stale #centerAccountWarning {display:block;margin:10px;color:var(--accent-orange);line-height:1.6}
+
+.relay-cost {color:var(--accent-orange);line-height:1.45;font-size:12px;overflow-wrap:anywhere}
+#cleanupNotice {position:sticky;top:52px;background:var(--bg-card);z-index:3;border-left:2px solid var(--accent-orange);padding:6px 8px;margin:3px 0 6px}

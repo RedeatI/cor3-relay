@@ -172,7 +172,7 @@ test('an ordinary reserve constrains ranking and sends the lower current allowan
 });
 
 
-function outcomeHarness({attempted=true}={}) {
+function outcomeHarness({attempted=true,manualTimers=null}={}) {
     const body=src('content.js');
     const origin='https://cor3.gg', active={id:'ticket',type:'auto-send'};
     const scope={accountId:'FREEL_FF010101-0101',documentId:'fixture-doc'};
@@ -187,7 +187,7 @@ function outcomeHarness({attempted=true}={}) {
         _automationFinish:(...args)=>finished.push(args),
         finishMercQuoteRound(ticket){finished.push(['auto-send',ticket.id]);ctx.autoSendInProgress=false;},
         timedActivityRunning:()=>false, expeditionRules:{hasDispatchConstraints:policy=>policy.pauseBelowCredits===true},
-        setTimeout(callback){queueMicrotask(()=>{afterFallbackDelay();callback();});},
+        setTimeout(callback,delay){if(manualTimers)return manualTimers.push({callback,delay});queueMicrotask(()=>{afterFallbackDelay();callback();});},
         Cor3CenterStore:{
             async get(key){return Object.fromEntries([key].flat().map(name=>[name,cache[name]]));},
             async set(update){Object.assign(cache,update);},
@@ -215,6 +215,8 @@ function outcomeHarness({attempted=true}={}) {
     if(attempted)attempt();
     return {
         cache, logs, finished, faults, posts, config, attempt,
+        setBusy(value){ctx.timedActivityRunning=()=>value;},
+        replacePage(){ctx.networkScope=()=>({...scope,documentId:'other'});},
         onFallbackDelay(fn){afterFallbackDelay=fn;},
         manualRead(){ctx.manualRead({action:'requestExpeditions'},()=>{});},
         receipt(type,update={}){ctx.receipt({origin,data:{type,...update}});},
@@ -325,4 +327,25 @@ test('RUNNING observation with the nested mercenary and goalConfigId must match 
  assert.deepEqual(f.finished,[]);
  await f.observation([row]);
  assert.deepEqual(f.finished,[['auto-send','ticket']]);
+});
+
+test('a silent launch schedules only bounded read-only snapshots and cancels after proof or page replacement',async()=>{
+ for(const mode of ['proof','new-page','unresolved']){
+  const timers=[],f=outcomeHarness({manualTimers:timers});
+  const error={error:'EXPEDITION_LAUNCH_UNCONFIRMED',mercDispatchId:f.dispatchId};
+  f.receipt('COR3_WS_EXPEDITION_LAUNCH_ERROR',error);
+  f.receipt('COR3_WS_EXPEDITION_LAUNCH_ERROR',error);
+  assert.equal(timers.length,1);
+  assert.equal(timers[0].delay,5000);
+  f.setBusy(true);timers.shift().callback();assert.equal(f.posts.length,1);
+  f.setBusy(false);timers.shift().callback();
+  assert.deepEqual(f.posts.at(-1),{type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true});
+  if(mode==='proof')await f.observation([{id:'correct',status:'IN_PROGRESS',...f.config}]);
+  if(mode==='new-page')f.replacePage();
+  for(let i=0;i<5&&timers.length;i++)timers.shift().callback();
+  assert.equal(timers.length,0);
+  assert.equal(f.posts.length,mode==='unresolved'?4:2);
+  assert.equal(f.finished.length,mode==='proof'?1:0);
+  for(const post of f.posts.slice(1))assert.deepEqual(post,{type:'COR3_REQUEST_EXPEDITIONS',requireSnapshot:true});
+ }
 });

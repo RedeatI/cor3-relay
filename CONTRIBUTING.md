@@ -4,7 +4,7 @@ Start from the `v2` branch. If you're changing the extension people download fro
 
 | Project | Source | Build command | Output |
 | --- | --- | --- | --- |
-| COR3 Relay for Chrome and Edge | `relay/` | `npm run relay:build` | `build/relay/<browser>/extension` |
+| COR3 Relay for Chrome, Edge and Firefox | `relay/` | `npm run relay:build` | `build/relay/{Chromium,Firefox}/extension` |
 | Upstream TypeScript reference | `src/` | `npm run build` | `dist/` |
 
 ## Set up a checkout
@@ -28,7 +28,7 @@ Start with the browser, installed version and steps that triggered the problem. 
 
 ## Check your work
 
-Run the Relay checks from the repository root. The [build guide](relay/README.md) lists the folders to load in Chrome and Edge.
+Run the Relay checks from the repository root. The [build guide](relay/README.md) lists the folders to load in Chrome, Edge and desktop Firefox.
 
 ```sh
 npm run relay:check
@@ -50,7 +50,7 @@ Open a pull request against `v2`. Explain what changed for users, how to reprodu
 
 ## Packaging Relay
 
-Check [relay/package.json](relay/package.json) against the built manifests. Each release ZIP contains one `extension/` folder with `manifest.json` directly inside it. Package Chrome and Edge separately. Use a tag such as `v2.5.0-relay` and write the release notes in English and Simplified Chinese.
+Check [relay/package.json](relay/package.json) against the built manifests. Share one Chrome-Edge ZIP with an `extension/` folder and put the Firefox manifest at the root of a separate Firefox ZIP. Verify both archives against their build hashes. Use a tag such as `v2.5.3-relay` and write the release notes in English and Simplified Chinese.
 
 ## Reporting a problem
 

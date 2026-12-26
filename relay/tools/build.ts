@@ -4,27 +4,25 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { compileLanguage } from './compile-language.ts';
 import { checkRuntime } from './check.ts';
-import { checkedDirectory, files, platforms, publicManifest, releaseDisplayVersion, root, runtimeRoot } from './release-paths.ts';
+import { checkedDirectory, files, platforms, platformManifest, releaseDisplayVersion, root, runtimeRoot } from './release-paths.ts';
 
 export function buildPlatforms(): void {
     checkedDirectory(root, ['build', 'relay'], true);
     compileLanguage();
     checkRuntime();
-    const manifest = publicManifest();
     const popup = readFileSync(join(runtimeRoot, 'extension', 'popup.html'), 'utf8');
-    const label = 'COR3 Relay · Chrome ' + releaseDisplayVersion + '</p>';
+    const label = 'COR3 Relay · ' + releaseDisplayVersion + '</p>';
     if (!popup.includes(label)) throw new Error('Toolbar version differs from Relay package version');
     const outputRoot = checkedDirectory(root, ['build', 'relay'], true);
     console.log(`Building into ${outputRoot}`);
     rmSync(outputRoot, { recursive: true, force: true });
     for (const platform of platforms) {
+        const manifest = platformManifest(platform);
         const target = join(outputRoot, platform);
         mkdirSync(target, { recursive: true });
         cpSync(join(runtimeRoot, 'extension'), join(target, 'extension'), { recursive: true });
         cpSync(join(runtimeRoot, 'tests'), join(target, 'tests'), { recursive: true });
         writeFileSync(join(target, 'extension', 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-        const popupPath = join(target, 'extension', 'popup.html');
-        writeFileSync(popupPath, popup.replace(label, 'COR3 Relay · ' + platform + ' ' + releaseDisplayVersion + '</p>'));
         const extension = join(target, 'extension');
         const hashes = Object.fromEntries(files(extension).map(path => [
             relative(extension, path).split(sep).join('/'),

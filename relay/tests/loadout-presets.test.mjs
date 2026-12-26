@@ -308,3 +308,118 @@ test('a slow step uses bounded fallback storage reads without resending the muta
     assert.equal(f.writes.filter(row => row.inPageOperationState?.phase === 'requested').length, 1);
     assert.equal(typeof view.loadout.restoreRevision, 'string');
 });
+
+function recommendedFixture() {
+    const f=fixture(),data=f.cache().loadoutData;
+    for(const row of [...data.ownedHardware,...Object.values(data.equippedHardware)]) {
+        const specs={CPU:{cpuFrequency:14},GPU:{gpuMemory:2,gpuPower:1},RAM:{ramMemory:8,ramFrequency:1},PSU:{psuProtection:45}};
+        Object.assign(row.specs,specs[row.category]);
+    }
+    const tool=data.ownedSoftware.find(item=>item.id==='journal');
+    tool.consuming={cpuCores:[1,5,7]};
+    tool.specs=[{type:'DECRYPT',power:[14,38],fileTypes:['.doc']}];
+    const suggest=(extra={})=>f.client.suggestLoadout({ability:'DECRYPT',target:'.doc',...extra},f.scope(),f.cache().loadoutUpdatedAt);
+    return {...f,suggest};
+}
+test('owned suggestions can switch to minimum viable power and apply only the single explicit preview, with restore',async()=>{
+    const f=recommendedFixture();
+    const high=await f.suggest();
+    const low=await f.suggest({strategy:'weakest',requiredPower:14});
+    assert.equal(low.role.strategy,'weakest');
+    assert.ok(low.power>=14&&low.power<=high.power);
+    await assert.rejects(f.client.applyLoadoutSuggestion(high.token,f.scope()),/PAGE_PRESET_CHANGED/);
+    assert.equal(f.requests.length,0);
+    await f.client.applyLoadoutSuggestion(low.token,f.scope());
+    await assert.rejects(f.client.applyLoadoutSuggestion(low.token,f.scope()),/PAGE_PRESET_CHANGED/);
+    await flush();
+    assert.equal((await f.client.read()).operation.phase,'observed');
+    assert.equal(f.cache().loadoutData.equippedSoftware[0].id,'journal');
+    const restore=await f.client.previewLoadoutRestore(f.scope());
+    assert.ok(restore.steps.length);
+    await f.client.restoreLoadoutPreset(f.scope(),restore.stamp);
+    await flush();assert.equal(f.cache().loadoutData.equippedSoftware[0].id,'calendar');
+});
+test('impossible, stale or wrong-account suggestions cannot change equipped items',async()=>{
+    const f=recommendedFixture();
+    for(const role of [{requiredPower:39},{requiredPower:-1},{requiredPower:1.2},{strategy:'unrecognised'}]){
+        const advice=await f.suggest(role);
+        assert.equal(advice.token,undefined);assert.ok(advice.blocked);
+    }
+    const a=await f.suggest();
+    f.notify({loadoutData:{newValue:f.cache().loadoutData}});
+    await assert.rejects(f.client.applyLoadoutSuggestion(a.token,f.scope()),/PAGE_PRESET_CHANGED/);
+    const b=await f.suggest();f.switchAccount();
+    await assert.rejects(f.client.applyLoadoutSuggestion(b.token,f.scope()),/PAGE_PRESET_CHANGED/);
+    assert.equal(f.requests.length,0);
+});
+test('a different power returned by the just-in-time equipment read cancels before the first write',async()=>{
+    const f=recommendedFixture();
+    const suggestion=await f.suggest();
+    f.cache().loadoutData.ownedSoftware.find(item=>item.id==='journal').specs[0].power=[16,40];
+    await f.client.applyLoadoutSuggestion(suggestion.token,f.scope());
+    await flush();
+    assert.deepEqual(f.requests.map(row=>row.action),['requestLoadout']);
+    assert.equal((await f.client.read()).operation.phase,'failed');
+});
+
+test('missing or stale preflight replies retry the read once and never accept another action as a read',async()=>{
+    for(const mode of ['drop','other','persistent']){
+        const f=fixture();
+        await savedUpgrade(f);
+        let attempts=0;
+        f.block(row=>{
+            if(row.action!=='requestLoadout')return false;
+            attempts++;
+            f.cache().loadoutAction=attempts===1||mode==='persistent'?'equip.software':'get.options';
+            return mode==='drop'&&attempts===1;
+        });
+        await f.client.applyLoadoutPreset('Workshop',f.scope());
+        await flush();
+        assert.equal(attempts,2);
+        assert.equal(f.requests.filter(r=>r.action!=='requestLoadout').length,mode==='persistent'?0:4);
+    }
+});
+
+test('an interrupted upgrade remembers its first restore point when the same target resumes',async()=>{
+    const f=fixture();
+    await savedUpgrade(f);
+    const before=f.model.capture(f.cache().loadoutData);
+    f.block(row=>row.action==='unequipSoftware');
+    await f.client.applyLoadoutPreset('Workshop',f.scope());await flush();
+    assert.equal(f.cache().equipmentReceiptV1.phase,'pending');
+    f.mutate({action:'unequipSoftware',moduleConfigId:'calendar'});
+    await f.client.read();
+    assert.equal(f.cache().equipmentReceiptV1.phase,'resume');
+    f.block(()=>false);
+    await f.client.applyLoadoutPreset('Workshop',f.scope());await flush();
+    assert.equal(f.cache().equipmentReceiptV1.phase,'closed');
+    await f.client.restoreLoadoutPreset(f.scope());await flush();
+    assert.ok(f.model.equal(before,f.model.capture(f.cache().loadoutData)));
+});
+
+test('a late last step confirms the complete set without replaying the preceding changes',async()=>{
+    const f=fixture();
+    await savedUpgrade(f);
+    f.block(row=>row.action==='equipSoftware');
+    await f.client.applyLoadoutPreset('Workshop',f.scope());await flush();
+    assert.equal((await f.client.read()).operation.phase,'unconfirmed');
+    f.mutate({action:'equipSoftware',moduleConfigId:'journal'});
+    assert.equal((await f.client.read()).operation.phase,'observed');
+    assert.equal(f.requests.filter(row=>row.action==='equipSoftware').length,1);
+});
+
+test('equipped stubs cannot replace complete owned metadata or remove a usable target',async()=>{
+    const f=recommendedFixture(),data=f.cache().loadoutData;
+    const tool=data.ownedSoftware.find(x=>x.id==='journal');
+    data.equippedHardware.cpu=data.ownedHardware.find(row=>row.id==='cpu-new');
+    data.equippedHardware.psu=data.ownedHardware.find(row=>row.id==='psu-new');
+    const original=await f.suggest();
+    tool.specs[0].fileTypes=['DOC'];
+    data.equippedSoftware=[{id:'journal',name:'',abilities:[],specs:null,consuming:{}}];
+    const result=await f.suggest();
+    assert.equal(result.softwareName,'Journal');
+    assert.equal(result.power,original.power);
+    data.equippedSoftware[0].consuming=tool.consuming;
+    tool.consuming={};
+    assert.equal((await f.suggest()).power,original.power);
+});

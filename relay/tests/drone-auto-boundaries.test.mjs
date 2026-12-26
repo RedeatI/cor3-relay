@@ -620,3 +620,89 @@ test('late drone observations from the previous socket do not replace live state
  }
  assert.deepEqual(sent.map(m=>m.at),[3000,3000]);
 });
+
+test('automatic repair targets honor the saved setting and actual drone cap, with no repeat at target',async()=>{
+ for(const [threshold,target,maximum,durability,want] of [
+  [60,78,100,60,78],[60,78,100,77,78],[60,78,100,78,null],[60,78,100,94,null],
+  [60,90,70,53,70],[60,90,70,70,null],[60,40,100,58,61],[60,undefined,100,14,100],
+  [99,100,50,35,50],[70,80,75,75,null]
+ ]){
+  const f=fixture();
+  Object.assign(f.state.autoDrone,{repairEnabled:true,repairOnLowBattery:true,lowBatteryThreshold:30,repairDurabilityThreshold:threshold,repairTarget:target});
+  const data={...options(),battery:{current:20,max:100},drone:{id:'current',durability,maxDurability:maximum}};
+  await f.options(data);await f.options(data);
+  const repairs=f.sent.filter(m=>m.type==='COR3_REPAIR_DRONE');
+  assert.deepEqual(repairs.map(m=>m.targetDurability),want?[want]:[],JSON.stringify({target,maximum,durability}));
+ }
+});
+test('target by itself does not enable repairs or override a battery preference',async()=>{
+ for(const enabled of [false,true]){
+  const f=fixture();
+  Object.assign(f.state.autoDrone,{repairEnabled:enabled,repairOnLowBattery:false,repairDurabilityThreshold:30,repairTarget:85});
+  await f.options({...options(),battery:{current:15,max:100},drone:{id:'current',durability:enabled?60:1,maxDurability:100}});
+  assert.equal(f.count('COR3_REPAIR_DRONE'),0);
+ }
+});
+
+test('late drone completion can settle a lost launch only with matching target and fresh start',async()=>{
+ for(const mode of ['exact','wrong-site','earlier','unknown-clock','wrong-drone']){
+  const f=fixture();
+  await f.options(options());
+  f.advance(20001);
+  assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+  const data={missionId:'flight-new',droneId:mode==='wrong-drone'?'other':'d',missionConfigId:'m1',
+   locationConfigId:mode==='wrong-site'?'other':'site',startedAt:mode==='earlier'?500:mode==='unknown-clock'?null:1100};
+  await f.emit('COR3_WS_DRONE_COMPLETED',{data});
+  if(mode==='exact')assert.equal(f.state.droneWarning,'');
+  else assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+  assert.equal(f.count('COR3_LAUNCH_DRONE'),1);
+ }
+});
+
+test('options sampled before the pending repair cannot confirm it or start a second repair',async()=>{
+ const f=fixture(),data=options();data.drone.durability=15;
+ Object.assign(f.state.autoDrone,{repairEnabled:true,repairDurabilityThreshold:50});
+ await f.options(data);f.advance(20001);
+ await f.emit('COR3_WS_DRONE_OPTIONS',{at:900,data:options()});
+ assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+ const anonymous=options();delete anonymous.drone.id;
+ await f.options(anonymous);
+ assert.equal(f.state.droneWarning?.code,'drone-outcome-unconfirmed');
+ assert.equal(f.count('COR3_REPAIR_DRONE'),1);
+});
+
+test('manual sorties opt in only to event decisions, never launch or repair',async()=>{
+ const f=fixture(),event={eventId:'storm',options:[{id:'safe'}]};
+ f.changeSettings({enabled:false,autoDecide:true,decideWhenManual:false});
+ await f.options({...options(),activeMissionId:'m',event});
+ assert.equal(f.count('COR3_RESOLVE_DRONE_EVENT'),0);
+ f.changeSettings({decideWhenManual:true});
+ await f.options({...options(),activeMissionId:'m',event});
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m',event}});
+ f.changeSettings({paused:true});
+ await f.emit('COR3_WS_DRONE_EVENT',{data:{missionId:'m',event:{...event,eventId:'other'}}});
+ assert.equal(f.count('COR3_RESOLVE_DRONE_EVENT'),1);
+ assert.equal(f.count('COR3_LAUNCH_DRONE'),0);
+ assert.equal(f.count('COR3_REPAIR_DRONE'),0);
+});
+test('manual mercenary events use explicit settings, fresh event identity and current scope',()=>{
+ const src=content.slice(content.indexOf('  var contentAutoChosenDecisions'),content.indexOf('  // src/content/index.js',content.indexOf('  var contentAutoChosenDecisions')));
+ const calls=[],scope={accountId:'FREEL_FF000009-0009',documentId:'doc'},settings={enabled:false,autoDecide:true};
+ let active=scope,answer;
+ const c=vm.createContext({networkScope:()=>active,cor3AutomationAllowed:()=>true,sameRecoveryScope:(a,b)=>a===b,
+  Cor3CenterStore:{get:(keys,fn)=>answer=fn},expeditionRules:{resolveDecisionOverrides:()=>({})},
+  pickBestOption:options=>options[0],expeditionLog(){},decisionRisk(){},window:{postMessage:msg=>calls.push(msg)}});
+ vm.runInContext(src,c);
+ const decide=(patch={},at=Date.now())=>c.checkAutoChooseFromContent([{messageId:'event',expeditionId:'e',decisionOptions:[{id:'no',disabled:true},{id:'yes'}],...patch}],at);
+ const reply=()=>answer({autoSendMerc:settings});
+ decide();reply();
+ settings.decideWhenManual=true;
+ decide();active=null;reply();active=scope;
+ decide({isResolved:true});reply();decide({expeditionStatus:'COMPLETED'});reply();
+ decide({decisionDeadline:'invalid'});reply();decide({},Date.now()-20000);reply();
+ assert.equal(calls.length,0);
+ decide();reply();decide();reply();
+ assert.equal(calls.length,1);assert.equal(calls[0].selectedOption,'yes');
+ settings.autoDecide=false;
+ decide({messageId:'event2'});reply();assert.equal(calls.length,1);
+});

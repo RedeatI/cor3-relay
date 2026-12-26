@@ -1,6 +1,6 @@
 /* Isolated-world page controls. No MAIN-world command bridge or credential projection. */
 (function(root){'use strict';
- const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionRewardSaleTiers','expeditionRewardSalePriceLimits','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
+ const KEYS=Object.freeze(['pageAutoReloadEnabled','autoSellForExpeditionRewards','expeditionRewardKeepRules','expeditionRewardSaleTiers','expeditionRewardSalePriceLimits','expeditionMailNotice','expeditionLaunchError','autoRunMarketJobsEnabled','helperMode','autoUpdateMarkets','autoDailyHackEnabled','autoSendMerc','mercLaunchDecisionV1','autoDrone','loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutAction','loadoutPresetsV1','mercenariesData','mercenariesUpdatedAt','usolMercenariesData','usolMercenariesUpdatedAt','expeditionConfigData','usolExpeditionConfigData','expeditionsData','expeditionsDataUpdatedAt','droneData','droneDataUpdatedAt','droneOptionsReadError','droneWarning','marketDataUpdatedAt','darkMarketDataUpdatedAt','soyuzMarketDataUpdatedAt','usolMarketDataUpdatedAt','dailyOpsData','dailyOpsUpdatedAt','automationRunLogs','autoJobsTrackerUpdatedAt','autoJobsRunning','autoFinishAllJobTypes','autoJobsTracker',...Object.values(root.Cor3JobBatchFactory?.markets||{}).map(m=>m.key+'SummaryV1')]);
  const REFRESH=Object.freeze({markets:['refreshAllMarketsSeq'],loadout:['requestLoadout'],expeditions:['requestExpeditions','requestMercenaries','requestUsolMercenaries','requestExpeditionConfig'],drone:['requestDroneOptions'],daily:['fetchDailyOps']});
  const error=code=>Object.assign(Error(code),{code});
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
@@ -9,14 +9,14 @@
  const identified=row=>typeof row?.id==='string'&&row.id.length>0;
  const identifiedRows=rows=>Array.isArray(rows)?rows.filter(identified):[];
  const decisionNumbers={lootWeight:[-99,99],riskWeight:[-99,99]};
- const mercBooleans=['enabled','autoClaim','autoDecide','hasInsurance','autoChooseUsolFirst','autoChooseMerc','ignoreEliteMerc',
+ const mercBooleans=['enabled','autoClaim','autoDecide','decideWhenManual','hasInsurance','autoInsurance','autoChooseUsolFirst','autoChooseMerc','ignoreEliteMerc',
   'decisionWeightsEnabled','getRidOfVeterans','applyMercCostLimiter','pauseBelowCredits','smartBudgetEnabled'];
  const mercBudgets=[['applyMercCostLimiter','maxMercCost',999999],['pauseBelowCredits','minCredits',999999999]];
  const mercSettings=[...mercBooleans,...Object.keys(decisionNumbers),...mercBudgets.map(([,key])=>key),
   'checkIntervalMinutes','mercenaryId','locationConfigId','goal'];
- const droneBooleans=['enabled','paused','autoClaim','autoDecide','autoChooseLocation','fullChargeOnly','repairEnabled',
+ const droneBooleans=['enabled','paused','autoClaim','autoDecide','decideWhenManual','autoChooseLocation','fullChargeOnly','repairEnabled',
   'repairOnLowBattery','pauseOnRepairFail','decisionWeightsEnabled'];
- const droneNumbers={repairDurabilityThreshold:[1,99],lowBatteryThreshold:[1,99],...decisionNumbers};
+ const droneNumbers={repairDurabilityThreshold:[1,99],repairTarget:[2,100],lowBatteryThreshold:[1,99],...decisionNumbers};
  const droneChoices=['locationConfigId','missionId'];
  const droneSettings=[...droneBooleans,...Object.keys(droneNumbers),...droneChoices,'goal'];
  const droneOptions=options=>identifiedRows(options?.locations).filter(row=>id(row.id));
@@ -58,7 +58,7 @@
   });
  }
  const queueView=net=>net?{active:clean(net.active),queued:Array.isArray(net.queued)?net.queued.map(clean):[],blocked:clean(net.blocked),owner:clean(net.lease?.owner),pageWait:root.Cor3PageWaitFor?.(net)||null}:null;
- function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.5.2',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
+ function create({identity=root.Cor3CenterIdentity,admit,store=root.Cor3CenterStore,allowed=()=>root.Cor3Automation?.allowed()===true,dispatch,enqueue,queue=()=>root.Cor3NetworkRuntime?.snapshot(),version='2.5.3',now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),observeMs=35000}={}){
   let lastOperation=null,sequence=0,pending=null,readSequence=0,autoBatch=null,autoFlight=null;
   let cachedScope=null,equipmentView=null,cacheReadSequence=0;
   const heavyFields=Object.freeze({
@@ -231,7 +231,7 @@
    const tracker=Array.isArray(data.autoJobsTracker)?data.autoJobsTracker:[];
    const rows=tracker.slice(-50).filter(x=>x&&typeof x==='object').map(x=>({
     jobId:clean(x.jobId),name:root.Cor3RunLog?.text(x.name||x.type||'').slice(0,100)||'',
-    status:factory.resultStatus(x.status),error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''
+    status:factory.resultStatus(x.status),...factory.resultDelay?.(x),error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''
    }));
    return {
     autoEnabled:data.autoRunMarketJobsEnabled!==false,autoStatus:autoMarket?.status()||null,
@@ -275,8 +275,8 @@
    }));
    const droneError=data.droneOptionsReadError?.documentId===scope.documentId&&Number(data.droneOptionsReadError.at)>=Number(data.droneDataUpdatedAt||0)?clean(data.droneOptionsReadError.code):null;
    const readStatus={coreMercenaries:coreMercs===null?'unread':coreMercs.length?'ready':'empty',usolMercenaries:usolMercs===null?'unread':usolMercs.length?'ready':'empty',drone:droneError?'error':droneStatus(data.droneData),droneError};
-   const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','smartBudgetEnabled']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
-   return {scope,version,autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
+   const retainedSettings={merc:project(data.autoSendMerc,['hasInsurance','autoInsurance','applyMercCostLimiter','pauseBelowCredits','maxMercCost','minCredits','smartBudgetEnabled']),drone:project(data.autoDrone,['repairEnabled','pauseOnRepairFail'])};
+   return {scope,version,mercDecision:project(data.mercLaunchDecisionV1,['at','cover','premium','cap','total','method','reason','estimated']),autoReload:data.pageAutoReloadEnabled!==false,autoSellRewardSpace:data.autoSellForExpeditionRewards===true,
     rewardSaleTiers:root.Cor3StashSpace?.readSaleTiers(data.expeditionRewardSaleTiers)??null,
     rewardSalePriceLimits:root.Cor3StashSpace?.readSalePriceLimits(data.expeditionRewardSalePriceLimits)??null,
     rewardKeepRules:data.expeditionRewardKeepRules===undefined?[]:root.Cor3StashSpace?.readKeepRules(data.expeditionRewardKeepRules)??null,
@@ -302,7 +302,7 @@
    applyNumberSettings(input,patch,kind==='merc'?decisionNumbers:droneNumbers);
    if(Object.hasOwn(input,'goal')){
     const selected=input.goal;
-    if(typeof selected!=='string'||(!(kind==='merc'&&selected==='market-highest')&&root.Cor3ExpeditionGoals?.normalize(selected)!==selected))throw error('PAGE_SETTING_INVALID');
+    if(typeof selected!=='string'||(!(kind==='merc'&&['market-highest','value'].includes(selected))&&root.Cor3ExpeditionGoals?.normalize(selected)!==selected))throw error('PAGE_SETTING_INVALID');
     patch.goal=selected;
    }
    if(!Object.keys(input).length)return {phase:'saved'};
@@ -337,6 +337,10 @@
      if(enabled===true&&(enabling||Object.hasOwn(patch,guard))&&!validBudget(patch[amount]??prior[amount],max))throw error('PAGE_BUDGET_REQUIRED');
     }
    }else{
+    if(Object.hasOwn(patch,'repairTarget')||Object.hasOwn(patch,'repairDurabilityThreshold')){
+     const previous=root.Cor3ExpeditionPriority?.normalizeDronePriority?.(raw[key])??raw[key]??{};
+     if((patch.repairTarget??previous.repairTarget??100)<=(patch.repairDurabilityThreshold??previous.repairDurabilityThreshold??60))throw error('PAGE_SETTING_INVALID');
+    }
     if(patch.enabled&&droneStatus(raw.droneData)!=='ready')throw error('PAGE_DRONE_UNAVAILABLE');
     if(droneChoices.some(name=>Object.hasOwn(input,name))){
      const previous=raw[key]||{},locations=droneOptions(raw.droneData);
@@ -381,21 +385,101 @@
    void store.set({inPageOperationState:{...lastOperation}}).catch(()=>{});
   }
   function matches(data,intent){return equipped(data.loadoutData,intent.kind,intent.moduleId)===intent.install;}
-  async function reconcile(data){if(!pending||!pending.task.valid())return;const p=pending;if(!same(identity.snapshot(),p.scope)||!Number.isFinite(data.loadoutUpdatedAt)||data.loadoutUpdatedAt<p.sentAt)return;
-   if(p.preset){
-    if(data.loadoutUpdatedAt<=p.priorStamp)return;
-    const failed=!!data.loadoutError&&data.loadoutErrorAction===p.errorAction;
-    if(!failed&&(data.loadoutError||!root.Cor3LoadoutPresets.verifiesStep(data.loadoutData,p)))return;
-    pending=null;
-    p.receipt={data,failed};
-    if(p.abandoned){
-     operation(p.scope,p.id,'partial',failed?'配装方案已停止，游戏拒绝了上一步':'配装方案已停止，上一步已确认');
-     p.task.finish();
-    }
-    return;
+  const receiptKey='equipmentReceiptV1';
+  let recoveredScope=null;
+  const resumable=record=>record?.phase==='pending'&&id(record.moduleId)&&Number.isFinite(record.sentAt)&&
+   typeof record.token==='string'&&typeof record.install==='boolean'&&['hardware','software'].includes(record.kind);
+  const hasOptions=data=>data.loadoutAction==='get.options'||!Object.hasOwn(data,'loadoutAction');
+  const fullKit=data=>root.Cor3LoadoutPresets?.capture(data.loadoutData);
+  const actionFor=(kind,install)=>kind==='hardware'?'equip.hardware':install?'equip.software':'unequip.software';
+  async function reserveEquipment(p){
+   await check(p.scope,true);
+   if(!p.task.valid())throw error('PAGE_CHANGED');
+   const {sentAt,kind,moduleId,install,priorStamp}=p;
+   const token=[p.scope.documentId,p.id,sentAt,p.index||0].join(':');
+   const value={phase:'pending',token,documentId:p.scope.documentId,sentAt,kind,moduleId,install,priorStamp,
+    ...(p.preset?{preset:true,slot:p.slot||null,target:p.target,before:p.before,restore:p.restore,prior:p.prior,index:p.index}:{} )};
+   await store.set({[receiptKey]:value});
+   await check(p.scope,true);
+   if(!p.task.valid())throw error('PAGE_CHANGED');
+   p.token=token;
+   recoveredScope=p.scope;
+  }
+  async function settleEquipment(p,data,failed){
+   const model=root.Cor3LoadoutPresets;
+   const current=failed?p.before:fullKit(data);
+   const done=!!(p.preset&&model?.equal(current,p.target));
+   const progress=p.preset&&!done&&current&&p.restore&&!model.equal(current,p.restore);
+   const record=progress?{phase:'resume',token:p.token,checkpoint:current,target:p.target,restore:p.restore}:
+    {phase:'closed',token:p.token};
+   // Keep the old restore point if the first change was explicitly rejected.
+   if(failed&&p.preset&&!p.index&&p.restore&&model.equal(p.before,p.restore)){
+    await writePresets(p.scope,presetKey,library=>model.equal(library.previous,p.restore)?{...library,previous:p.prior||null}:library);
    }
-   if(data.loadoutError){pending=null;operation(p.scope,p.id,'failed','游戏返回配装错误');p.task.finish();}
-   else if(matches(data,p)){pending=null;operation(p.scope,p.id,'observed','游戏配装已确认');p.task.finish();}
+   await check(p.scope,true);
+   await store.set({[receiptKey]:record});
+   return done;
+  }
+  function matches(data,intent){return equipped(data.loadoutData,intent.kind,intent.moduleId)===intent.install;}
+  async function reconcile(data){
+   const p=pending;
+   if(!p?.task.valid()||!same(identity.snapshot(),p.scope)||!Number.isFinite(data.loadoutUpdatedAt)||
+      data.loadoutUpdatedAt<p.sentAt||data.loadoutUpdatedAt<=p.priorStamp)return;
+   if(p.settling)return p.settling;
+   const failed=!!data.loadoutError&&data.loadoutErrorAction===p.errorAction&&!p.recovered;
+   const evidence=!data.loadoutError&&(hasOptions(data)||!p.recovered&&data.loadoutAction===p.errorAction);
+   const verified=evidence&&(p.preset?root.Cor3LoadoutPresets.verifiesStep(data.loadoutData,p):matches(data,p));
+   let unchanged=false;
+   if(!failed&&!verified){
+    if(!p.abandoned||!evidence||data.loadoutAction!=='get.options'||data.loadoutUpdatedAt<p.sentAt+3000)return;
+    const sameBaseline=p.preset?root.Cor3LoadoutPresets.equal(fullKit(data),p.before):
+     equipped(data.loadoutData,p.kind,p.moduleId)===!p.install;
+    if(!sameBaseline)return;
+    p.unchangedAt??=data.loadoutUpdatedAt;
+    unchanged=data.loadoutUpdatedAt-p.unchangedAt>=3500&&data.loadoutUpdatedAt>=p.sentAt+12000;
+    if(!unchanged)return;
+   }
+   p.settling=(async()=>{
+    const done=await settleEquipment(p,data,failed||unchanged);
+    if(pending!==p||!p.task.valid())return;
+    pending=null;
+    p.receipt={data,failed:failed||unchanged};
+    if(p.preset&&!p.abandoned)return;
+    if(unchanged)operation(p.scope,p.id,p.preset&&p.index?'partial':'failed','PAGE_EQUIPMENT_NOT_APPLIED');
+    else if(p.preset&&!done)operation(p.scope,p.id,failed&&!p.index?'failed':'partial',failed?'配装方案已停止，游戏拒绝了上一步':'配装方案已停止，上一步已确认');
+    else operation(p.scope,p.id,failed?'failed':'observed',failed?'游戏返回配装错误':p.preset?'游戏已确认方案配装':'游戏配装已确认');
+    p.task.finish();
+   })();
+   try{await p.settling;}finally{p.settling=null;}
+  }
+  // Only the observation is restored after navigation. A fresh page never replays an old write.
+  async function recoverEquipment(scope,receipt){
+   if(!same(scope,identity.snapshot())||pending?.task.valid()||!allowed())return;
+   if(!resumable(receipt)){recoveredScope=scope;return;}
+   const live=queue();
+   if(!same(scope,live)||live.active||live.blocked||live.queued?.length)return;
+   const opId=String(++sequence);
+   enqueue('page-equip',async task=>{
+    try{
+     const saved=(await store.get(receiptKey))[receiptKey];
+     if(!task.valid()||!same(scope,identity.snapshot())||!resumable(saved)||saved.token!==receipt.token){task.finish();return;}
+     await check(scope,true);
+     if(!task.valid())return;
+     pending={...saved,scope,id:opId,task,abandoned:true,recovered:true,errorAction:actionFor(saved.kind,saved.install),
+      priorStamp:Math.max(saved.sentAt,now()-1)};
+     recoveredScope=scope;
+     operation(scope,opId,'unconfirmed','配装结果未确认，保留端点占用；读取配装后再次核对');
+     task.fail('equipment-unconfirmed');
+     await send('requestLoadout',scope,{},task);
+    }catch{if(pending?.task!==task)task.finish();}
+   });
+  }
+  async function ensureEquipmentFree(scope,data){
+   if(pending?.task.valid())throw error('PAGE_EQUIPMENT_PENDING');
+   if(resumable(data[receiptKey])){
+    await recoverEquipment(scope,data[receiptKey]);
+    throw error('PAGE_EQUIPMENT_PENDING');
+   }
   }
   let equipmentReadBusy=false;
   store.onChanged?.addListener(changes=>{
@@ -407,9 +491,18 @@
    }
   });
   async function recheckEquipment(){
-   const p=pending;
-   if(equipmentReadBusy||!p?.task.valid()||lastOperation?.phase!=='unconfirmed'||!same(identity.snapshot(),p.scope))return;
-   if(now()<(p.nextCheck||0)||(p.attempts||0)>=2)return;
+   if(equipmentReadBusy)return;
+   const scope=identity.snapshot(),p=pending;
+   if(!p?.task.valid()){
+    if(scope&&allowed()&&!same(scope,recoveredScope)){
+     equipmentReadBusy=true;
+     try{await check(scope,true);await recoverEquipment(scope,(await store.get(receiptKey))[receiptKey]);}
+     finally{equipmentReadBusy=false;}
+    }
+    return;
+   }
+   if(lastOperation?.phase!=='unconfirmed'||!same(scope,p.scope))return;
+   if(now()<(p.nextCheck||0))return;
    equipmentReadBusy=true;
    try{
     await check(p.scope,true);
@@ -418,7 +511,8 @@
     if(pending!==p||!p.task.valid()||!same(identity.snapshot(),p.scope))return;
     await reconcile(observed);
     if(pending!==p||!p.task.valid())return;
-    p.nextCheck=now()+120000;
+    if((p.attempts||0)>=3){p.nextCheck=now()+60000;return;}
+    p.nextCheck=now()+[8000,18000,40000][p.attempts||0];
     p.attempts=(p.attempts||0)+1;
     await send('requestLoadout',p.scope);
     if(pending===p)p.checks=(p.checks||0)+1;
@@ -426,30 +520,41 @@
   }
   async function equip(kind,moduleId,install,expected){if(!['hardware','software'].includes(kind)||!id(moduleId)||typeof install!=='boolean'||(kind==='hardware'&&!install))throw error('PAGE_EQUIPMENT_INVALID');const scope=await check(expected,true),opId=String(++sequence);
    if(pending?.task.valid())throw error('PAGE_EQUIPMENT_PENDING');
-   const snapshot=await store.get('loadoutData');await check(scope,true);if(!items(snapshot.loadoutData,kind).some(x=>x.id===moduleId))throw error('PAGE_EQUIPMENT_NOT_OWNED');
+   const snapshot=await store.get(['loadoutData',receiptKey]);await check(scope,true);
+   await ensureEquipmentFree(scope,snapshot);
+   if(!items(snapshot.loadoutData,kind).some(x=>x.id===moduleId))throw error('PAGE_EQUIPMENT_NOT_OWNED');
    const outcome=enqueue('page-equip',async task=>{
     let submitted=false;try{
      await check(scope,true);if(!task.valid())return;
-     const started=now(),before=await store.get(['loadoutUpdatedAt','loadoutData']);await send('requestLoadout',scope);
-     let fresh=null;while(task.valid()&&now()-started<observeMs){await check(scope,true);const data=await store.get(['loadoutData','loadoutUpdatedAt','loadoutError']);if(data.loadoutUpdatedAt>Number(before.loadoutUpdatedAt||0)&&data.loadoutUpdatedAt>=started){fresh=data;break;}await sleep(400);}
-     if(!task.valid())return;if(!fresh||fresh.loadoutError)throw error('PAGE_LOADOUT_UNAVAILABLE');
+     const before=await store.get(['loadoutUpdatedAt',receiptKey]);
+     if(resumable(before[receiptKey]))throw error('PAGE_EQUIPMENT_PENDING');
+     const fresh=await readFreshPresetLoadout(scope,task,Number(before.loadoutUpdatedAt)||0,'PAGE_LOADOUT_UNAVAILABLE');
+     if(!task.valid())return;
      if(!items(fresh.loadoutData,kind).some(x=>x.id===moduleId))throw error('PAGE_EQUIPMENT_NOT_OWNED');
      const installed=equipped(fresh.loadoutData,kind,moduleId);
      if(installed===null)throw error('PAGE_LOADOUT_UNAVAILABLE');
      if(installed===install){operation(scope,opId,'observed','当前配装已满足选择');task.finish();return;}
      const action=kind==='hardware'?'equipHardware':install?'equipSoftware':'unequipSoftware';
-     const sentAt=now();submitted=true;pending={scope,id:opId,task,kind,moduleId,install,sentAt};await send(action,scope,{moduleConfigId:moduleId});operation(scope,opId,'requested','配装请求已发出，等待游戏确认');await send('requestLoadout',scope);
-     const until=now()+observeMs;while(task.valid()&&pending?.id===opId&&now()<until){await check(scope,true);await reconcile(await store.get(['loadoutData','loadoutUpdatedAt','loadoutError']));if(pending?.id!==opId)return;await sleep(400);}
-     if(task.valid()&&pending?.id===opId){operation(scope,opId,'unconfirmed','配装结果未确认，保留端点占用；读取配装后再次核对');task.fail('equipment-unconfirmed');}
-    }catch(e){if(!task.valid())return;operation(scope,opId,submitted?'unconfirmed':'failed',submitted?'配装结果未确认，端点仍被占用':e.code||'PAGE_ACTION_FAILED');if(submitted)task.fail('equipment-unconfirmed');else task.finish();}
+     const step={scope,id:opId,task,kind,moduleId,install,sentAt:now(),priorStamp:fresh.loadoutUpdatedAt,errorAction:actionFor(kind,install)};
+     await reserveEquipment(step);
+     submitted=true;pending=step;
+     await send(action,scope,{moduleConfigId:moduleId},task);
+     operation(scope,opId,'requested','配装请求已发出，等待游戏确认');
+     await send('requestLoadout',scope,{},task);
+     await observeEquipment(scope,task,now()+observeMs,async data=>{
+      await reconcile(data);return pending!==step;
+     });
+     if(task.valid()&&pending?.id===opId){step.abandoned=true;operation(scope,opId,'unconfirmed','配装结果未确认，保留端点占用；读取配装后再次核对');task.fail('equipment-unconfirmed');}
+    }catch(e){if(!task.valid())return;if(submitted&&pending?.id===opId)pending.abandoned=true;
+     operation(scope,opId,submitted?'unconfirmed':'failed',submitted?'配装结果未确认，端点仍被占用':e.code||'PAGE_ACTION_FAILED');if(submitted)task.fail('equipment-unconfirmed');else task.finish();}
    });
    if(outcome==='master-paused')throw error('PAGE_AUTOMATION_PAUSED');if(outcome==='already-running'||outcome==='already-queued')throw error('PAGE_EQUIPMENT_PENDING');
    operation(scope,opId,'queued','配装操作已排队');
    return {phase:outcome==='started'?'requested':'queued',id:opId};
   }
   const presetKey='loadoutPresetsV1';
-  const equipmentObservationKeys=['loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction'];
-  const presetReadKeys=[presetKey,...equipmentObservationKeys];
+  const equipmentObservationKeys=['loadoutData','loadoutUpdatedAt','loadoutError','loadoutErrorAction','loadoutAction'];
+  const presetReadKeys=[presetKey,receiptKey,...equipmentObservationKeys];
   const presetMetadata=library=>library?.presets.map(({name,updatedAt})=>({name,updatedAt}))??[];
   let presetWrites=Promise.resolve();
   function presetsModel(){
@@ -526,13 +631,51 @@
    const plan=presetsModel().makePlan(data.loadoutData,target);
    return {name,steps:plan.steps.map(({kind,name,install})=>({kind,name,install})),blocked:plan.blocked,stamp:plan.blocked?undefined:presetStamp(current,target,plan)};
   }
+  // Fetch the selected kit's markets on demand. Large lot arrays stay out of the regular C3 poll.
+  async function inspectBuild(role,expected,forShop=false){
+   const scope=await check(expected,forShop);
+   const model=presetsModel(),markets=root.Cor3JobBatchFactory?.markets||{};
+   const catalog=model.blueprints?.find(entry=>entry.id===role?.build);
+   if(!catalog||!catalog.goals.some(g=>g.ability===role.ability&&g.target===role.target))throw error('PAGE_PRESET_SUGGEST_UNAVAILABLE');
+   const keys=model.inspectBuild({},markets,role,now()).parts.map(p=>markets[p.market]?.key).filter(Boolean);
+   const stamp=revision('loadoutData'),data=await store.get([...equipmentObservationKeys,'loadoutPurchaseCheckV1','darkMarketAvailable','usolMarketAvailable','soyuzMarketAvailable',...new Set(keys.flatMap(key=>[key,key+'QuoteInvalidAt']))]);
+   await check(scope,forShop);
+   if(stamp!==revision('loadoutData'))throw error('PAGE_PRESET_CHANGED');
+   const report=model.inspectBuild(data,markets,role,now());
+   if(forShop){
+    captureRecent(data);
+    const live=queue();
+    if(!same(live,scope)||pending?.task.valid()||live.active||live.blocked||live.queued?.length)throw error('PAGE_EQUIPMENT_PENDING');
+   }
+   return {...report,at:data.loadoutUpdatedAt,read:data.loadoutAction==='get.options',revision:stamp,ready:recentPresetLoadout(data)&&!!model.capture(data.loadoutData)};
+  }
+  async function markShopReview(role,row,expected){
+   const scope=await check(expected);
+   const part=presetsModel().inspectBuild({},root.Cor3JobBatchFactory?.markets||{},role,now())?.parts.find(p=>p.name===row?.name);
+   if(!part||!id(row.lotId)||!Number.isSafeInteger(row.price)||row.price<=0||!Number.isSafeInteger(row.balance)||row.balance<row.price)
+    throw error('PAGE_PRESET_CHANGED');
+   await store.update('loadoutPurchaseCheckV1',{[part.name]:{at:now(),lotId:row.lotId,price:row.price,balance:row.balance}});
+   await check(scope);
+  }
+  let lastSuggestion=null,suggestionGeneration=0;
   async function suggestLoadout(role,expected,seenAt,seenRevision){
+   lastSuggestion=null;
+   const generation=++suggestionGeneration;
    const scope=await check(expected),data=await store.get(equipmentObservationKeys);
    await check(scope);
    captureRecent(data);
    if(data.loadoutUpdatedAt!==seenAt||(seenRevision!==undefined&&revision('loadoutData')!==seenRevision))throw error('PAGE_PRESET_CHANGED');
-   const suggestion=presetsModel().suggestOwnedLoadout(data.loadoutData,role,root.Cor3LoadoutAlgorithms);
-   return {...suggestion,steps:suggestion.steps.map(({kind,name,install})=>({kind,name,install}))};
+   const {kit,...suggestion}=presetsModel().suggestOwnedLoadout(data.loadoutData,role,root.Cor3LoadoutAlgorithms);
+   if(generation!==suggestionGeneration)throw error('PAGE_PRESET_CHANGED');
+   if(kit&&suggestion.steps.length)lastSuggestion={scope,seenAt,generation,role:{...suggestion.role},
+    revision:revision('loadoutData'),stamp:presetStamp(captureRecent(data),kit,suggestion),kit,power:suggestion.power};
+   return {...suggestion,token:lastSuggestion?.generation,steps:suggestion.steps.map(({kind,name,install})=>({kind,name,install}))};
+  }
+  async function applyLoadoutSuggestion(token,scope){
+   const approved=lastSuggestion;
+   if(!approved||!same(scope,approved.scope)||approved.generation!==token)throw error('PAGE_PRESET_CHANGED');
+   lastSuggestion=null;
+   return applyPreset(null,scope,approved.stamp,approved);
   }
   async function observeEquipment(scope,task,deadline,accept){
    let lastRevision=-1,lastRead=-Infinity;
@@ -550,23 +693,27 @@
     await sleep(Math.min(400,Math.max(0,deadline-now())));
    }
   }
-  async function readFreshPresetLoadout(scope,task,priorStamp){
-   const started=now();
-   await send('requestLoadout',scope,{},task);
-   const fresh=await observeEquipment(scope,task,started+observeMs,data=>{
-    if(!(data.loadoutUpdatedAt>priorStamp&&data.loadoutUpdatedAt>=started))return false;
-    if(data.loadoutError&&(!data.loadoutErrorAction||data.loadoutErrorAction==='get.options'))throw error('PAGE_PRESET_LOADOUT_STALE');
-    return !data.loadoutError;
-   });
-   if(!fresh)throw error('PAGE_PRESET_LOADOUT_STALE');
-   return fresh;
+  async function readFreshPresetLoadout(scope,task,priorStamp,reason='PAGE_PRESET_LOADOUT_STALE'){
+   const started=now(),deadline=started+observeMs;
+   const isFresh=data=>data.loadoutUpdatedAt>priorStamp&&data.loadoutUpdatedAt>=started&&!data.loadoutError&&hasOptions(data);
+   for(const until of [started+Math.floor(observeMs/2),deadline]){
+    if(!task.valid()||now()>=deadline)break;
+    await check(scope,true);
+    try{await send('requestLoadout',scope,{},task);}
+    catch(e){if(e.code!=='PAGE_ACTION_REJECTED')throw e;}
+    const fresh=await observeEquipment(scope,task,until,isFresh);
+    if(fresh)return fresh;
+   }
+   throw error(reason);
   }
-  async function applyPreset(name,expected,previewStamp){
+  async function applyPreset(name,expected,previewStamp,suggestion=null){
    const scope=await check(expected,true),model=presetsModel(),opId=String(++sequence);
    if(pending?.task.valid())throw error('PAGE_EQUIPMENT_PENDING');
    const request=await store.get(presetReadKeys);
    await check(scope,true);
-   const target=resolvePreset(request,name),baseline=captureRecent(request),preview=model.makePlan(request.loadoutData,target);
+   await ensureEquipmentFree(scope,request);
+   if(suggestion&&(suggestion.seenAt!==request.loadoutUpdatedAt||suggestion.revision!==revision('loadoutData')))throw error('PAGE_PRESET_CHANGED');
+   const target=suggestion?suggestion.kit:resolvePreset(request,name),baseline=captureRecent(request),preview=model.makePlan(request.loadoutData,target);
    if(preview.blocked)throw error(preview.blocked);
    const stamp=presetStamp(baseline,target,preview);
    if(previewStamp!==undefined&&previewStamp!==stamp)throw error('PAGE_PRESET_CHANGED');
@@ -576,16 +723,27 @@
      if(!task.valid())return;
      let data=await readFreshPresetLoadout(scope,task,Number(request.loadoutUpdatedAt)||0);
      await check(scope,true);
-     const stored=await store.get(presetKey),currentTarget=resolvePreset(stored,name);
+     // Re-plan from the fresh equipment reply. Never apply a changed recommendation silently.
+     let currentTarget;
+     if(suggestion){
+      const fresh=model.suggestOwnedLoadout(data.loadoutData,suggestion.role,root.Cor3LoadoutAlgorithms);
+      if(!fresh.kit||fresh.blocked||fresh.power!==suggestion.power)throw error('PAGE_PRESET_CHANGED');
+      currentTarget=fresh.kit;
+     }else currentTarget=resolvePreset(await store.get(presetKey),name);
      let current=model.capture(data.loadoutData);
      if(!model.equal(baseline,current)||!model.equal(target,currentTarget))throw error('PAGE_PRESET_CHANGED');
      const plan=model.makePlan(data.loadoutData,target);
      if(plan.blocked)throw error(plan.blocked);
      if(presetStamp(current,target,plan)!==stamp)throw error('PAGE_PRESET_CHANGED');
-     if(plan.steps.length&&name!==null)await writePresets(scope,presetKey,library=>{
-      const selected=library.presets.find(row=>row.name===name)?.kit||null;
+     const history=request[receiptKey];
+     const resume=history?.phase==='resume'&&model.equal(history.target,target)&&model.equal(history.checkpoint,current);
+     const restore=resume?history.restore:current;
+     let prior=null;
+     if(plan.steps.length&&(name!==null||suggestion))await writePresets(scope,presetKey,library=>{
+      const selected=suggestion?suggestion.kit:library.presets.find(row=>row.name===name)?.kit||null;
       if(!model.equal(target,selected))throw error('PAGE_PRESET_CHANGED');
-      return {...library,previous:current};
+      prior=library.previous;
+      return {...library,previous:restore};
      });
      const total=plan.steps.length;
      for(const change of plan.steps){
@@ -598,7 +756,9 @@
       const action=change.kind==='hardware'?'equipHardware':change.install?'equipSoftware':'unequipSoftware';
       const errorAction=change.kind==='hardware'?'equip.hardware':change.install?'equip.software':'unequip.software';
       const next=model.afterStep(current,change);
-      step={...change,scope,id:opId,task,preset:true,errorAction,sentAt:now(),priorStamp:data.loadoutUpdatedAt};
+      step={...change,scope,id:opId,task,preset:true,errorAction,sentAt:now(),priorStamp:data.loadoutUpdatedAt,
+       before:current,target,restore:name!==null||suggestion?restore:null,prior,index:completed};
+      try{await reserveEquipment(step);}catch(e){step=null;throw e;}
       pending=step;
       await send(action,scope,{moduleConfigId:change.moduleId},task);
       operation(scope,opId,'requested','等待游戏确认方案配装步骤');
@@ -637,7 +797,7 @@
    return {phase:outcome==='started'?'requested':'queued',id:opId};
   }
   return Object.freeze({read,readStatus,refresh,autoRead,equip,
-   listLoadoutPresets,saveLoadoutPreset,deleteLoadoutPreset,suggestLoadout,
+   listLoadoutPresets,saveLoadoutPreset,deleteLoadoutPreset,suggestLoadout,applyLoadoutSuggestion,inspectBuild,markShopReview,
    previewLoadoutPreset:async(input,scope)=>previewPreset(presetName(input),scope),
    applyLoadoutPreset:async(input,scope,stamp)=>applyPreset(presetName(input),scope,stamp),
    previewLoadoutRestore:scope=>previewPreset(null,scope),

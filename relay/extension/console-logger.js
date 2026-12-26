@@ -19,7 +19,8 @@
     // Auto-detect source context
     var source = 'unknown';
     if (hasStorage) {
-        if (typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) {
+        if ((typeof ServiceWorkerGlobalScope !== 'undefined' && self instanceof ServiceWorkerGlobalScope) ||
+            (typeof location !== 'undefined' && location.protocol === 'moz-extension:' && globalThis.Cor3CenterBinding)) {
             source = 'background';
         } else if (typeof location !== 'undefined' && ['chrome-extension:', 'moz-extension:'].includes(location.protocol)) {
             source = 'popup';

@@ -155,7 +155,7 @@ test('the screenshot sequence renders as history without suggesting a running jo
  vm.runInContext(c3CopySource+c3FormatSource+ui.slice(ui.indexOf(' function jobProgress(batch)'),ui.indexOf(' const pageWaitLabels=')),f.c);
  f.c.renderJobs(view.jobs);
  assert.equal(el('jobCard').dataset.phase,'idle');
- assert.equal(el('jobProgress').textContent,'上轮有任务结果未确认');
+ assert.equal(el('jobProgress').textContent,'等待上轮委托结果');
  assert.deepEqual(el('jobResults').children.map(x=>x.dataset.result),['done','done','unconfirmed','start-unconfirmed']);
  assert.deepEqual(el('jobResults').children.map(x=>x.textContent),[
   '成功 · File Decryption','成功 · File Decryption','结果未确认 · File Decryption','未确认启动 · File Decryption'
@@ -215,7 +215,7 @@ test('reopening C3 shows matching batch progress and rows while the full read is
  await flush();
  assert.equal(scopeChecks,1);
  assert.equal(typeof resolve,'function');
- assert.equal(el('jobProgress').textContent,'本轮已结束，请核对明细 · 4 / 4 · 成功 1 / 失败 2 / 跳过 1');
+ assert.equal(el('jobProgress').textContent,'本轮已结束 · 4 / 4 · 成功 1 / 失败 2 / 跳过 1');
  const visibleRows=el('jobResults').children;
  assert.deepEqual(visibleRows.map(row=>row.dataset.result),['done','failed','skipped','failed']);
  assert.equal(el('jobBar').value,4);
@@ -263,7 +263,7 @@ test('panel distinguishes idle, queued, unavailable and an overdue expedition re
   return vm.runInContext('queueText(queue)',c);
  };
  assert.equal(text(null),'操作状态未读取');
- assert.equal(text({queued:[]}),'空闲 · 等待：0');
+ assert.equal(text({queued:[]}),'空闲');
  assert.match(text({queued:['opaque'],blocked:'game-busy'}),/等待开始.*等待：1\n等待游戏内限时操作结束/);
  const roster={active:'manual-market:roster-usol',queued:['initial-fetch'],blocked:'lease-expired',pageWait:'roster-held-long'};
  assert.match(text(roster),/读取 USOL 远征名单.*等待：1\n远征名单读取持续超时/);
@@ -325,6 +325,7 @@ test('market rows retain their images and nodes until the account document chang
    level:3,progress:0,requiredReputation:5000,isLevelLocked:true
   }}}},
  });
+ vm.runInContext(src('job-batch.js'),context);
  vm.runInContext(c3CopySource+ui.slice(ui.indexOf(' const fallbackFormatTags='),ui.indexOf(' function date('))+
   ui.slice(ui.indexOf(' const marketIcons='),ui.indexOf(' function renderReloadHelp(')),context);
  const render=()=>vm.runInContext('renderMarketTimes(view)',context);
@@ -808,4 +809,29 @@ test('drone charging evidence tracks the actual selected cost and never treats m
  f.data.autoDrone.missionId='missing';assert.equal(await target(),undefined);
  f.data.autoDrone.fullChargeOnly=true;assert.equal((await f.client.read()).dispatch.drone.charging.max,100);
  f.data.droneDataUpdatedAt=0;assert.equal(await target(),undefined);
+});
+test('equipment read errors do not release an unconfirmed write and a new document only queries it',async()=>{
+ const f=fixture();
+ f.mode('unconfirmed');
+ await f.client.equip('hardware','cpu-new',true,f.scope());await flush();
+ for(const action of ['get.options','equip.software']){
+   f.data.loadoutErrorAction=action;
+   f.data.loadoutError={message:'unrelated'};
+   f.data.loadoutUpdatedAt=f.clock();
+   assert.equal((await f.client.read()).operation.phase,'unconfirmed');
+   await assert.rejects(f.client.equip('hardware','cpu-new',true,f.scope()),/PAGE_EQUIPMENT_PENDING/);
+ }
+ const scope={...f.scope(),documentId:'doc-new'};
+ const network=f.c.Cor3NetworkCoordinator.create({scope:()=>scope,allowed:()=>true,now:f.clock});
+ const client=f.c.Cor3InPageControlsFactory.create({...f.deps,identity:{snapshot:()=>scope},admit:async()=>({allowed:true,snapshot:scope}),enqueue:network.enqueue,queue:network.snapshot});
+ await assert.rejects(client.equip('hardware','cpu-new',true,scope),/PAGE_EQUIPMENT_PENDING/);
+ await flush();
+ assert.equal(network.snapshot().blocked,'equipment-unconfirmed');
+ assert.equal(f.requests.filter(r=>r.action==='equipHardware').length,1);
+ f.data.loadoutAction='get.options';
+ f.data.loadoutUpdatedAt=f.clock();
+ f.data.loadoutData.equippedHardware.cpu=f.data.loadoutData.ownedHardware[1];
+ assert.equal((await client.read()).operation.phase,'observed');
+ assert.equal(f.data.equipmentReceiptV1.phase,'closed');
+ assert.equal(network.current(),null);
 });

@@ -972,17 +972,16 @@
   var COOLDOWN_MS = 3e4;
   var MARKET_KEYS = ["home", "dark", "soyuz", "usol"];
   var _debounceTimer = null;
-  function collectFailedJobs(marketDataByKey, marketIds) {
+  function collectFailedJobs(marketDataByKey, marketIds, state) {
     const jobs = [];
     const ids = [];
     for (const marketKey of MARKET_KEYS) {
       const md = marketDataByKey && marketDataByKey[marketKey];
       const marketId = marketIds && marketIds[marketKey];
       if (!md || !marketId || !Array.isArray(md.recentJobs)) continue;
-      for (const job of md.recentJobs) {
-        if (!job || job.status !== "FAILED" || !job.id) continue;
-        jobs.push({ marketKey, marketId, jobId: job.id });
-        ids.push(marketKey + ":" + job.id);
+      for (const job of Cor3MarketCleanup.eligible(md,marketKey,marketId,Cor3MarketCleanup.flags(state),state)) {
+        jobs.push(job);
+        ids.push(marketKey+":"+job.jobId);
       }
     }
     return { jobs, signature: ids.sort().join("|") };
@@ -1010,14 +1009,14 @@
   async function runAutoCleanupFailedJobs() {
     const masterRun = await Cor3Automation.begin();
     if (masterRun === null) return { skipped: "master-paused" };
-    const settings = await Cor3CenterStore.get(AUTO_CLEANUP_ENABLED_KEY);
-    if (!settings[AUTO_CLEANUP_ENABLED_KEY]) return { skipped: "disabled" };
+    const settings = await Cor3CenterStore.get([AUTO_CLEANUP_ENABLED_KEY,'autoCleanupExpiredJobsEnabled']);
+    if (!settings[AUTO_CLEANUP_ENABLED_KEY]&&!settings.autoCleanupExpiredJobsEnabled) return { skipped: "disabled" };
     const local = await Cor3CenterStore.get([
       "marketData",
       "darkMarketData",
       "soyuzMarketData",
       "usolMarketData",
-      "automationQueueStatus",
+      "automationQueueStatus","marketDismissPendingV1","autoJobsUnconfirmedIds","autoJobsReceiptHoldsV1","autoJobsDispatch",
       STATE_KEY
     ]);
     if (isCleanupInFlight(local.automationQueueStatus)) return { skipped: "in-flight" };
@@ -1027,7 +1026,7 @@
       soyuz: local.soyuzMarketData,
       usol: local.usolMarketData
     };
-    const collected = collectFailedJobs(marketDataByKey, MARKET_IDS);
+    const collected = collectFailedJobs(marketDataByKey, MARKET_IDS,{...local,...settings});
     if (collected.jobs.length === 0) return { skipped: "no-failed-jobs" };
     if (shouldSkipByCooldown(local[STATE_KEY], collected.signature, Date.now())) {
       return { skipped: "cooldown" };
@@ -1047,8 +1046,9 @@
     if (response && (response.queueResult === "already-running" || response.queueResult === "already-queued")) {
       return { skipped: "in-flight" };
     }
+    if(!response?.success||!['started','queued'].includes(response.queueResult))return {skipped:'not-admitted'};
     const marketCount = new Set(collected.jobs.map((j) => j.marketKey)).size;
-    await bgAutoJobLog(`\u{1F9F9} Auto cleanup: dismissing ${collected.jobs.length} failed job(s) across ${marketCount} market(s)`);
+    await bgAutoJobLog(`\u{1F9F9} Auto cleanup: dismissing ${collected.jobs.length} failed/expired job(s) across ${marketCount} market(s)`);
     await Cor3CenterStore.set({
       [STATE_KEY]: { lastSignature: collected.signature, lastRunAt: Date.now() }
     });
@@ -1167,13 +1167,17 @@
       [popup,popup+"?mode=popout",popup+"?mode=sidepanel"].includes(sender.url);
     if(!fromToolbar){sendResponse({success:false,error:"CENTER_PRIVILEGED_UI_REQUIRED"});return;}
     if(!expected||Object.keys(expected).sort().join(",")!=="accountId,documentId,epoch,tabId,url,windowId"||
-       !Cor3CenterBinding.isCurrent(expected)||(sender.tab&&sender.tab.windowId!==expected.windowId)){
+       !Cor3CenterBinding.isCurrent(expected)||(sender.url!==popup+'?mode=popout'&&sender.tab&&sender.tab.windowId!==expected.windowId)){
       sendResponse({success:false,error:"CENTER_BINDING_CHANGED"});return;
     }
     const run=action==="scheduleAutoFinishAll"
       ? ()=>globalThis.Cor3FullScheduleAutoFinishAll()
       : async()=>({success:true,result:await runAutoCleanupFailedJobs()});
-    Cor3CenterBinding.guard(expected.tabId,run,expected).then(
+    const verifiedRun=async()=>{
+      if(sender.url===popup+'?mode=popout'&&!await globalThis.Cor3DeskWindow?.verify(sender,expected.windowId))return {success:false,error:'CENTER_BINDING_CHANGED'};
+      return Cor3CenterBinding.guard(expected.tabId,run,expected);
+    };
+    verifiedRun().then(
       sendResponse,()=>sendResponse({success:false,error:"CENTER_COMMAND_UNCONFIRMED"})
     );
     return true;

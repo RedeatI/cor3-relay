@@ -71,7 +71,7 @@ test('stale account or paused automation cannot start automatic reads',async()=>
  for(const mode of ['change','pause']){const f=fixture(),old=f.scope();f[mode]();await assert.rejects(f.client.autoRead(old,1));assert.equal(f.requests.length,0);assert.equal(f.writes.length,0);}
 });
 test('page loader owns automatic reads independently of the panel and manual refresh stays available',()=>{
- const ui=src('inpage-controls.js'),manifest=JSON.parse(src('manifest.json'));assert.ok(!ui.includes('client().autoRead('));assert.ok(ui.includes('Cor3PageDataLoader?.status()'));assert.ok(ui.includes('>刷新配装</button>'));assert.ok(ui.includes('>刷新远征</button>'));const scripts=manifest.content_scripts.find(x=>x.js.includes('page-data-loader.js')).js;assert.ok(scripts.indexOf('content.js')<scripts.indexOf('page-data-loader.js'));assert.ok(scripts.indexOf('page-data-loader.js')<scripts.indexOf('inpage-controls.js'));
+ const ui=src('inpage-controls.js'),manifest=JSON.parse(src('manifest.json'));assert.ok(!ui.includes('client().autoRead('));assert.ok(ui.includes('Cor3PageDataLoader?.status()'));assert.match(ui,/<button data-refresh="loadout"[^>]*data-i18n-aria-label-key="c3.label.refresh-loadout"[^>]*>配装<\/button>/);assert.match(ui,/<button data-refresh="expeditions"[^>]*data-i18n-aria-label-key="c3.label.refresh-expeditions"[^>]*>远征<\/button>/);const scripts=manifest.content_scripts.find(x=>x.js.includes('page-data-loader.js')).js;assert.ok(scripts.indexOf('content.js')<scripts.indexOf('page-data-loader.js'));assert.ok(scripts.indexOf('page-data-loader.js')<scripts.indexOf('inpage-controls.js'));
 });
 
 test('queued time is excluded from the response timeout and cannot cause duplicate reads after a long task',async()=>{

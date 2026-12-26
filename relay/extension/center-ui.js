@@ -32,6 +32,57 @@
   CENTER_BINDING_REVOKED:'binding.bindingRevoked'
  };
  const transient=new Set(['CENTER_IDENTITY_SELECTOR_MISSING','CENTER_IDENTITY_HIDDEN','CENTER_IDENTITY_FORMAT','CENTER_ACCOUNT_NOT_READY','CENTER_RECEIVER_UNAVAILABLE','CENTER_PROBE_TIMEOUT']);
+ const layoutFaults=new Set(['CENTER_ACCOUNT_AMBIGUOUS','CENTER_ACCOUNT_NOT_FOUND']);
+ const readyListeners=new Set(),pageListeners=new Set();
+ let tabTimer=null,watchingTabs=false;
+ function releaseTabs(){
+  if(tabTimer!==null)root.clearTimeout?.(tabTimer);
+  tabTimer=null;
+  if(!watchingTabs)return;
+  watchingTabs=false;
+  api.tabs?.onUpdated?.removeListener?.(tabUpdated);
+  api.tabs?.onRemoved?.removeListener?.(tabRemoved);
+  api.tabs?.onAttached?.removeListener?.(tabAttached);
+  api.tabs?.onDetached?.removeListener?.(tabDetached);
+ }
+ function tabUpdated(id,change,tab){
+  if(tab?.windowId!==ownerWindowId||(!change?.url&&change?.status!=='complete'))return;
+  if(!/^https:\/\/(?:os\.)?cor3\.gg\//.test(tab.url||change.url||'')&&lastTransient!=='CENTER_ACCOUNT_AMBIGUOUS')return;
+  if(change.status==='complete'&&!fixed&&!invalid&&!closed&&!parked){
+   for(const fn of pageListeners)Promise.resolve().then(fn).catch(()=>{});
+  }
+  wakeBinding();
+ }
+ function tabRemoved(id,info){if(info?.windowId===ownerWindowId&&!info?.isWindowClosing)wakeBinding();}
+ function tabAttached(id,info){if(info?.newWindowId===ownerWindowId)wakeBinding();}
+ function tabDetached(id,info){if(info?.oldWindowId===ownerWindowId)wakeBinding();}
+ function wakeBinding(){
+  if(!lastTransient||fixed||invalid||closed||parked||typeof root.setTimeout!=='function'||tabTimer!==null)return;
+  tabTimer=root.setTimeout(()=>{
+   tabTimer=null;
+   if(!lastTransient||fixed||invalid||closed||parked)return;
+   retryAfter=0;
+   void initialize().catch(()=>{});
+  },200);
+ }
+ function watchTabs(){
+  if(watchingTabs||ownerWindowId===null||fixed||invalid||closed||parked)return;
+  watchingTabs=true;
+  api.tabs?.onUpdated?.addListener?.(tabUpdated);
+  api.tabs?.onRemoved?.addListener?.(tabRemoved);
+  api.tabs?.onAttached?.addListener?.(tabAttached);
+  api.tabs?.onDetached?.addListener?.(tabDetached);
+ }
+ function onGamePage(fn){
+  if(typeof fn!=='function'||closed||fixed||invalid)return ()=>{};
+  pageListeners.add(fn);
+  return ()=>pageListeners.delete(fn);
+ }
+ function onBound(fn){
+  if(typeof fn!=='function'||closed||fixed||invalid)return ()=>{};
+  readyListeners.add(fn);
+  return ()=>readyListeners.delete(fn);
+ }
  const pendingProofs=new Set();
  const viewCurrent=generation=>!closed&&!parked&&generation===viewGeneration;
  function checkView(generation=viewGeneration){if(!viewCurrent(generation))throw Error('CENTER_UI_CLOSED');}
@@ -64,11 +115,14 @@
   parked=event?.persisted===true&&!!fixed;
   closed=!parked;
   ++viewGeneration;
+  releaseTabs();
+  readyListeners.clear();
+  pageListeners.clear();
   inflight=null;
   for(const cancel of pendingProofs)cancel();
   if(retryTimer!==null)root.clearTimeout?.(retryTimer);
   retryTimer=null;cancelRetry?.();cancelRetry=null;
-  if(closed){root.removeEventListener?.('pagehide',suspend);root.removeEventListener?.('pageshow',restore);}
+  if(closed){unwatchDesk();root.removeEventListener?.('pagehide',suspend);root.removeEventListener?.('pageshow',restore);}
  }
  function restore(event){
   if(event?.isTrusted===false||event?.persisted!==true||!parked)return;
@@ -76,7 +130,44 @@
  }
  root.addEventListener?.('pagehide',suspend);
  root.addEventListener?.('pageshow',restore);
- function fail(){invalid=true;status('binding.reopen');throw Error('CENTER_UI_REOPEN_REQUIRED')}
+ const detached=root.location?.href===api.runtime.getURL('popup.html?mode=popout');
+ function deskNavigation(id,change){
+  if(id===fixed?.tabId&&(change.status==='loading'||change.url!==undefined))markInvalid();
+ }
+ function deskRemoval(id){if(id===fixed?.tabId)markInvalid();}
+ function deskFocus(){if(fixed&&!invalid&&!closed&&!parked)void binding().catch(()=>{});}
+ function unwatchDesk(){
+  if(!detached)return;
+  api.tabs?.onUpdated?.removeListener?.(deskNavigation);
+  api.tabs?.onRemoved?.removeListener?.(deskRemoval);
+  root.removeEventListener?.('focus',deskFocus);
+ }
+ function markInvalid(){
+  if(invalid)return;
+  invalid=true;
+  // A replacement page is a new authority. Reopen only the extension view, by
+  // user gesture, without replaying old commands or refreshing the game tab.
+  const reopen=!detached&&root.document?.getElementById('centerReopen');
+  if(reopen&&typeof root.location?.reload==='function'){
+   status('binding.pageChanged');
+   reopen.hidden=false;
+   reopen.onclick=event=>{
+    if(!event.isTrusted||!invalid||closed||parked||reopen.disabled)return;
+    reopen.disabled=true;
+    try{root.location.reload();}catch{reopen.disabled=false;status('binding.reopen');}
+   };
+  }else status('binding.reopen');
+  if(detached){
+   unwatchDesk();
+   const connection=root.document?.getElementById('centerConnectionStatus');
+   if(connection)connection.hidden=true;
+   const grid=root.document?.getElementById('popoutGrid');
+   if(grid)grid.inert=true;
+   root.document?.body?.classList?.add('desk-stale');
+   if(typeof root.CustomEvent==='function')root.dispatchEvent?.(new root.CustomEvent('relay-desk-stale'));
+  }
+ }
+ function fail(){markInvalid();throw Error('CENTER_UI_REOPEN_REQUIRED')}
  async function captureOwnerWindow(generation){
   const w=await api.windows.getCurrent({populate:false});
   checkView(generation);
@@ -86,6 +177,18 @@
  }
  function initialize(){const generation=viewGeneration;if(!viewCurrent(generation))return Promise.reject(Error('CENTER_UI_CLOSED'));if(initialization){if(!fixed&&lastTransient&&Date.now()>=retryAfter){initialization=null;lastTransient=null;}else return initialization;}initialization=(async()=>{
   try{
+   if(root.location?.href===api.runtime.getURL('popup.html?mode=popout')){
+    const w=await api.windows.getCurrent({populate:false});
+    if(w?.type!=='popup')throw Error('CENTER_WINDOW_UNAVAILABLE');
+    const r=await queryBinding({type:'relayDeskResolve'});
+    if(!r?.ok||!r.tab)throw Error('CENTER_BINDING_REVOKED');
+    checkView(generation);fixed=Object.freeze(Object.fromEntries(fields.map(k=>[k,r.tab[k]])));
+    ownerWindowId=fixed.windowId;
+    api.tabs?.onUpdated?.addListener?.(deskNavigation);
+    api.tabs?.onRemoved?.addListener?.(deskRemoval);
+    root.addEventListener?.('focus',deskFocus);
+    status('binding.accountVerified',{account:fixed.accountId});return fixed;
+   }
    if(root.location?.href===api.runtime.getURL('devtools-panel.html')){
     const id=api.devtools?.inspectedWindow?.tabId;
     if(!Number.isSafeInteger(id)||id<0)throw Error('CENTER_WINDOW_UNAVAILABLE');
@@ -113,15 +216,22 @@
     status('binding.retrying');await pause(250*2**attempt);
    }
    const after=await api.windows.getCurrent({populate:false});if(after?.id!==w.id||after.type!=='normal'||r.tab.windowId!==w.id)throw Error('CENTER_BINDING_REVOKED');
-   checkView(generation);fixed=Object.freeze(Object.fromEntries(fields.map(k=>[k,r.tab[k]])));status('binding.accountVerified',{account:fixed.accountId});return fixed;
-  }catch(e){if(transient.has(e?.message)){lastTransient=e.message;retryAfter=Date.now()+2000;if(viewCurrent(generation)&&e.message==='CENTER_IDENTITY_FORMAT')void offerRecovery(generation);}if(viewCurrent(generation))status(Object.hasOwn(reasons,e?.message)?reasons[e.message]:'binding.unavailable');throw e;}
+   checkView(generation);fixed=Object.freeze(Object.fromEntries(fields.map(k=>[k,r.tab[k]])));status('binding.accountVerified',{account:fixed.accountId});
+   releaseTabs();
+   for(const fn of readyListeners)Promise.resolve().then(()=>{if(viewCurrent(generation))return fn();}).catch(()=>{});
+   readyListeners.clear();
+   pageListeners.clear();
+   return fixed;
+  }catch(e){if(detached){markInvalid();throw e;}if(transient.has(e?.message)||layoutFaults.has(e?.message)){lastTransient=e.message;
+    retryAfter=layoutFaults.has(e.message)?Infinity:Date.now()+2000;
+    if(viewCurrent(generation))watchTabs();if(viewCurrent(generation)&&e.message==='CENTER_IDENTITY_FORMAT')void offerRecovery(generation);}if(viewCurrent(generation))status(Object.hasOwn(reasons,e?.message)?reasons[e.message]:'binding.unavailable');throw e;}
  })();initialization.catch(()=>{});return initialization;}
  async function pinnedBinding(){const generation=viewGeneration;checkView(generation);if(invalid)return fail();if(!fixed)await initialize();checkView(generation);if(invalid)return fail();return fixed;}
  async function binding(){
   const generation=viewGeneration;checkView(generation);if(invalid)return fail();if(inflight)return inflight;
   const proof=(async()=>{
    await pinnedBinding();checkView(generation);
-   const r=await queryBinding({type:'centerResolve'});
+   const r=await queryBinding({type:root.location?.href===api.runtime.getURL('popup.html?mode=popout')?'relayDeskResolve':'centerResolve'});
    checkView(generation);
    const b=r?.ok?r.tab:null;
    const browserDocument=typeof r?.browserDocumentId==='string'&&r.browserDocumentId?r.browserDocumentId:null;
@@ -187,7 +297,7 @@
  const geckoSidebar=root.browser?.sidebarAction||api.sidebarAction;
  const panelReady=ownerWindow&&(typeof chromiumPanel?.open==='function'||typeof geckoSidebar?.open==='function')
   ?ownerWindow.then(()=>viewCurrent(viewGeneration),()=>false):Promise.resolve(false);
- root.Cor3CenterUi=Object.freeze({ready,panelReady,binding,pinnedBinding,
+ root.Cor3CenterUi=Object.freeze({ready,panelReady,binding,pinnedBinding,onBound,onGamePage,
   async resolve(){try{const b=await binding();return {...b,id:b.tabId}}catch(e){if(invalid)throw e;return null}},
   send(tabId,message,options,callback){if(typeof options==='function'){callback=options;options=undefined}const p=(async()=>{const generation=viewGeneration,b=await binding();checkView(generation);if(tabId!==b.tabId)return fail();const r=await api.runtime.sendMessage({type:'centerSend',tabId,message,options:options||{frameId:0},expectedBinding:b});checkView(generation);await binding();checkView(generation);if(!r?.ok)throw Error('CENTER_BINDING_UNAVAILABLE');return r.value})();return complete(p,callback)},
   command,master:paused=>command({action:'cor3SetHelperMode',paused}),

@@ -2,7 +2,7 @@
 (function(root){'use strict';
  const types=Object.freeze(['Data Download','Data Upload','Decrypt & Extract','File Decryption','File Elimination','IP Cleanup','IP Injection','Log Deletion','Log Download']);
  const markets=Object.freeze({home:{id:'019d3ea4-85bd-7389-904d-8f7c85841134',key:'marketData',at:'marketDataUpdatedAt'},dark:{id:'019d3ea4-85bd-7389-904d-908ba9194aa0',key:'darkMarketData',at:'darkMarketDataUpdatedAt'},soyuz:{id:'019da731-2db5-7d76-9447-1ea3b9b78001',key:'soyuzMarketData',at:'soyuzMarketDataUpdatedAt'},usol:{id:'019e4065-6ae8-760d-8724-58ab4f2cf7d7',key:'usolMarketData',at:'usolMarketDataUpdatedAt'}});
- const keys=Object.freeze([...Object.values(markets).flatMap(m=>[m.key,m.at]),'marketReadProofs','_allMarketsRefreshed','autoJobsRunning','autoJobsTracker','autoJobsCompletedResults','autoJobsUnconfirmedIds','autoFinishAllJobsEnabled','autoFinishAllJobTypes','autoJobsLockedJobs','autoRunMarketJobsEnabled']);
+ const keys=Object.freeze([...Object.values(markets).flatMap(m=>[m.key,m.at]),'marketReadProofs','_allMarketsRefreshed','autoJobsRunning','autoJobsTracker','autoJobsCompletedResults','autoJobsUnconfirmedIds','autoFinishAllJobsEnabled','autoFinishAllJobTypes','autoJobsLockedJobs','autoJobsCooldownsV1','autoJobsReceiptHoldsV1','autoRunMarketJobsEnabled']);
  const monitorKeys=Object.freeze(['autoJobsRunning']);
  const readTimeoutDelays=[1000,2000,4000];
  const same=(a,b)=>a&&b&&a.accountId===b.accountId&&a.documentId===b.documentId;
@@ -10,8 +10,18 @@
  const resolveTypes=value=>Array.isArray(value)?types.filter(x=>value.includes(x)):[...types];
  const activePhases=new Set(['queued','reconnecting','waiting-minigame','refreshing','starting','waiting-ack','running','finishing','cancelling']);
  const finalResults=new Set(['done','failed','skipped','bugged']);
+ function resultDelay(row){
+  if(row?.status!=='skipped')return {};
+  const end=row.lockExpiresAt||row.maintenanceEndsAt;
+  const at=typeof end==='string'?Date.parse(end):NaN;
+  return at>0?{deferredUntil:at,deferredBy:row.lockExpiresAt?'cooldown':'maintenance'}:{};
+ }
+ function resultRow(row){
+  return {jobId:row.jobId,name:row.name||row.type||'',serverName:row.serverName||'',status:row.status,
+   error:root.Cor3RunLog?.text(row.error||'').slice(0,320)||'',...resultDelay(row)};
+ }
  function resultStatus(status,live=false){
-  if(finalResults.has(status)||status==='not-started')return status;
+  if(finalResults.has(status)||status==='not-started'||status==='unconfirmed')return status;
   if(status==='running')return live?'running':'unconfirmed';
   if(status==='pending')return live?'pending':'start-unconfirmed';
   return 'unknown';
@@ -77,7 +87,17 @@
  function collect(data,selected,after,now,documentId){
   const allowed=new Set(resolveTypes(selected)),history=data.autoJobsCompletedResults||[],done=new Set(history.filter(x=>x.status==='done').map(x=>x.jobId));
   const locks=new Map((data.autoJobsLockedJobs||[]).map(x=>[x.jobId,new Date(x.lockExpiresAt).getTime()]));
+  const deferred=new Map();
+  for(const row of Array.isArray(data.autoJobsCooldownsV1)?data.autoJobsCooldownsV1:[]){
+   const m=Object.hasOwn(markets,row?.market)?markets[row.market]:null;
+   if(m&&data[m.key]?.nextJobsResetAt===row.reset&&Number.isFinite(row.until)){
+    deferred.set(row.id,row);
+    if(row.until>now)locks.set(row.id,Math.max(locks.get(row.id)||0,row.until));
+   }
+  }
   const unconfirmed=new Set(Array.isArray(data.autoJobsUnconfirmedIds)?data.autoJobsUnconfirmedIds:[]);
+  const claimsInDoubt=new Set((Array.isArray(data.autoJobsReceiptHoldsV1)?data.autoJobsReceiptHoldsV1:[])
+   .filter(row=>row?.claimPending===true).map(row=>row.id));
   const jobs=[],seen=new Set(),freshMarkets=[],heldJobs=new Set();
   for(const [marketKey,m]of Object.entries(markets)){
    const md=data[m.key];
@@ -89,9 +109,12 @@
     const name=row.name||row.type,id=row.id;
     const claimOnly=taken&&row.status==='TAKEN'&&row.canComplete===true;
     if(!id||seen.has(id)||(!claimOnly&&done.has(id))||!allowed.has(name)||row.isCompleted||row.isExpired||(taken&&row.status!=='TAKEN')||(!claimOnly&&locks.get(id)>now))continue;
+    const retry=deferred.get(id);
+    if(!claimOnly&&retry&&(retry.market!==marketKey||retry.taken!==taken||verifiedAt<retry.until||
+       data.marketReadProofs?.[marketKey]?.complete!==true))continue;
     const serverless=name==='File Decryption',server=serverless?null:row.relatedServers?.[0];
     if(!claimOnly&&server?.serverName==='D4RK RM7CE'&&['Log Deletion','Log Download'].includes(name))continue;
-    if(!claimOnly&&unconfirmed.has(id)){heldJobs.add(id);continue;}
+    if((!claimOnly||claimsInDoubt.has(id))&&unconfirmed.has(id)){heldJobs.add(id);continue;}
     heldJobs.delete(id);
     seen.add(id);jobs.push({jobId:id,name,type:name,marketId:m.id,marketKey,serverId:serverless?null:server?.id||row.serverId||row.conditions?.serverConfigId||null,serverName:serverless?'None':server?.serverName||row.serverName||'None',
      rewardCredits:Number(row.rewardCredits)||0,rewardReputation:Number(row.rewardReputation)||0,deposit:Number(row.deposit)||0,
@@ -109,16 +132,32 @@
   const proof=ctx=>{const r=receipt();return r?.id===ctx.id&&same(r.scope,ctx.scope)?r:null;};
   const idle=scope=>{const q=net(scope);return !q.active&&!q.queued?.length&&!q.blocked&&!busy();};
   function snapshot(scope,tracker,trackerAt){
-   // Only a complete match of this document's finished batch can supersede its cached outcome.
-   if(same(state?.scope,scope)&&state.phase==='unconfirmed'&&state.dispatchedIds?.length&&Number.isFinite(trackerAt)&&trackerAt>=state.startedAt&&trackerAt<=now()&&Array.isArray(tracker)&&
-      tracker.length===state.total&&state.total===state.dispatchedIds.length&&idle(scope)){
+   // Merge late receipts only into this exact, inactive dispatch. A completed
+   // job can be shown even while another market still owes us its result.
+   if(same(state?.scope,scope)&&(state.phase==='unconfirmed'||
+      state.phase==='blocked'&&state.executorTicket&&proof(state)?.execution?.ticket===state.executorTicket)&&state.dispatchedIds?.length&&
+      Number.isFinite(trackerAt)&&trackerAt>=Math.max(state.startedAt,state.reconciledAt||0)&&trackerAt<=now()&&
+      Array.isArray(tracker)&&tracker.length===state.total&&state.total===state.dispatchedIds.length&&idle(scope)){
     const rows=new Map(tracker.map(row=>[row?.jobId,row]));
-    const results=state.dispatchedIds.map(id=>rows.get(id));
-    if(rows.size===state.total&&results.every(row=>finalResults.has(row?.status))&&
-       (state.results||[]).every(row=>!finalResults.has(row.status)||rows.get(row.jobId)?.status===row.status)){
+    const prior=new Map((state.results||[]).map(row=>[row.jobId,row]));
+    if(rows.size===state.total&&state.dispatchedIds.every(id=>{
+     const row=rows.get(id),previous=prior.get(id);
+     return row&&(!finalResults.has(previous?.status)||!finalResults.has(row.status)||previous.status===row.status);
+    })){
+     const results=state.dispatchedIds.map(id=>{
+      const row=rows.get(id),previous=prior.get(id);
+      if(finalResults.has(previous?.status))return previous;
+      if(previous&&!finalResults.has(row.status)&&(previous.status==='not-started'||row.status==='pending'))return previous;
+      return resultRow(row);
+     });
      const done=results.filter(row=>row.status==='done').length,failed=results.filter(row=>row.status==='failed').length;
-     state={...state,phase:'complete',done,processed:state.total,summary:{done,failed,skipped:state.total-done-failed},
-      results:results.map(({jobId,name,type,serverName,status,error})=>({jobId,name:name||type||'',serverName:serverName||'',status,error:root.Cor3RunLog?.text(error||'').slice(0,320)||''}))};
+     const processed=results.filter(row=>finalResults.has(row.status)).length;
+     const resolved=results.every(row=>finalResults.has(row.status)||row.status==='not-started');
+     if(processed>0||resolved||results.some(row=>row.status==='not-started')){
+      const phase=resolved?(processed===state.total?'complete':'cancelled'):state.phase;
+      state={...state,phase,done,processed,results,reconciledAt:trackerAt,current:null,currentStartedAt:null,
+       ...(resolved?{code:null,reason:null}:{}),summary:{done,failed,skipped:processed-done-failed}};
+     }
     }
    }
    if(!same(state?.scope,scope))return null;
@@ -151,7 +190,8 @@
    throw error('PAGE_CHANGED');
   }
   function finish(ctx,phase,patch={}){
-   if(ctx.dispatchedIds&&['blocked','unconfirmed'].includes(phase)){patch.dispatchedIds=ctx.dispatchedIds;patch.claimOnlyIds=ctx.claimOnlyIds;}
+   if(ctx.dispatchedIds&&['blocked','unconfirmed'].includes(phase)){patch.dispatchedIds=ctx.dispatchedIds;patch.claimOnlyIds=ctx.claimOnlyIds;
+    if(ctx.executorTicket)patch.executorTicket=ctx.executorTicket;}
    update(ctx,{phase,finishedAt:now(),waitingFor:null,...patch});if(active===ctx)active=null;}
   function waiting(ctx,q){update(ctx,{phase:ctx.cancel?'cancelling':'queued',waitingFor:q.blocked||q.active||'queue'});}
   async function once(ctx,action,extra){await confirmed(ctx);if(ctx.cancel&&action!=='cancelJobBatch')return {cancelled:true};try{return await send(action,ctx.scope,{...extra,batchId:ctx.id});}catch(e){
@@ -191,8 +231,18 @@
    const selected=collect(data,selection,refresh.startedAt,now(),scope.documentId);
    if(ctx.fresh){
     const admitted=new Set(ctx.fresh.jobIds),claimOnly=new Set(ctx.fresh.claimOnlyIds||[]);
-    selected.jobs=selected.jobs.filter(j=>ctx.fresh.markets.includes(j.marketKey)&&admitted.has(j.jobId)&&
-     (!claimOnly.has(j.jobId)||(j.alreadyTaken&&j.canComplete)));
+    // Revalidate the market snapshot after the runner reserved coverage. A delayed
+    // OPEN row must never turn a previously taken job into a second deposit.
+    const expected=Array.isArray(ctx.fresh.admissions)?new Map(ctx.fresh.admissions.map(x=>[x.id,x])):null;
+    selected.jobs=selected.jobs.filter(j=>{
+     if(!ctx.fresh.markets.includes(j.marketKey)||!admitted.has(j.jobId)||
+        (claimOnly.has(j.jobId)&&!(j.alreadyTaken&&j.canComplete)))return false;
+     if(!expected)return true;
+     const sample=expected.get(j.jobId),md=data[markets[j.marketKey].key],proof=data.marketReadProofs?.[j.marketKey];
+     return sample?.market===j.marketKey&&String(md?.nextJobsResetAt||'')===sample.reset&&
+       proof?.at>=sample.after&&(!sample.retry||proof.complete===true)&&
+       (j.canComplete||sample.taken===j.alreadyTaken);
+    });
     selected.freshMarkets=selected.freshMarkets.filter(k=>ctx.fresh.markets.includes(k));
    }
    if(!selected.freshMarkets.length)throw error('PAGE_JOB_REFRESH_UNCONFIRMED');
@@ -220,13 +270,13 @@
     }
     if(!execution||execution.ticket!==accepted.networkTicket)throw error('PAGE_JOB_START_UNCONFIRMED');
     const rows=[...new Map((execution.tracker||[]).filter(x=>ids.has(x?.jobId)).map(x=>[x.jobId,x])).values()],done=rows.filter(x=>x.status==='done').length,processed=rows.filter(x=>finalResults.has(x.status)).length;
-    if(execution.startedAt||execution.finishedAt)observed=true;
+    if(execution.startedAt||execution.finishedAt){observed=true;ctx.executorTicket=execution.ticket;}
     if(!observed&&!execution.cancelled&&!q.waiting?.some(t=>t.id===execution.ticket&&t.type==='auto-jobs'))throw error('PAGE_JOB_START_UNCONFIRMED');
     const ownActive=q.running?.id===execution.ticket&&q.active==='auto-jobs';
     const running=!!data?.autoJobsRunning;
     const slowAck=ownActive&&!execution.acceptedAt&&!running&&now()-(execution.dispatchedAt||execution.startedAt)>startMs;
     const current=observed&&!execution.finishedAt?rows.find(row=>row.status==='running'):null;
-    update(ctx,{phase:ctx.cancel?'cancelling':execution.waitingFor==='minigame'?'waiting-minigame':!observed?'queued':slowAck?'waiting-ack':running||ownActive?'running':'finishing',leaseExpired:ownActive&&q.blocked==='lease-expired',done,processed,results:rows.map(x=>({jobId:x.jobId,name:x.name||x.type||'',serverName:x.serverName||'',status:execution.finishedAt&&execution.recoveryRequested&&!execution.manualStop&&x.untouched&&x.status==='pending'?'not-started':x.status,error:root.Cor3RunLog?.text(x.error||'').slice(0,320)||''})),
+    update(ctx,{phase:ctx.cancel?'cancelling':execution.waitingFor==='minigame'?'waiting-minigame':!observed?'queued':slowAck?'waiting-ack':running||ownActive?'running':'finishing',leaseExpired:ownActive&&q.blocked==='lease-expired',done,processed,results:rows.map(x=>resultRow(execution.finishedAt&&x.untouched&&x.status==='pending'?{...x,status:'not-started'}:x)),
      batchStartedAt:execution.batchStartedAt??null,current:current?.name||null,currentStartedAt:current?.executionStartedAt??null,waitingFor:observed?null:q.blocked||q.active||'queue'});
     if(execution.error){update(ctx,{reason:execution.reason});throw error(execution.error);}
     if(execution.cancelled||execution.finishedAt){
@@ -242,6 +292,14 @@
   async function stop(expected){const scope=await check(expected),ctx=active;if(!ctx||!same(ctx.scope,scope))throw error('PAGE_JOB_NOT_RUNNING');ctx.cancel=true;update(ctx,{phase:'cancelling'});if(!proof(ctx)){finish(ctx,'cancelled');return {phase:'requested'};}await once(ctx,'cancelJobBatch',{});return {phase:'requested'};}
   return Object.freeze({begin,beginAfterRefresh:(scope,fresh)=>begin(scope,undefined,fresh),stop,status:snapshot,publish,subscribe:fn=>{listeners.add(fn);publish();return()=>listeners.delete(fn);}});
  }
- root.Cor3JobBatchFactory=Object.freeze({create,collect,marketJobRows,verifiedJobsAt,resolveTypes,types,markets,keys,
-  isActivePhase:phase=>activePhases.has(phase),resultStatus,executorStatus});
+ function reputationState(rep) {
+  const progress=rep?.progress,required=rep?.requiredReputation;
+  const known=Number.isFinite(progress)&&progress>=0&&Number.isFinite(required)&&required>0;
+  const max=rep?.isMaxLevel===true;
+  const restricted=rep?.isLevelLocked===true&&!max;
+  return {known,restricted,locked:restricted&&known&&progress>=required,max,
+   percent:known?Math.min(100,Math.floor(progress/required*100)):0};
+ }
+ root.Cor3JobBatchFactory=Object.freeze({create,collect,reputationState,marketJobRows,verifiedJobsAt,resolveTypes,types,markets,keys,
+  isActivePhase:phase=>activePhases.has(phase),resultStatus,resultDelay,executorStatus});
 })(globalThis);

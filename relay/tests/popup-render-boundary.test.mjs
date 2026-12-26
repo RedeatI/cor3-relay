@@ -237,9 +237,16 @@ test('market currencies use the game locale instead of the browser default', () 
     assert.match(popupFixture(data, render, 'de-DE'), /1\.234\.567/);
     assert.ok(popupFixture(data, render, 'fr-FR').includes(new Intl.NumberFormat('fr-FR').format(data.userCredits)));
     const markup = popupFixture(data, render, 'de-DE');
-    assert.match(markup, /data-i18n-key="popup.marketReputationProgress"[^>]*>Progress<\/span>: 4\.999\/5\.000/);
-    assert.match(markup, /data-i18n-key="popup.marketReputationLocked"[^>]*>Level locked<\/span>: <span data-i18n-key="popup.yes">Yes/);
-    assert.match(markup, /data-i18n-key="popup.marketReputationMax"[^>]*>Max level<\/span>: <span data-i18n-key="popup.no">No/);
+    assert.match(markup, /data-i18n-key="popup.marketReputationProgress"[^>]*>Progress<\/span> 4\.999 \/ 5\.000/);
+    assert.match(markup, /data-i18n-title-key="c3.market.levelRestriction"/);
+    assert.doesNotMatch(markup, /market-rank-locked|market-rank-max/);
+    data.reputation.progress = 5000;
+    assert.match(popupFixture(data, render), /market-rank-locked/);
+    data.reputation.isMaxLevel = true;
+    assert.match(popupFixture(data, render), /market-rank-max/);
+    assert.doesNotMatch(popupFixture(data, render), /market-rank-locked|levelRestriction/);
+    data.reputation = { level: 3, progress: null, requiredReputation: 5000, isLevelLocked: true };
+    assert.doesNotMatch(popupFixture(data, render), /market-rank-locked|market-rep-fill|NaN/);
 });
 
 function marketPreviewFixture(language) {

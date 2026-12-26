@@ -24,19 +24,21 @@
   function normalizeMercPriority(raw) {
     const s = raw || {};
     return {
-      goal: s.goal === "market-highest" ? s.goal : goals?.normalize(s.goal) ?? "default",
+      goal: s.goal === "market-highest" || s.goal === "value" ? s.goal : goals?.normalize(s.goal) ?? "default",
       autoChooseMerc: bool(s.autoChooseMerc, false),
       // false = existing 4-tier policy
       autoChooseUsolFirst: bool(s.autoChooseUsolFirst, true),
       // true = existing USOL preference
       ignoreEliteMerc: bool(s.ignoreEliteMerc, false),
       smartBudgetEnabled: bool(s.smartBudgetEnabled, false),
+      ...(s.autoInsurance===true?{autoInsurance:true}:{}),
       applyMercCostLimiter: bool(s.applyMercCostLimiter, false),
       maxMercCost: intInRange(s.maxMercCost, DEFAULT_MAX_MERC_COST, 0, 999999),
       mercenaryId: idOrNull(s.mercenaryId),
       mercenaryName: String(s.mercenaryName == null ? "" : s.mercenaryName).slice(0, 80),
       autoClaim: bool(s.autoClaim, true),
       autoDecide: bool(s.autoDecide, true),
+      decideWhenManual: s.decideWhenManual === true,
       locationConfigId: idOrNull(s.locationConfigId),
       pauseBelowCredits: bool(s.pauseBelowCredits, false),
       // off by default (progressive)
@@ -55,6 +57,7 @@
   }
   function normalizeDronePriority(raw) {
     const s = raw || {};
+    const threshold = intInRange(s.repairDurabilityThreshold, DEFAULT_REPAIR_DURABILITY, 1, 99);
     return {
       goal: goals?.normalize(s.goal) ?? "default",
       // These two gates are read by the content side as `=== false`, so a
@@ -62,11 +65,13 @@
       // them unchecked and writes back false on the next settings change.
       autoClaim: bool(s.autoClaim, true),
       autoDecide: bool(s.autoDecide, true),
+      decideWhenManual: s.decideWhenManual === true,
       autoChooseLocation: bool(s.autoChooseLocation, true),
       locationConfigId: idOrNull(s.locationConfigId),
       missionId: idOrNull(s.missionId),
       fullChargeOnly: bool(s.fullChargeOnly, false),
-      repairDurabilityThreshold: intInRange(s.repairDurabilityThreshold, DEFAULT_REPAIR_DURABILITY, 1, 99),
+      repairDurabilityThreshold: threshold,
+      repairTarget: Math.max(threshold + 1, intInRange(s.repairTarget, 100, 2, 100)),
       lowBatteryThreshold: intInRange(s.lowBatteryThreshold, DEFAULT_LOW_BATTERY, 1, 99),
       repairOnLowBattery: bool(s.repairOnLowBattery, true),
       pauseOnRepairFail: bool(s.pauseOnRepairFail, true)
@@ -158,17 +163,32 @@
       const config = quotes[quoteKey(merc)];
       if (!config || typeof config !== "object") continue;
       const candidate = { merc, config };
+      if(p.autoInsurance){
+        const base=globalThis.Cor3MercenaryValue?.baseline(config);
+        if(!base||Number.isSafeInteger(credits)&&base.total>credits)continue;
+      }
+      if(p.goal==='value'){
+        const metric=globalThis.Cor3MercenaryValue?.metrics(config);
+        if(!metric||metric.failure===100||Number.isSafeInteger(credits)&&metric.total>credits)continue;
+      }
       if (maxTotalCost !== null || highest || p.goal === "sprint") {
         const cost = quote(candidate);
         if (!cost.explicit || (maxTotalCost !== null && cost.total > maxTotalCost)) continue;
       }
       if (merc.id === p.mercenaryId) return { id: merc.id, merc, reason: "manual", warning: "",
-        ...(highest || p.goal === "sprint" ? {quotedTotal: quote(candidate).total} : {}) };
+        ...(highest || p.goal === "sprint" || p.goal==='value' ? {quotedTotal: quote(candidate).total} : {}) };
       available.push(candidate);
     }
     const warning = p.mercenaryId ? MANUAL_FALLBACK_WARNING : "";
     if (available.length === 0) return { id: null, merc: null, reason: "no-candidate", warning };
     const compare = (a, b) => compareMerc(a, b, p, quote);
+    if (p.goal==='value'){
+      const selected=globalThis.Cor3MercenaryValue.bestValue(available,compare);
+      if(!selected)return {id:null,merc:null,reason:'no-candidate',warning};
+      const winner=selected.item;
+      return {id:winner.merc.id,merc:winner.merc,reason:'goal-value',method:selected.method,
+        durationCompared:selected.duration,quotedTotal:quote(winner).total,warning};
+    }
     if (highest) {
       const first = p.autoChooseUsolFirst ? "usol" : "home";
       const rank = candidate => (candidate.merc._market === "usol" ? "usol" : "home") === first ? 0 : 1;
@@ -283,11 +303,16 @@
     if (!Number.isFinite(battery?.current) || !Number.isFinite(battery?.max)) return true;
     return battery.current < battery.max;
   }
+  function droneRepairTarget(drone, rawPriority) {
+    const cap = Number(drone?.maxDurability);
+    const configured = normalizeDronePriority(rawPriority).repairTarget;
+    return Number.isFinite(cap) && cap > 0 ? Math.min(Math.floor(cap), configured) : configured;
+  }
   function droneNeedsRepair(drone, battery, rawPriority) {
     const p = normalizeDronePriority(rawPriority);
     const battCur = Number.isFinite(battery?.current) ? battery.current : 100;
     const durability = Number(drone.durability), maximum = Number(drone.maxDurability);
-    if (drone.durability == null || !Number.isFinite(durability) || durability < 0 || durability >= 100 ||
+    if (drone.durability == null || !Number.isFinite(durability) || durability < 0 || durability >= droneRepairTarget(drone, p) ||
         (Number.isFinite(maximum) && maximum > 0 && durability >= maximum)) return false;
     const needsDurabilityRepair = durability <= p.repairDurabilityThreshold;
     const needsLowBatteryRepair = p.repairOnLowBattery && battCur < p.lowBatteryThreshold && durability < maximum;
@@ -316,7 +341,7 @@
   }
   function hasDispatchConstraints(raw) {
     const p = normalizeMercPriority(raw);
-    return !!(p.locationConfigId || p.mercenaryId || p.ignoreEliteMerc || p.smartBudgetEnabled || p.applyMercCostLimiter || p.pauseBelowCredits || p.goal !== "default");
+    return !!(p.locationConfigId || p.mercenaryId || p.ignoreEliteMerc || p.smartBudgetEnabled || p.autoInsurance || p.applyMercCostLimiter || p.pauseBelowCredits || p.goal !== "default");
   }
-  globalThis.Cor3ExpeditionPriority = Object.freeze({normalizeMercPriority, normalizeDronePriority, normalizeDecisionPriority, selectExpeditionLocation, selectMercenary, pickDroneMission, droneChargeTarget, shouldWaitForFullCharge, droneNeedsRepair, resolveDecisionOverrides, shouldPauseForCredits, mercLaunchBudget, hasDispatchConstraints});
+  globalThis.Cor3ExpeditionPriority = Object.freeze({normalizeMercPriority, normalizeDronePriority, normalizeDecisionPriority, selectExpeditionLocation, selectMercenary, pickDroneMission, droneChargeTarget, shouldWaitForFullCharge, droneRepairTarget, droneNeedsRepair, resolveDecisionOverrides, shouldPauseForCredits, mercLaunchBudget, hasDispatchConstraints});
 })();

@@ -5,7 +5,7 @@ The imported JavaScript and Node test fixtures are existing compatibility code;
 new tooling and extracted modules must be TypeScript. Keep upstream `src/` rules
 and layering intact. Document any runtime contract change in the ADR.
 
-Public builds target Chrome and Edge only. Do not import private browser bundles,
+Public builds target Chromium (Chrome and Edge share a package) and Firefox. Do not import private browser bundles,
 profile identifiers, local logs, screenshots, account allowlists or manifest keys.
 Use synthetic `FREEL_FFxxxxxx-xxxx` identifiers in fixtures.
 

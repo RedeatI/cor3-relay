@@ -663,3 +663,136 @@ test('late exact terminal tracker corrects an uncertain batch without replay',as
  assert.equal(status().summary.done,1);
  assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
 });
+
+test('a verified game stat deficit skips before changing equipment, incomplete evidence stays inconclusive',async()=>{
+ const code=src('auto-job-solver.js');
+ for(const mode of ['deficit','existing','incomplete','wrong-target','unknown-power','enough','claim']){
+  const changes=[];
+  const reply={activeAccesses:mode==='existing'?[{}]:[],serverId:mode==='wrong-target'?'other':'target',serverDefenceRate:24};
+  const plan={software:{id:'tool',name:'tool'},softwareId:'tool',hardware:{},power:mode==='unknown-power'?0:mode==='enough'?24:19,sufficient:mode==='enough'};
+  const c=vm.createContext({
+   state:{},log(){},getServerTypeName:()=> 'synthetic',sendCmd(){},waitForEvent:async()=>({data:reply}),
+   invalidateLoadoutCache(){},getLoadoutData:async()=>({ownedSoftware:[plan.software],equippedSoftware:[]}),
+   findHackSoftwareForServerType:()=>[plan.software],findBestSoftwareForAbility:()=>plan,hardwareLabel:()=>'',sameHardware:()=>true,
+   window:{Cor3LoadoutAlgorithms:{abilityList:()=>mode==='incomplete'?[]:[{}]}},applyLoadoutChange:async()=>changes.push(1)
+  });
+  vm.runInContext(code.slice(code.indexOf('  async function ensureLoadoutForJob('),code.indexOf('  function missingFormat(')),c);
+  const result=c.ensureLoadoutForJob({serverId:'target',canComplete:mode==='claim'});
+  if(mode==='deficit')await assert.rejects(result,{code:'JOB_LOADOUT_UNAVAILABLE',message:'JOB_POWER_INSUFFICIENT: 19/24'});
+  else await result;
+  if(['deficit','existing','claim'].includes(mode))assert.equal(changes.length,0,mode);
+  if(mode==='enough')assert.equal(changes.length,1);
+ }
+});
+test('game stat refusal stops on unchanged equipment, even if a swap reports success twice',async()=>{
+ const code=src('auto-job-solver.js');
+ for(const swap of [false,true]){
+  let starts=0,swaps=0;
+  const c=vm.createContext({
+   state:{},log(){},getServerNameById:()=> 'synthetic',delay:async()=>{},humanDelay:()=>0,
+   ensureDecryptSolverEnabled(){},ensureIceWallSolverEnabled(){},ensureSimpleDecryptSolverEnabled(){},
+   friendlyError:x=>x,waitForEvent:async()=>({data:{activeAccesses:[],serverDefenceRate:24}}),
+   sendCmd:cmd=>{if(cmd==='hack.start')starts++;},safeTimeout(){return 1;},safeClearTimeout(){},
+   masterAllowed:()=>true,location:{origin:"https://cor3.gg"},window:{addEventListener(_,fn){fn({source:this,origin:"https://cor3.gg",data:{type:'COR3_AUTOJOB_SAI_HACK_START',error:{message:'sai-hack-impossible'}}});},removeEventListener(){}},
+   tryLoadoutSwapForError:async()=>{swaps++;return swap;}
+  });
+  vm.runInContext(code.slice(code.indexOf('  async function stepLogin('),code.indexOf('  async function stepTakeJob(')),c);
+  await assert.rejects(c.stepLogin('target'),{code:'JOB_LOADOUT_UNAVAILABLE'});
+  assert.equal(starts,swap?2:1);
+  assert.equal(swaps,1);
+ }
+});
+
+test('a partial matching receipt advances only proven rows without reporting untouched offers as successes',async()=>{
+ const f=fixture();
+ f.data.marketData.jobs.push({id:'job2',name:'Data Download'},{id:'job3',name:'Data Upload'});
+ await f.manager.begin(f.scope());await flush();
+ await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;});
+ await f.next(5001);
+ const read=(rows,at=f.now())=>f.manager.status(f.scope(),rows,at);
+ const ids=Array.from(read().dispatchedIds);
+ const rows=ids.map((jobId,i)=>({jobId,name:'test',status:['done','running','not-started'][i]}));
+ f.queue.active='another-operation';
+ assert.equal(read(rows).processed,0);
+ f.queue.active=null;
+ assert.equal(read([...rows.slice(0,2),rows[1]]).processed,0);
+ assert.equal(read(rows).phase,'unconfirmed');
+ assert.deepEqual(Array.from(read().results,x=>x.status),['done','running','not-started']);
+ assert.equal(read().processed,1);
+ assert.equal(read().summary.skipped,0);
+ assert.equal(read(rows.map(x=>({...x,status:'failed'}))).processed,1);
+ const last=rows.map((row,i)=>({...row,status:['running','failed','pending'][i]}));
+ assert.equal(read(last,f.now()-1).processed,1);
+ assert.equal(read(last).phase,'cancelled');
+ assert.deepEqual(Array.from(read().results,x=>x.status),['done','failed','not-started']);
+ assert.equal(read().processed,2);
+ assert.equal(read().summary.done,1);
+ assert.equal(read().summary.failed,1);
+ assert.equal(read().summary.skipped,0);
+ assert.equal(f.calls.filter(x=>x.action==='startAutoJobs').length,1);
+});
+
+test('only explicit valid deferrals carry a clock in both active and historic batch rows',()=>{
+ const {factory}=fixture(),at=Date.now();
+ const row={status:'skipped',lockExpiresAt:new Date(at).toISOString()};
+ assert.equal(factory.resultDelay(row).deferredUntil,at);
+ assert.equal(factory.resultDelay(row).deferredBy,'cooldown');
+ assert.equal(factory.resultDelay({status:'skipped',maintenanceEndsAt:row.lockExpiresAt}).deferredBy,'maintenance');
+ for(const invalid of [{...row,status:'done'},{...row,lockExpiresAt:'invalid'},{...row,lockExpiresAt:0}]){
+  assert.equal(factory.resultDelay(invalid).deferredUntil,undefined);
+ }
+});
+
+test('a different executor ticket cannot settle a displaced start from a same-id cache row',async()=>{
+ const f=fixture();f.holdRefresh(true);
+ await f.manager.begin(f.scope());await flush();
+ await f.next(100,()=>{f.refresh();f.receipt().refresh.finishedAt=f.now();});
+ assert.ok(f.receipt().execution);
+ await f.next(1000,()=>{f.receipt().execution.ticket='unrelated';f.queue.active=null;f.data.autoJobsRunning=false;});
+ const view=f.manager.status(f.scope(),[{jobId:'job1',status:'done'}],f.now());
+ assert.equal(view.phase,'blocked');
+ assert.equal(view.processed,0);
+});
+test('only valid future lock dates become retry times, including epoch milliseconds',()=>{
+ const c=vm.createContext({}),code=src('auto-job-solver.js');
+ vm.runInContext(code.slice(code.indexOf('  function formatMinigameLockError('),code.indexOf('  function createWaitForHackToBeDone(')),c);
+ for(const value of [null,false,'not a date',0,Date.now()-1,Infinity])assert.equal(c.formatMinigameLockError({lockExpiresAt:value}),null);
+ const deadline=Date.now()+20000;
+ for(const val of [deadline,new Date(deadline).toISOString()])assert.equal(c.formatMinigameLockError({lockExpiresAt:val}).lockExpiresAt,new Date(deadline).toISOString());
+});
+
+test('take and complete accept only matching replies and mark a lost acknowledgement for follow-up',async()=>{
+ const code=src('auto-job-solver.js');
+ for(const action of ['take','complete']){
+  let predicate;
+  const sent=[];
+  const c=vm.createContext({waitForEvent:(type,ms,test)=>{predicate=test;return Promise.reject(Error('Timeout'));},
+   sendCmd:command=>{assert.equal(typeof predicate,'function');sent.push(command);}});
+  vm.runInContext(code.slice(code.indexOf('  async function requestJobReceipt('),code.indexOf('  function needsJobDetails(')),c);
+  const job={jobId:'new',marketId:'home'};
+  await assert.rejects(c.requestJobReceipt(job,'job.'+action,action,5000),/Timeout/);
+  assert.equal(job.receiptPending,action);
+  for(const msg of [{data:{jobId:'old'}},{data:{job:{id:'old'}}},{error:{data:{marketId:'dark'}}},
+   {data:{jobId:'new',job:{marketId:'dark'}}},{jobId:'old',data:{jobId:'new'}}])assert.equal(predicate(msg),false);
+  assert.equal(predicate({data:{jobId:'new',marketId:'home'}}),true);
+  await assert.rejects(c.requestJobReceipt(job,'job.'+action,action,5000),/JOB_RECEIPT_PENDING/);
+  assert.deepEqual(sent,['job.'+action]);
+ }
+});
+test('a second read cannot turn a deferred taken job back into an open offer',()=>{
+ const f=fixture(),reset=new Date(f.now()+30000).toISOString(),scope=f.scope(),at=f.now();
+ const md=f.data.marketData;
+ md.nextJobsResetAt=reset;
+ f.data.marketDataUpdatedAt=at;
+ f.data.autoJobsCooldownsV1=[{id:'job1',market:'home',reset,taken:true,until:at-1}];
+ const proof={at,status:'ok',documentId:scope.documentId,complete:true};
+ f.data.marketReadProofs={home:proof};
+ const jobs=()=>f.factory.collect(f.data,undefined,at,at,scope.documentId).jobs;
+ assert.equal(jobs().length,0);
+ md.recentJobs=[{...md.jobs[0],status:'TAKEN'}];
+ proof.complete=false;
+ assert.equal(jobs().length,0);
+ proof.complete=true;
+ assert.equal(jobs().length,1);
+ assert.equal(jobs()[0].alreadyTaken,true);
+});

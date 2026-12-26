@@ -1,7 +1,7 @@
 /* Callback reads share one attempt per key. Callers retain the endpoint until a
- * terminal result; an unacknowledged endpoint/configure command stays blocked. */
+ * terminal result. Endpoint changes require a response. Quotes can expire. */
 (function(root){'use strict';
- function create({epoch,allowed,listen,send,configure,pickConfig,trackMarket=()=>{},unreachable=()=>null,notify=()=>{},setTimer=setTimeout,clearTimer=clearTimeout,setPending=()=>{}}){
+ function create({epoch,allowed,listen,send,configure,retireConfigure=()=>{},pickConfig,trackMarket=()=>{},unreachable=()=>null,notify=()=>{},setTimer=setTimeout,clearTimer=clearTimeout,setPending=()=>{}}){
   const runs=new Map();
   let mercQuoteSerial=0;
   function begin(key,callback,context=null){
@@ -49,17 +49,39 @@
    };
    const op={key,context,callbacks,valid,finish,later,on,packet,report,cleanup};runs.set(key,op);report('loading','READ_STARTED');return op;
   }
+  let routeReadId=0,requireNamedEndpoint=false;
   function endpoint(op,spec,next,watchDelivery){
    if(!spec.serverId){next();return;}
    if(unreachable(spec.marketType)){op.finish({status:'unavailable',code:'MARKET_UNREACHABLE'});return;}
    setPending(spec.marketType,true);const clearPending=op.cleanup(()=>setPending(spec.marketType,false));
-   let blocked=false;
-   const remove=op.on(data=>data.type==='COR3_WS_ENDPOINT_RESULT'&&(!(data.serverId||data.data?.serverId)||(data.serverId||data.data?.serverId)===spec.serverId)||data.type===spec.unreachableType,data=>{
-    remove();timeout();clearPending();
+   let blocked=false,complete=false,proof=null;
+   const relevant=data=>{
+    if(data.type===spec.unreachableType)return !!spec.unreachableType;
+    if(data.type==='COR3_WS_MAP_DATA')return proof!==null&&data.endpointProbe===proof;
+    if(data.type!=='COR3_WS_ENDPOINT_RESULT')return false;
+    const server=data.serverId||data.data?.serverId;
+    return server?server===spec.serverId:!requireNamedEndpoint;
+   };
+   const remove=op.on(relevant,data=>{
+    const fallback=data.type==='COR3_WS_MAP_DATA';
+    if(fallback){
+     const active=Array.isArray(data.servers)?data.servers.filter(s=>s?.isEndpoint===true):[];
+     if(active.length!==1||active[0].id!==spec.serverId)return;
+    }
+    complete=true;
+    remove();timeout();retry();expiry();clearPending();
     if(data.type===spec.unreachableType||data.success===false||data.error){op.finish({status:'unavailable',code:'MARKET_UNREACHABLE'});return;}
-    if(blocked)op.report('loading','READ_RESUMED');next();
+    if(blocked)op.report('loading','READ_RESUMED');
+    next();
    });
    const timeout=op.later(()=>{blocked=true;op.report('blocked','ENDPOINT_UNCONFIRMED');},5000);
+   const retry=op.later(()=>{
+    // Read the in-game map once. A delayed route change is never sent twice.
+    proof='relay-route-'+(++routeReadId);
+    try{send('42'+JSON.stringify(['event',{event:{name:'network-map',action:'get.map'},data:{},requestId:proof}]));}catch{}
+   },16000);
+   const expiry=op.later(()=>op.finish({status:'cancelled',code:'ENDPOINT_UNCONFIRMED'}),30000);
+   op.cleanup(()=>{if(!complete&&blocked)requireNamedEndpoint=true;});
    op.packet('network-map','set.endpoint',{serverId:spec.serverId},watchDelivery);
   }
   function market(spec,callback){
@@ -128,9 +150,11 @@
       const mercenaryId=row.id;
       const requestId=quoteContext?'relay-merc-quote-'+(++mercQuoteSerial):null;
       let blocked=false;
+      const release=op.cleanup(()=>retireConfigure(mercenaryId,requestId,notSent));
+      const expiry=op.later(()=>op.finish({status:'partial',code:'MERC_CONFIGURE_UNCONFIRMED'}),12500);
       const off=op.on(d=>d.type==='COR3_WS_MERC_CONFIGURE'&&d.mercenaryId===mercenaryId&&
        (requestId?d.quoteRequestId===requestId:!d.quoteRequestId&&!d.launchTicket),d=>{
-       off();timer();
+       off();timer();expiry();release();
        if(d.error&&!quoteContext){op.finish({status:'partial',code:'MERC_CONFIGURE_FAILED'});return;}
        if(quoteContext&&!d.error&&d.data&&typeof d.data==='object'&&!Array.isArray(d.data)){
         const merc={id:mercenaryId,status:row.status,_isElite:isElite};
@@ -149,6 +173,11 @@
     });
     if(!op.packet('expeditions','get.mercenaries',{marketId:spec.marketId}))return;
     op.later(()=>op.packet('expeditions','get.config',{marketId:spec.marketId}),500);
+    op.later(()=>{
+      if(started)return;
+      if(!haveMercs&&!op.packet('expeditions','get.mercenaries',{marketId:spec.marketId}))return;
+      if(!haveConfig)op.packet('expeditions','get.config',{marketId:spec.marketId});
+    },10000);
    },spec.rosterOnly===true);return true;
   }
   function droneOptions(callback){

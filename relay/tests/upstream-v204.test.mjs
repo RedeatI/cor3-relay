@@ -170,3 +170,71 @@ test('the isolated settings callback cancels the actual dispatch ID and rejects 
  assert.equal(c.matchesMercLaunch({origin:scope,data:{requestId:'game-generated',data:{mercenary:{id:'someone-else'}}}},ticket),false);
  assert.equal(c.matchesMercLaunch({origin:scope,data:{requestId:'game-generated',data:{mercenary:{id:'selected'}}}},ticket),true);
 });
+
+function autoInsuranceTrip(ceiling=5000,queue=false){
+ const f=launchFixture(queue);
+ vm.runInContext(src('mercenary-value.js'),f.c);
+ f.c.noteMercBalance(10000);
+ const clean={isInsuranceAvailable:true,totalCost:4000,prepaymentAmount:1600,insuranceCost:0,hasInsurance:false,
+  outcomeChances:{deathChance:10,failureSurviveChance:15}};
+ const insured=fee=>({...clean,totalCost:4000+fee,insuranceCost:fee,hasInsurance:true});
+ const plan=f.c.Cor3MercenaryValue.baseline(clean);
+ f.w.__cor3LaunchExpedition({...f.config,maxTotalCost:ceiling,minCreditsAfterLaunch:0,reserveBudgetMode:'fixed',
+  hasInsurance:false,insurancePlan:plan,valuePlan:{method:'odds'}},'test:cover');
+ assert.equal(f.sent[0].data.hasInsurance,true);
+ return {...f,clean,insured};
+}
+test('price insurance for just the selected hire and launch once, stripping local decision rules',()=>{
+ for(const [fee,accepted] of [[0,true],[144,true],[145,false],[1001,false]]){
+  const f=autoInsuranceTrip();
+  f.reply(f.insured(fee));
+  if(!accepted){
+   assert.deepEqual(f.sent.map(row=>row.event.action),['configure','configure']);
+   assert.equal(f.sent[1].data.hasInsurance,false);
+   f.reply(f.clean);
+  }
+  assert.equal(f.sent.at(-1).event.action,'launch');
+  assert.equal(f.sent.at(-1).data.hasInsurance,accepted);
+  assert.equal(f.messages.at(-1).decision.total,4000+(accepted?fee:0));
+  assert.equal(f.messages.at(-1).decision.cover,accepted);
+  for(const {data} of f.sent)assert.deepEqual(Object.keys(data).sort(),['goalId','hasInsurance','locationConfigId','marketId','mercenaryId','zoneConfigId']);
+  f.reply(f.insured(fee));f.fire(10000);
+  assert.equal(f.sent.filter(x=>x.event.action==='launch').length,1);
+ }
+});
+test('a higher uninsured price, mismatched destination, stale reply or blocked transport cannot spend',()=>{
+ for(const mode of ['changed','tuple','timeout','revoke','late-budget','fees','late-cover']){
+  const f=autoInsuranceTrip(4100,true);
+  if(mode==='timeout')f.fire(10000);
+  f.reply({...f.insured(mode==='changed'||mode==='fees'||mode==='late-cover'?120:100),...(mode==='tuple'?{goalId:'other'}:{})});
+  if(['changed','fees','late-cover'].includes(mode))f.reply({...f.clean,
+   ...(mode==='fees'?{insurancePrice:50}:mode==='late-cover'?{hasInsurance:true}:{totalCost:4001})});
+  if(mode==='revoke')f.stop();
+  if(mode==='late-budget')f.c.noteMercBalance(4050);
+  for(const send of f.queued)send();
+  assert.equal(f.sent.filter(x=>x.event.action==='launch').length,0,mode);
+ }
+});
+test('explicitly unavailable cover may fall back once, unrelated errors cannot',()=>{
+ for(const error of ['INSURANCE_UNAVAILABLE','NOT_AUTHORIZED']){
+  const f=autoInsuranceTrip();
+  f.reply({}, {error:{code:error}});
+  f.reply(f.clean);
+  assert.equal(f.sent.filter(x=>x.event.action==='launch').length,error==='INSURANCE_UNAVAILABLE'?1:0);
+ }
+});
+
+test('a duplicate dispatch cannot abort the original or spend twice, including after release',()=>{
+ const f=autoInsuranceTrip();
+ f.w.__cor3LaunchExpedition(f.config,'test:cover');
+ assert.equal(f.messages.filter(m=>m.confirmedNotSent).length,0);
+ f.reply(f.insured(100));
+ f.w.__cor3LaunchExpedition(f.config,'test:cover');
+ assert.deepEqual(f.sent.map(x=>x.event.action),['configure','launch']);
+});
+test('the final insured quote must not silently increase the failure probability',()=>{
+ const f=autoInsuranceTrip();
+ f.reply({...f.insured(100),outcomeChances:{deathChance:10,failureSurviveChance:89}});
+ assert.equal(f.sent.some(x=>x.event.action==='launch'),false);
+ assert.equal(f.messages.at(-1).confirmedNotSent,true);
+});

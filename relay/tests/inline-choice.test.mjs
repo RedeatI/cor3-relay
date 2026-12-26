@@ -145,7 +145,7 @@ test('a new read does not overwrite a local draft or present it as the saved exp
  assert.equal(f.el('droneSaved').textContent,'已保存：暂停');
  toggle.checked=true;
  f.edit('merc');
- assert.equal(f.el('mercSaved').textContent,'已保存：关闭');
+ assert.equal(f.el('mercSaved').textContent,'未保存 · 已保存：关闭');
  assert.equal(f.el('mercDirty').textContent,'有未保存修改');
  f.load(expeditionView({enabled:false},{enabled:true,paused:false}));
  assert.equal(toggle.checked,true);

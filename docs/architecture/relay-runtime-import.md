@@ -6,7 +6,7 @@ Date: 2026-11-18
 
 COR3 Relay is a public fork of SaltApocalypse/cor3-helper. The upstream `src/`
 TypeScript architecture and its 2.0.5 history remain intact. Relay 2.2.1 is a
-separate compatibility distribution under `relay/`, built for Chrome and Edge.
+separate compatibility distribution under `relay/`, built for Chromium and Firefox.
 Do not claim that the upstream TypeScript build generates the Relay runtime.
 The import is based on upstream `v2` commit
 `056a5999e5483ab8bdb08ffb767bce038622cb81` (`v2.0.5-salta`).
@@ -167,7 +167,7 @@ than resubmitting.
 
 - Display name is COR3 Relay; protocol messages and storage namespaces remain
   compatible. No new browser permissions or runtime dependencies were added.
-- Only Chrome and Edge manifests are distributed. Browser-specific private
+- Chrome and Edge share one archive. Firefox has its own manifest. Private
   distributions and their configuration are outside this repository.
 - All literal account IDs in test fixtures are synthetic. No browser profiles,
   storage exports, personal logs, screenshots, local paths, or extension signing
@@ -243,7 +243,7 @@ The compatibility runtime still has its older global bridge composition and
 session/storage conventions. The rewrite and the retained runtime still have separate composition roots.
 
 `npm run build` continues to build the upstream reference into `dist/`.
-`npm run relay:build` builds Relay into `build/relay/{Chrome,Edge}/extension`.
+`npm run relay:build` builds Relay into `build/relay/{Chromium,Firefox}/extension`.
 `npm run relay:test` runs the retained production-function fixtures against both
 generated browser packages. Upstream typecheck, lint, tests and build are checked
 separately. No account is accessed by these commands.
@@ -1021,3 +1021,67 @@ profile keeps its existing ID. A fresh install gets a random local namespace
 using the retained ID format. The nickname is used only for confirmation.
 Existing or malformed proof blocks replacement. Normal binding, migration and
 automation checks still apply after storage changes.
+
+## Relay 2.5.3 · Platform manifests and server reconciliation (2026-12-26)
+
+This decision supersedes browser-specific toolbar branding and separate Chrome
+and Edge artifacts. `relay/tools/release-paths.ts` derives a Chromium manifest
+and a desktop Firefox manifest. Every other file, including the C3 and toolbar
+views, is shared. Firefox gets an event page with the same ordered imports as
+the Chromium worker, an explicit Gecko ID, declared data uses and a native
+sidebar. Unknown import shapes fail the build. Native sidebar APIs run inside
+the user's click. A detached desk uses a browser-session registration pinned to
+the original window, tab, document, account and epoch. Its URL contains only a
+mode. A replaced document invalidates the desk. A toolbar or sidebar can reopen
+its own extension view on a trusted click. The fresh view proves the binding
+again. Commands from the previous view stay invalid.
+
+### What may be repeated
+
+- Read-only requests get bounded retries. A missing endpoint acknowledgement
+  triggers one map read after 16 seconds. A verified target allows the read to
+  proceed. Otherwise the operation releases the queue at its deadline. A
+  response from an old transport cannot complete a different request.
+- A missed terminal navigation key can be retried only after checking the
+  complete visible field state and current puzzle. A submitted answer has a
+  different receipt and never follows the navigation retry path.
+- For a missing job acceptance or completion, `autoJobsReceiptHoldsV1` retains
+  the job, market, time and pending phase across batches. Only matching evidence
+  can clear the corresponding hold. Other eligible jobs may run.
+  `autoJobsCooldownsV1` scopes a deferred attempt to a market reset and job ID.
+  A fresh complete list must still support admission before another attempt.
+  A worker reservation records optional game resource searches for that dispatch.
+- Mercenary configuration reads expire per connection. The dispatch decision
+  pins the selected offer, budget, current credits and insurance policy. Missing
+  launch results trigger reads of active expeditions. Drone acknowledgements
+  require matching flight evidence. Observations cannot launch another trip.
+- Equipment changes reserve `equipmentReceiptV1` through the serialized store.
+  A new inventory read confirms the requested state before the next step.
+  Uncertain changes retain the restore path. The shop guide may repeat opening
+  a menu or item card once. It never presses the game's purchase button. A
+  trusted purchase starts a separate inventory check, tracked in
+  `loadoutPurchaseCheckV1`. A changed balance alone cannot prove delivery.
+  The warehouse rental flow uses `stashRentalIntentV1` to hold an unresolved
+  purchase. Pending purchases do not run again on navigation or restart.
+
+### Decisions, storage and diagnostics
+
+`relay/src/mercenary-value.ts` ranks eligible uninsured quotes by total CR
+divided by the probability of avoiding death and nonfatal failure. Partial
+success counts. If all candidates have a duration, multiply by its square root.
+Use reported risk as a relative penalty when full odds are unavailable, then
+price if no risk scores exist. For optional per-trip insurance compare the
+premium to the lower prepayment and reported refund, weighted by the lower
+death probability. Discount estimates by 10% when a refund is missing. Reject
+a changed base price and enforce the original spending limits. C3 and the
+toolbar display the same last decision. The formula estimates cost per outcome.
+It does not assign a price to loot or renown.
+
+The account store holds seven UTC+8 calendar days of bounded activity counters
+under `activityHistoryV1`. Dated results can initialize the summary. Raw frame
+payloads, handles and logs stay out of that export. Settings migration accepts
+only supported fields. It omits identity, queues, receipts, currency and private
+history. Free bonus mail, automatic rental renewal, optional job recovery and
+decisions on manually dispatched trips are independently opt-in. The new
+loadout catalog uses names and reference values. Only fresh game data can
+identify a listing, verify ownership or authorize a change.

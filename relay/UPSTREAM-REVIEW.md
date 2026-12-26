@@ -1,3 +1,18 @@
+# Relay 2.5.3 upstream review
+
+Compared [v2.2.4-salta through v2.2.8-salta](https://github.com/SaltApocalypse/cor3-helper/compare/bc0229b...a06b911). The retained engine and its account checks remain the public runtime. The TypeScript tree at the repository root remains a separately tested reference.
+
+| Upstream change | How it works in Relay |
+| --- | --- |
+| fe62a53, 67e6d0a, 612df28 | Drone repair now has a start threshold and a separate target. Both views check the target and put the warning next to the setting. |
+| 4cb251b | Preserve eligible jobs through cooldowns, reconnects and mixed batches. Confirm the market reset, offer and recent receipts before admitting a retry. |
+| 8bc3deb | Optional recovery for a missing in-game job target. Verify that the target is absent and reserve a single search for this dispatch. |
+| ccac363, 8663d38 | Settings actions, filtered preference import and export, and export of item definitions from owned inventory. |
+
+Other features reviewed against the upstream application include the detached dashboard, section ordering, searchable help, game map counts, optional event handling for manual expeditions, visible item highlights, warehouse rental and renewal, free bonus mail and cleanup of failed or expired jobs. Relay reuses its own queue, browser permissions and account store for these actions. Free bonus mail never triggers a warehouse sale.
+
+The Gitee release workflow, distribution-specific updater and branch switcher stay upstream. Relay keeps game-driven language selection, its three puzzle controls and its own release channel. The retired drone construction view and helper-only label stay retired.
+
 # Relay 2.5.0 upstream review
 
 Compared [v2.1.0 through v2.2.4-salta](https://github.com/SaltApocalypse/cor3-helper/compare/b387052...bc0229b). The v2-dev branch pointed at the same head. Relay keeps its separate runtime and ports compatible behavior.

@@ -27,9 +27,11 @@
   const runtime=(root.chrome||root.browser)?.runtime;
   const coverUrl=runtime?.getURL?.('art/relay-orbit.webp');
   const cover=coverUrl?'url('+JSON.stringify(coverUrl)+')':'none';
+  host.style.setProperty?.('--c3-cover',cover);
+  host.style.setProperty?.('--c3-panel-width',panelWidth+'px');
   const shadow=host.attachShadow({mode:'open'});shadow.innerHTML=`<style>
   :host{
-   --c3-ink:#e7f4f7;--c3-muted:#a5bec9;--c3-accent:#83d2e0;--c3-cover:${cover};
+   --c3-ink:#e7f4f7;--c3-muted:#a5bec9;--c3-accent:#83d2e0;
    --c3-ui-font:system-ui,sans-serif;--c3-code-font:ui-monospace,Consolas,monospace;
    font:12px/1.5 var(--c3-ui-font);color:var(--c3-ink);color-scheme:dark
   }
@@ -51,7 +53,7 @@
   #launcher[data-phase=complete]{color:#abe1c9}
   #launcher:is([data-phase=blocked],[data-phase=unconfirmed]){color:#f1ca8d}
   #window{
-   position:fixed;pointer-events:auto;width:${panelWidth}px;border:1px solid #375968;border-top-color:#598c9b;
+   position:fixed;pointer-events:auto;width:var(--c3-panel-width,408px);border:1px solid #375968;border-top-color:#598c9b;
    border-radius:17px;background:#0b1720;box-shadow:0 16px 42px #02070cc7,0 0 16px #25475533;
    overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#456673 transparent;
    scroll-padding-block-start:106px;overflow-x:hidden;overflow-y:auto
@@ -163,7 +165,7 @@
   let selected='tasks',anchor=restorePosition(null,viewport(win)),point=anchorPoint(anchor,viewport(win)),drag=null,suppressClick=false,savedTimer,wasBusy=false,positionTouched=false,layoutFrame=null,busyFrame=null;
   root.Cor3UiLanguage?.observe?.(shadow);
   const manifest=runtime?.getManifest?.();
-  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.5.2';
+  shadow.getElementById('version').textContent=manifest?.version_name||manifest?.version||'2.5.3';
   function styles(node,values){for(const [key,value]of Object.entries(values))if(node.style[key]!==value)node.style[key]=value;}
   function place(){
    const view=viewport(win),desired=drag?point:anchorPoint(anchor,view),bounds=layout({...view,...desired});

@@ -192,6 +192,13 @@ export function followGameLanguageInExtension(
             const tab = isDevtools ? inspectedTab() : viewerTab;
             return isTabId(tab) ? tab : undefined;
         }
+        if (isPopup && location.search === '?mode=popout') {
+            const result = await runtime?.sendMessage?.({type: 'relayDeskResolve'}) as
+                { ok?: boolean; tab?: { tabId?: number; windowId?: number } } | undefined;
+            if (!result?.ok || !isTabId(result.tab?.windowId) || !isTabId(result.tab?.tabId)) return undefined;
+            ownerWindowId = result.tab.windowId;
+            return result.tab.tabId;
+        }
         ownerWindowId = await owner;
         if (ownerWindowId === undefined) return undefined;
         const candidates = (await tabs?.query?.({ windowId: ownerWindowId }) ?? []).filter(tab =>

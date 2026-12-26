@@ -68,7 +68,7 @@ test('Status updates typed headings and formats verified timestamps and counts w
  const ids=[];
  const service={locale:()=>({formatTag:tag}),setMessage(node,id){ids.push(id);node.textContent=id;},onChanged:fn=>{localeChanged=fn;}};
  const f=panelFixture(service),at=Date.UTC(2026,11,1,0,0);
- assert.deepEqual(ids.slice(0,4),['c3.status.connection','c3.status.automation','c3.status.cache','c3.status.events']);
+ assert.deepEqual(ids.slice(0,6),['c3.status.connection','c3.status.automation','c3.status.cache','c3.activity.title','c3.activity.note','c3.status.events']);
  assert.equal(f.output.children.at(-1).children[1].attributes['data-i18n-aria-label-key'],'c3.status.events');
  f.open();await flush();
  f.requests[0].resolve({ok:true,values:{}});
@@ -271,4 +271,30 @@ test('a passive Status reply started before hiding cannot overwrite the visible 
  f.requests[1].resolve(summary('hidden-status'));await flush();
  assert.doesNotMatch(f.output.textContent,/hidden-status/);
  assert.equal(f.requests.length,4);
+});
+
+test('weekly aggregates use the existing status reply and never create an extra polling loop',async()=>{
+ const languageRuntime=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('../extension/ui-language.js',import.meta.url),'utf8'),languageRuntime);
+ const f=panelFixture(languageRuntime.Cor3UiLanguageFactory.create('zh'));
+ f.open();await flush();
+ f.requests[0].resolve({ok:true,values:{}});
+ f.requests[1].resolve({...summary('weekly'),activityHistory:[{lastAt:Date.UTC(2026,11,25,16,0,0),counts:{done:25,skipped:1,cooldown:1,navigation:1,feedback:3,submitted:3}}]});
+ await flush();
+ assert.match(f.output.textContent,/成功 25.*跳过 1/);
+ assert.match(f.output.textContent,/冷却或维护 1/);
+ assert.match(f.output.textContent,/参数切换异常 1/);
+ assert.match(f.output.textContent,/提交 3.*收到反馈 3/);
+ assert.equal(f.requests.length,2);assert.equal(f.timers(2500),1);
+});
+
+test('game log fragments are displayed as bounded redacted text without a document or live HTML parser',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(readFileSync(new URL('../extension/run-log.js',import.meta.url),'utf8'),ctx);
+ const plain=ctx.Cor3RunLog.plainLog;
+ assert.equal(plain('<div>A&amp;B <b>&#51;</b></div><style>x</style><p>你好&#x21;<br>line</p>'),'A&B 3\n你好!\nline');
+ assert.equal(plain('<script>unsafe()</script><img src="https://example.invalid/foo">ok'),'ok');
+ assert.equal(plain('Bearer&#32;placeholder'),'Bearer [REDACTED]');
+ assert.equal(plain('a'.repeat(70000)).length,65536);
+ assert.equal(plain(null),'');
 });

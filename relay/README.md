@@ -14,14 +14,15 @@ npm run relay:test
 npm run relay:build
 ```
 
-Enable **Developer mode**, click **Load unpacked** and select the folder for your browser.
-
-| Browser | Extensions page | Folder |
+| Browser | Load from | Build directory |
 | --- | --- | --- |
-| Chrome | `chrome://extensions` | `build/relay/Chrome/extension` |
-| Edge | `edge://extensions` | `build/relay/Edge/extension` |
+| Chrome | `chrome://extensions` → Developer mode → Load unpacked | `build/relay/Chromium/extension` |
+| Edge | `edge://extensions` → Developer mode → Load unpacked | `build/relay/Chromium/extension` |
+| Firefox 140+ desktop | `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → manifest.json | `build/relay/Firefox/extension` |
 
-Both builds use the [same manifest](extension/manifest.json). The build adds the browser label you see in the toolbar. The [package metadata](package.json) tracks the release and browser versions. After rebuilding, let any active job finish, reload the extension and refresh the game tab.
+The [build adapter](tools/release-paths.ts) derives both manifests from the [public manifest](extension/manifest.json). The two directories share every other runtime file. Chrome and Edge keep the four-part browser version. Firefox uses the release version and starts the same background modules as scripts in dependency order. The [package metadata](package.json) tracks both versions.
+
+To package a release, keep the `extension/` directory inside the Chrome-Edge ZIP. Put `manifest.json` directly at the root of the Firefox ZIP. For an existing installation, finish the current action before reloading the extension and game tab.
 
 ## How Relay gets its data
 

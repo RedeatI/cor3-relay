@@ -5,16 +5,16 @@
   const byId = id => document.getElementById(id);
   const fields = (prefix, pairs) => Object.fromEntries(Object.entries(pairs).map(([key, suffix]) => [key, byId(prefix + suffix)]));
   const merc = fields("mercPriority", {
-    autoClaim:"AutoClaimToggle", autoDecide:"AutoDecideToggle", autoChooseUsolFirst:"UsolFirstToggle",
+    autoClaim:"AutoClaimToggle", autoDecide:"AutoDecideToggle", decideWhenManual:"ManualEventsToggle", autoChooseUsolFirst:"UsolFirstToggle", autoInsurance:"AutoInsuranceToggle", goal:"GoalSelect",
     ignoreEliteMerc:"IgnoreEliteToggle", autoChooseMerc:"CheapestToggle", mercenaryId:"MercenarySelect",
     locationConfigId:"LocationSelect", smartBudgetEnabled:"SmartBudgetToggle", applyMercCostLimiter:"CostLimiterToggle", maxMercCost:"MaxCostInput",
     decisionWeightsEnabled:"WeightsToggle", lootWeight:"LootWeightInput", riskWeight:"RiskWeightInput",
     getRidOfVeterans:"VeteransToggle", pauseBelowCredits:"PauseBelowCreditsToggle", minCredits:"MinCreditsInput"
   });
   const drone = fields("dronePriority", {
-    autoClaim:"AutoClaimToggle", autoDecide:"AutoDecideToggle", autoChooseLocation:"AutoChooseToggle",
+    autoClaim:"AutoClaimToggle", autoDecide:"AutoDecideToggle", decideWhenManual:"ManualEventsToggle", autoChooseLocation:"AutoChooseToggle",
     locationConfigId:"LocationSelect", missionId:"MissionSelect", fullChargeOnly:"FullChargeToggle",
-    repairDurabilityThreshold:"DurabilityInput", lowBatteryThreshold:"LowBatteryInput",
+    repairDurabilityThreshold:"DurabilityInput", repairTarget:"RepairTargetInput", lowBatteryThreshold:"LowBatteryInput",
     repairOnLowBattery:"RepairOnLowBatteryToggle", pauseOnRepairFail:"PauseOnFailToggle",
     decisionWeightsEnabled:"WeightsToggle", lootWeight:"LootWeightInput", riskWeight:"RiskWeightInput"
   });
@@ -41,7 +41,7 @@
     }
     if (control.value !== (selected || "")) control.value = selected || "";
   }
-  const configKeys = ["autoSendMerc", "autoDrone", "mercenariesData", "usolMercenariesData", "expeditionConfigData", "usolExpeditionConfigData", "droneData"];
+  const configKeys = ["autoSendMerc", "autoDrone", "mercLaunchDecisionV1", "mercenariesData", "usolMercenariesData", "expeditionConfigData", "usolExpeditionConfigData", "droneData"];
   let cache = {};
   let loaded = false, readAttempted = false;
   let closed = false, parked = false, reading = null, readAgain = false, configGeneration = 0;
@@ -58,6 +58,7 @@
     else node.textContent = fallback;
   };
   const goalLabels = {
+    value: ["c3.mercValue","Best value"],
     "market-highest": ["c3.copy.market-highest","Highest price by market (non-elite)"],
     default: ["c3.copy.use-current-rules", "Use current rules"],
     fast: ["c3.copy.prefer-shorter-missions", "Prefer shorter missions"],
@@ -65,6 +66,22 @@
     economy: ["c3.copy.prefer-lower-cost", "Prefer lower cost"]
   };
   function renderGoals() {
+    const selected=cache.autoSendMerc?.goal;
+    const visible=loaded&&cache.autoSendMerc?.autoInsurance===true;
+    byId("mercFixedCover").style.display=visible?"none":"";
+    byId("mercAutoHelp").hidden=!visible;
+    byId("mercValueHelp").hidden=!loaded||selected!=="value";
+    const choices=Object.entries({...goalLabels, sprint:["c3.copy.renown-sprint","Renown sprint"]});
+    const options=choices.map(([id,[key,fallback]])=>[id,globalThis.Cor3UiLanguage?.message?.(key)??fallback]);
+    const signature=JSON.stringify(options);
+    if(optionsRendered.get(merc.goal)!==signature){
+      merc.goal.replaceChildren(...options.map(([id,text])=>new Option(text,id)));
+      optionsRendered.set(merc.goal,signature);
+    }
+    merc.goal.value=loaded&&options.some(([id])=>id===selected)?selected:"default";
+    const decision=loaded&&globalThis.Cor3MercenaryValue?.describe(cache.mercLaunchDecisionV1,(key,values)=>globalThis.Cor3UiLanguage?.message?.(key,values));
+    byId("mercDecision").hidden=!decision;
+    byId("mercDecision").textContent=decision||"";
     for (const section of priorityForms) {
       if (!readAttempted) {
         setPreferenceMessage(section.goal, "popup.readingExpeditions", "Reading expeditions…");
@@ -103,6 +120,7 @@
         if (el.type === "number" && !drafts.has(key)) el.value = values[key];
         el.disabled = !loaded;
       }
+      form.decideWhenManual.disabled ||= !values.autoDecide;
       form.lootWeight.disabled ||= !values.decisionWeightsEnabled;
       form.riskWeight.disabled ||= !values.decisionWeightsEnabled;
       updateNumberButton(section);
@@ -169,6 +187,14 @@
       read();
     });
   }
+  function validateRepairPair(show) {
+    const start = Number(drone.repairDurabilityThreshold.value), target = Number(drone.repairTarget.value);
+    const valid = Number.isInteger(start) && Number.isInteger(target) && start >= 1 && target > start && target <= 100;
+    const warning = byId("dronePriorityTargetWarning");
+    warning.hidden = valid || !show;
+    for (const field of [drone.repairDurabilityThreshold, drone.repairTarget]) field.setAttribute?.("aria-invalid", String(!warning.hidden));
+    return valid;
+  }
   function saveNumbers(section) {
     if (section.saveNumbers.disabled) return;
     const draft = new Map(section.drafts), patch = {};
@@ -181,6 +207,7 @@
       }
       patch[key] = Math.min(Number(element.max), Math.max(Number(element.min), Math.round(number)));
     }
+    if (section.key === "autoDrone" && (draft.has("repairTarget") || draft.has("repairDurabilityThreshold")) && !validateRepairPair(true)) return;
     section.savingNumbers = true;
     updateNumberButton(section);
     savePreference(section, () => Cor3CenterStore.update(section.key, patch), saved => {
@@ -194,7 +221,10 @@
     section.saveNumbers.addEventListener("click", () => saveNumbers(section));
     for (const [key, element] of Object.entries(form)) {
       if (element.type === "number") {
+        const repairPair = storageKey === "autoDrone" && ["repairDurabilityThreshold", "repairTarget"].includes(key);
+        if (repairPair) element.addEventListener("blur", () => validateRepairPair(true));
         element.addEventListener("input", () => {
+          if (repairPair) validateRepairPair(false);
           if (!loaded) return;
           section.drafts.set(key, element.value);
           ++section.feedbackRevision;
@@ -211,6 +241,7 @@
       element.addEventListener("change", () => {
         if (!loaded) return;
         const value = element.type === "checkbox" ? element.checked : element.value;
+        if(key==="goal"&&!Object.hasOwn(goalLabels,value)&&value!=="sprint")return;
         const choosesMission = storageKey === "autoDrone" && key === "missionId";
         const location = choosesMission ? drone.locationConfigId.value || null : null;
         if (storageKey === "autoDrone" && (key === "locationConfigId" || choosesMission)) missionNotice.hidden = true;

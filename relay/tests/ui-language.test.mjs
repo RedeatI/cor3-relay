@@ -201,8 +201,8 @@ test('popup connection and account verification follow one language and retain t
  const connected=src('solver-popup-ui.js').match(/status\('(solver[.]connected)'/)[1];
  const accountKey=src('center-ui.js').match(/status\('(binding[.]accountVerified)'/)[1];
  const expected={
-  en:['Puzzle solvers are connected to this game page without account identification. Other features verify the account separately.','Account verification for other features','Account in this window: '+account+'. Saved settings for this account apply.'],
-  zh:['三个解密功能已连接当前游戏页面，无需识别账号。其他功能单独核验账号。','其他功能账号核验','已识别当前窗口账号：'+account+'。功能状态遵循此账号的已保存设置。'],
+  en:['Puzzles connected','Account','Connected · '+account],
+  zh:['解谜已连接','账号','已连接 · '+account],
  };
  for(const lang of ['en','zh','en']){
   language.useGameLanguage(lang);

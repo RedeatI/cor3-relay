@@ -1,9 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import{readFileSync}from'node:fs';
 const source=readFileSync(new URL('../extension/center-ui.js',import.meta.url),'utf8');
 async function flush(){for(let i=0;i<12;i++)await new Promise(r=>setImmediate(r));}
-function fixture(codes=[]){
+function fixture(codes=[],overrides={}){
  let at=10000,n=0,windowId=10,current={windowId:10,tabId:4,accountId:'FREEL_FF000009-0009',documentId:'11'.repeat(16),url:'https://cor3.gg/',epoch:1},responses=[...codes];const calls=[],timers=new Map(),events={},status={textContent:''};
  const c={Date:class extends Date{static now(){return at;}},setTimeout:(fn,ms)=>{timers.set(++n,{fn,at:at+ms});return n;},clearTimeout:id=>timers.delete(id),addEventListener:(e,fn)=>events[e]=fn,document:{getElementById:()=>status},chrome:{windows:{getCurrent:async()=>({id:windowId,type:'normal'})},runtime:{getURL:p=>'ext://fixture/'+p,async sendMessage(m){calls.push(m);if(m.type==='cor3-center-auto-bind'){const code=responses.length>1?responses.shift():responses[0];return code?{ok:false,code}:{ok:true,tab:{...current}};}if(m.type==='centerResolve')return {ok:true,tab:{...current}};return {ok:true,value:{}};}}}};
+ Object.assign(c,overrides);
  vm.runInNewContext(source,c);
  async function next(){await flush();const [id,t]=[...timers.entries()].sort((a,b)=>a[1].at-b[1].at)[0]||[];if(!t)return false;timers.delete(id);at=t.at;t.fn();await flush();return true;}
  return {ui:c.Cor3CenterUi,api:c.chrome,calls,timers,events,status,next,setCodes:xs=>responses=[...xs],advance:ms=>at+=ms,window:id=>windowId=id,replace:()=>current={...current,documentId:'22'.repeat(16),epoch:2}};
@@ -156,4 +157,26 @@ test('recovery refuses a changed page, name, active tab, duplicate tab, stored p
  const conflict=await recoveryFixture(undefined,{ids:[]});
  assert.equal(conflict.nodes.profileRecoveryConfirm.hidden,true);
  assert.equal(conflict.nodes.profileRecoveryText.message,'binding.profileConflict');
+});
+
+test('reconnecting a stale sidebar reopens only the extension panel on one trusted click and never repeats a command',async()=>{
+ const button={hidden:true},status={},location={href:'ext://fixture/popup.html?mode=sidepanel',reload(){reloads++;}};
+ let reloads=0;
+ const f=fixture([],{location,document:{getElementById:id=>id==='centerReopen'?button:status}});
+ await f.ui.binding();
+ assert.equal(button.hidden,true);
+ f.replace();
+ await assert.rejects(f.ui.master(false),/REOPEN/);
+ assert.equal(button.hidden,false);
+ const before=f.calls.length;
+ button.onclick({isTrusted:false});assert.equal(reloads,0);
+ f.events.pagehide({persisted:true,isTrusted:true});
+ button.onclick({isTrusted:true});assert.equal(reloads,0);
+ f.events.pageshow({persisted:true,isTrusted:true});
+ button.onclick({isTrusted:true});button.onclick({isTrusted:true});
+ assert.equal(reloads,1);
+ await assert.rejects(f.ui.binding(),/REOPEN/);
+ assert.equal(f.calls.length,before);
+ assert.ok(!f.calls.some(m=>m.action||m.type==='centerSend'));
+ assert.equal(f.calls.filter(m=>m.type==='cor3-center-auto-bind').length,1);
 });

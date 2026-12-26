@@ -456,6 +456,10 @@ function isCurrentSoftware(softwareId        , currentSoftwareIds               
 
 function isBetterPlan(plan             , best             , ctx               )          {
     if (ctx.requiredPower > 0 && plan.feasible !== best.feasible) return plan.feasible;
+    // For an unknown threshold or an impossible one, the strongest owned
+    // setup is the useful answer. Only keep a proven sufficient setup.
+    if (plan.power !== best.power && ((!plan.feasible && !best.feasible) ||
+        (ctx.requiredPower === 0 && ctx.strategy === 'best'))) return plan.power > best.power;
 
     const planCurrent = isCurrentSoftware(plan.software.id, ctx.currentSoftwareIds);
     const bestCurrent = isCurrentSoftware(best.software.id, ctx.currentSoftwareIds);

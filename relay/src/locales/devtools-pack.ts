@@ -85,8 +85,8 @@ export const devtoolsEnglish = {
     'runtime.dailyNext': "Next Daily Ops: {time}",
     'solver.scopeChanged': "The current game page changed. Reopen the extension. No preferences were changed on another page.",
     'solver.statusUnread': "Current game-page status has not been read",
-    'solver.openGameTab': "Open the extension on the current COR3 game tab. The three puzzle solvers do not require an account identity.",
-    'solver.connected': "Puzzle solvers are connected to this game page without account identification. Other features verify the account separately.",
+    'solver.openGameTab': "Open Relay on the COR3 tab",
+    'solver.connected': "Puzzles connected",
 } as const satisfies Readonly<Record<string, MessageTemplate>>;
 
 export const devtoolsChinese = {
@@ -174,6 +174,6 @@ export const devtoolsChinese = {
     'runtime.dailyNext': "下次日常任务：{time}",
     'solver.scopeChanged': "当前游戏页面已变化，请重新打开插件。三个开关未改到其他页面。",
     'solver.statusUnread': "当前游戏页状态尚未读取",
-    'solver.openGameTab': "请在当前 COR3 游戏标签页打开插件。三个解密功能不需要账号身份探测。",
-    'solver.connected': "三个解密功能已连接当前游戏页面，无需识别账号。其他功能单独核验账号。",
+    'solver.openGameTab': "请在游戏页打开 Relay",
+    'solver.connected': "解谜已连接",
 } as const satisfies Readonly<Record<string, MessageTemplate>>;

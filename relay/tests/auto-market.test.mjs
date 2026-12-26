@@ -241,3 +241,53 @@ test('a delayed alarm cannot take over an active batch',async()=>{
  const f=fixture();f.pool();f.batch({phase:'running'});f.now(80000);await f.pulse();
  assert.equal(f.reads(),0);assert.equal(f.calls.length,0);
 });
+
+test('after a verified cooldown only one fresh taken row resumes, without taking a stale offer again',async()=>{
+ for(const mode of ['ok','early-proof','other-reset','missing-recent','held','done','offer','disabled','quarantine','still-busy','stale-again']){
+  const f=fixture(),reset=new Date(120000).toISOString();
+  f.pool('home',['cool','sibling'],reset);
+  await f.run();f.batch(null);
+  f.now(40000);
+  f.data.autoJobsCompletedResults=[{jobId:'cool',status:mode==='done'?'done':'skipped'}];
+  f.data.autoJobsCooldownsV1=[{id:'cool',market:'home',until:30000,reset:mode==='other-reset'?'different':reset,taken:true}];
+  if(mode==='early-proof')f.now(29000);
+  f.pool('home',['sibling','cool'],reset);
+  if(mode!=='offer')f.data.marketData.recentJobs=[{id:'cool',status:'TAKEN',name:'File Decryption',canComplete:false}];
+  f.data.marketReadProofs.home.complete=mode!=='missing-recent';
+  if(mode==='held')f.data.autoJobsUnconfirmedIds=['cool'];
+  if(mode==='disabled')f.data.autoRunMarketJobsEnabled=false;
+  if(mode==='quarantine')f.batch({phase:'unconfirmed',total:1,dispatchedIds:['cool'],executorActive:false,finishedAt:31000});
+  if(mode==='still-busy')f.busy(true);
+  if(mode==='stale-again')f.data.autoJobsTracker=[{jobId:'cool',status:'failed'}];
+  f.now(41000);await f.run();
+  assert.equal(f.calls.length,mode==='ok'?2:1,mode);
+  if(mode==='ok'){
+   assert.deepEqual(Array.from(f.calls[1].fresh.jobIds),['cool']);
+   f.reload();await f.run();assert.equal(f.calls.length,2);
+  }
+ }
+});
+test('an offer deferred before acceptance for maintenance can resume once, only if still open',async()=>{
+ for(const taken of [false,true]){
+  const f=fixture(),reset=new Date(120000).toISOString();
+  f.pool('home',['wait'],reset);await f.run();f.batch(null);
+  f.now(31000);f.pool('home',['wait'],reset);f.data.marketReadProofs.home.complete=true;
+  if(taken)f.data.marketData.recentJobs=[{id:'wait',status:'TAKEN',name:'File Decryption'}];
+  f.data.autoJobsCooldownsV1=[{id:'wait',market:'home',until:30000,reset,taken:false}];
+  f.data.autoJobsTracker=[{jobId:'wait',status:'skipped'}];
+  await f.run();assert.equal(f.calls.length,taken?1:2);
+ }
+});
+
+test('a stale market cannot turn a delayed job into a new offer after local history expires',async()=>{
+ for(const mode of ['before','old-proof','partial','was-taken','eligible']){
+  const f=fixture(),reset=new Date(120000).toISOString();
+  f.now(mode==='before'||mode==='old-proof'?29000:31000);
+  f.pool('home',['wait','fresh'],reset);
+  f.data.marketReadProofs.home.complete=mode!=='partial';
+  f.data.autoJobsCooldownsV1=[{id:'wait',market:'home',until:30000,reset,taken:mode==='was-taken'}];
+  if(mode==='old-proof')f.now(34000);
+  await f.run();
+  assert.deepEqual(Array.from(f.calls[0].fresh.jobIds).sort(),mode==='eligible'?['fresh','wait']:['fresh'],mode);
+ }
+});

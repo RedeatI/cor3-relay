@@ -1,31 +1,41 @@
 /* Persistent cached deadlines, checked against wall time. No UI countdown is read. */
 (function(root){'use strict';
  const key='marketRefreshClockV1',markets={home:'marketData',dark:'darkMarketData',soyuz:'soyuzMarketData',usol:'usolMarketData'};
- const keys=[key,'autoUpdateMarkets',...Object.values(markets).flatMap(k=>[k+'SummaryV1',k+'UpdatedAt'])];
+ const keys=[key,'autoUpdateMarkets','autoRunMarketJobsEnabled','autoFinishAllJobsEnabled','autoJobsCooldownsV1','marketReadProofs',...Object.values(markets).flatMap(k=>[k+'SummaryV1',k+'UpdatedAt'])];
  const invalidatingKeys=[...keys,...Object.values(markets)];
  const firstRetryMs=60000,maxRetryMs=900000,maxAttempts=5;
  const quietReadLimitMs=120000;
- function plan(data,state={},now=Date.now()){
+ function plan(data,state={},now=Date.now(),documentId){
   state=state||{};const back=Number(state.observedAt)>now+60000,attempt=back?0:Number(state.lastAttemptAt)||0;
   const deadlines=Object.fromEntries(Object.entries(markets).map(([k,v])=>[k,Date.parse((data[v+'SummaryV1']||data[v])?.nextJobsResetAt)]).filter(([,at])=>Number.isFinite(at)));
   const timestamps=Object.values(markets).map(k=>Number(data[k+'UpdatedAt'])).filter(at=>at>0&&at<=now+1000);
   const observed=back?now:Number(state.observedAt)||now;
   const unknownAt=timestamps.length?Math.min(...timestamps)+600000:!back&&Number(state.cacheProbeAt)>0?Number(state.cacheProbeAt):observed+600000;
-  const retryByMarket={},due=[];
+  const retryByMarket={},due=[],rechecks={};
+  if(data.autoRunMarketJobsEnabled!==false&&data.autoFinishAllJobsEnabled!==true&&data.autoUpdateMarkets!==false){
+   for(const item of Array.isArray(data.autoJobsCooldownsV1)?data.autoJobsCooldownsV1:[]){
+    if(!item||!Object.hasOwn(markets,item.market)||!Number.isFinite(item.until)||item.until<=0||
+       deadlines[item.market]!==Date.parse(item.reset)||item.until>=deadlines[item.market])continue;
+    const proof=data.marketReadProofs?.[item.market];
+    if(proof?.status==='ok'&&(!documentId||proof.documentId===documentId)&&proof.complete===true&&proof.at>=item.until&&proof.at<=now+1000)continue;
+    rechecks[item.market]=Math.min(rechecks[item.market]??Infinity,item.until+2000);
+   }
+  }
   // Older saved clocks carried one cooldown. Import its remaining minute once.
   const legacyRetryAt=!state.retryByMarket&&attempt?attempt+firstRetryMs:0;
   let at=Infinity;
   for(const name of Object.keys(markets)){
-   const deadline=deadlines[name]??null,previous=back?null:state.retryByMarket?.[name],target=deadline===null?unknownAt:deadline+2000;
-   if(previous?.deadline===deadline&&Number.isSafeInteger(previous.count)&&previous.count>0&&previous.count<=maxAttempts&&Number.isFinite(previous.nextAt))retryByMarket[name]=previous;
+   const deadline=deadlines[name]??null,previous=back?null:state.retryByMarket?.[name],target=deadline===null?unknownAt:Math.min(deadline+2000,rechecks[name]??Infinity);
+   const recheck=deadline!==null&&deadline>now?rechecks[name]:undefined;
+   if(previous?.deadline===deadline&&previous.recheck===recheck&&Number.isSafeInteger(previous.count)&&previous.count>0&&previous.count<=maxAttempts&&Number.isFinite(previous.nextAt))retryByMarket[name]=previous;
    else if(legacyRetryAt>now&&target<=attempt)retryByMarket[name]={deadline,count:1,nextAt:legacyRetryAt};
    const next=Math.max(target,retryByMarket[name]?.nextAt||0);
    at=Math.min(at,next);
    if(next<=now)due.push(name);
   }
   const unknown=Object.keys(deadlines).length<Object.keys(markets).length;
-  const reason=back?'clock-backward':unknown&&!due.some(name=>deadlines[name]!==undefined)?'cache-probe':'cached-deadline';
-  return {due:due.length>0,at,cacheProbeAt:unknownAt,deadlines,markets:due,reason,lastAttemptAt:attempt,observedAt:now,retryByMarket};
+  const reason=back?'clock-backward':due.some(name=>rechecks[name]<=now&&deadlines[name]>now)?'job-cooldown':unknown&&!due.some(name=>deadlines[name]!==undefined)?'cache-probe':'cached-deadline';
+  return {due:due.length>0,at,cacheProbeAt:unknownAt,deadlines,rechecks,markets:due,reason,lastAttemptAt:attempt,observedAt:now,retryByMarket};
  }
  function create({read,write,scope,allowed,busy,enqueue,now=()=>Date.now(),log=()=>{},changes=root.Cor3CenterStore?.onChanged}={}){
   let flight=null,lastScope=null,lastObservedAt=0,errorLogged=false,quietUntil=0,revision=0;
@@ -45,14 +55,14 @@
    const issued=revision;
    const data=await read(keys);if(!same(s,scope())||!allowed()||busy()||data.autoUpdateMarkets===false)return;
    const at=now(),saved=data[key],remembered=same(lastScope,s)?lastObservedAt:0;
-   const p=plan(data,{...saved,observedAt:Math.max(Number(saved?.observedAt)||0,remembered)},at);lastScope={...s};lastObservedAt=at;
+   const p=plan(data,{...saved,observedAt:Math.max(Number(saved?.observedAt)||0,remembered)},at,s.documentId);lastScope={...s};lastObservedAt=at;
    const retryByMarket={...p.retryByMarket};
    for(const name of p.markets){
     const count=Math.min((retryByMarket[name]?.count||0)+1,maxAttempts);
-    retryByMarket[name]={deadline:p.deadlines[name]??null,count,nextAt:at+Math.min(maxRetryMs,firstRetryMs*2**(count-1))};
+    retryByMarket[name]={deadline:p.deadlines[name]??null,...(p.rechecks[name]&&p.deadlines[name]>at?{recheck:p.rechecks[name]}:{}),count,nextAt:at+Math.min(maxRetryMs,firstRetryMs*2**(count-1))};
    }
    const state={...p,lastAttemptAt:p.due?at:p.lastAttemptAt,retryByMarket};
-   state.nextCheckAt=p.due?plan(data,state,at).at:p.at;
+   state.nextCheckAt=p.due?plan(data,state,at,s.documentId).at:p.at;
    const signature=value=>JSON.stringify(value?{deadlines:value.deadlines,cacheProbeAt:value.cacheProbeAt,lastAttemptAt:value.lastAttemptAt,nextCheckAt:value.nextCheckAt,retryByMarket:value.retryByMarket}:null);
    // Stable deadlines need a checkpoint, not a storage write on every 30-second heartbeat.
    if(!saved||p.due||signature(saved)!==signature(state)||at-(Number(saved.observedAt)||0)>=600000)await write(state,s);

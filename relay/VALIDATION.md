@@ -1,5 +1,30 @@
 # Relay test results
 
+## 2.5.3
+
+Verified on Windows with Node.js 24.14.1. The two generated extensions have 105 files each. A file-by-file comparison found one platform-specific file, `manifest.json`. Both release archives were extracted and compared with their build hashes.
+
+| Check | Result |
+| --- | --- |
+| Chromium extension | 1,335 passed, none skipped |
+| Firefox extension | 1,335 passed, none skipped |
+| Language suite | 27 passed |
+| Upstream reference | 570 passed across 108 files |
+| Both TypeScript checks, linters and builds, including the minified reference | Passed |
+
+### Browser checks
+
+- Isolated Chrome 159, Edge 159 and Firefox 162 ran the UI with simulated game data. The toolbar and side panel covered seven languages at 300, 340, 398 and 420 px. C3 covered actions, all five kits and a narrow viewport. A dropped navigation key recovered without a duplicate terminal submission. A dropped item-detail click opened the item on the second attempt. The helper sent zero purchase clicks.
+- Chrome for Testing 160 loaded the extension extracted from the shared ZIP. A local page exercised account binding, language changes, game reload and sidebar reconnection. Reopening the panel kept the new game document intact.
+- Firefox 162 accepted the unsigned ZIP as a temporary add-on. A separate instrumented copy checked startup, background imports and panel behavior. The native Firefox driver could observe the reconnect button but could not click inside the privileged view. A separate page using the packaged view logic verified trusted and synthetic click behavior in all three browsers.
+- Mozilla's `web-ext lint` reported zero errors and two warnings. One concerns data declarations on Android before 142. This package targets desktop Firefox. The second concerns the retained toolbar template renderer in `popup.js`. The template inputs use escaped values and have dedicated rendering tests.
+
+### Failure and recovery checks
+
+The fixtures cover missing, delayed, duplicate and conflicting replies, a new document or account, cooldown expiry, changed market offers, unaffordable insurance, failed equipment changes and delayed delivery. An independent comparison against the [catalog](LOADOUT.md) used 64 owned inventories and 26 targets each. All 1,664 results agreed with the exhaustive comparison, including cases where no compatible combination existed.
+
+Live game observations informed the terminal failure case and the shop selectors. The failure injections, purchases and launch decisions used controlled fixtures. The next live check for a maintainer is to observe one scheduled batch and the next eligible expedition after reloading, verify a single dispatch and compare the final C3 result with the game.
+
 ## 2.5.0
 
 | Check | Result |

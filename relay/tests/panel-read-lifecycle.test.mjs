@@ -302,6 +302,8 @@ test('C3 clears old expedition routes and notices only when the original account
   renderEquipment(){},renderSystemUsage(){},queueText(){},jobStatusText(){}
  });
  vm.runInContext(text.slice(text.indexOf(' const jobClockFormats'),text.indexOf(' function renderResultTitle('))+
+  text.slice(text.indexOf(' function savedExpeditionStatus('),text.indexOf('\n }',text.indexOf(' function savedExpeditionStatus('))+3)+
+  text.slice(text.indexOf(' function renderStorageSummary('),text.indexOf(' function tDaily('))+
   text.slice(text.indexOf(' function showReadError('),text.indexOf(' const canReadPanel=')),context);
  for(const id of ['droneLocation','droneMission']){
   el(id).value='last-route';

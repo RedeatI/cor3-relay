@@ -76,3 +76,44 @@ test('side-panel layout packs sections even when the first section immediately f
  assert.equal(main.children[1].children[0].children[0],section);
 });
 test('panel opens without account gate and expedition version is visible',()=>{assert.ok(!panel.includes('getCor3Tab'));assert.ok(panel.includes('Cor3CenterUi.panel(event)'));const html=readFileSync(new URL('../extension/popup.html',import.meta.url),'utf8');const manifest=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url),'utf8'));assert.ok(html.includes(' '+(manifest.version_name||manifest.version)+'</p>'));assert.ok(source.includes('"popup.resumeSaved"'))});
+
+test('account preferences recover after a delayed read without reviving a closed or changed popup',async()=>{
+ const sourceSlice=source.slice(source.indexOf('  var centerFullPreferenceReady'),source.indexOf('  var helperModeToggle ='));
+ assert.match(sourceSlice,/readAccountPreferences/);
+ for(const mode of ['later','replaced','close','incomplete','pending-close','ambiguous','outage']){
+  const timers=new Map(),events={};let attempt=0,reads=0,rendered=0,release;
+  const c={window:{addEventListener:(key,fn)=>events[key]=fn},
+    setTimeout(fn,delay){timers.set(delay,fn);return delay;},clearTimeout:id=>timers.delete(id),
+    Cor3CenterUi:{ready:Promise.resolve(null),binding:async()=>{
+     attempt++;
+     if(mode==='replaced')throw Error('CENTER_UI_REOPEN_REQUIRED');
+     if(mode==='ambiguous')throw Error('CENTER_ACCOUNT_AMBIGUOUS');
+     if(mode==='outage'||(attempt===1&&mode!=='incomplete'&&mode!=='pending-close'))throw Error('CENTER_ACCOUNT_NOT_READY');
+    }},
+    Cor3CenterStore:{get:async()=>{
+     reads++;
+     if(mode==='pending-close')await new Promise(resolve=>release=resolve);
+     if(mode==='incomplete'&&reads===1)return {autoDailyHackEnabled:true};
+     return {autoUpdateMarkets:false,autoDailyHackEnabled:true};
+    }},state:{isHelper:false},renderMaster(){rendered++;},
+    updateAutoUpdateMarketsStatus(){},updateDailyHackStatusLabel(){},
+    autoUpdateMarketsToggle:{indeterminate:true},autoDailyHackToggle:{indeterminate:true,disabled:true}};
+  vm.runInNewContext(sourceSlice,c);
+  const flush=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setImmediate(r));};
+  await flush();
+  if(mode==='close'||mode==='pending-close'){events.pagehide();release?.();await flush();}
+  assert.equal(rendered,0);
+  for(let i=0;i<4&&timers.size;i++){
+   const [delay,fn]=[...timers][0];timers.delete(delay);assert.equal(delay,2500*2**i);fn();await flush();
+  }
+  assert.equal(timers.size,0);
+  const ok=['later','incomplete'].includes(mode);
+  assert.equal(c.autoDailyHackToggle.disabled,!ok,mode);
+  assert.equal(c.centerFullPreferenceReady,ok);
+  assert.equal(rendered,ok?1:0);
+  if(ok){assert.equal(c.autoUpdateMarketsToggle.checked,false);assert.equal(c.autoDailyHackToggle.checked,true);}
+  else assert.equal(c.autoUpdateMarketsToggle.indeterminate,true);
+  if(mode==='outage')assert.equal(attempt,4);
+  if(['ambiguous','replaced'].includes(mode))assert.equal(attempt,1);
+ }
+});

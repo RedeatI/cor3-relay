@@ -864,3 +864,39 @@ test('native UUIDv7 and matching skipped attachment restore the no-space fallbac
     assert.ok(h.logs.includes('expedition-mail.claim-confirmed'));
     assert.equal(h.of('COR3_SELL_ITEM').length,0);
 });
+
+test('extra rewards require opt-in and refuse paid, mixed, interactive or unrecognised letters',async()=>{
+    const bonus=pending('QUEST_REWARD');
+    for(const [prefs,message] of [
+        [{},bonus],
+        [{autoClaimOtherMailEnabled:true},{...bonus,claimCost:30}],
+        [{autoClaimOtherMailEnabled:true},{...bonus,attachments:[{...bonus.attachments[0],requiresChoice:true}]}],
+        [{autoClaimOtherMailEnabled:true},{...bonus,attachments:[...bonus.attachments,...pending().attachments]}],
+        [{autoClaimOtherMailEnabled:true},pending('UNKNOWN')],
+        [{autoClaimOtherMailEnabled:true,autoDrone:{paused:true}},pending()]
+    ]){
+        const h=harness(prefs);h.mail(message);await h.flush();
+        assert.equal(h.of('COR3_MAIL_CLAIM_ALL').length,0);
+    }
+    const h=harness({autoClaimOtherMailEnabled:true});
+    h.mail(bonus);await h.flush();
+    assert.equal(h.of('COR3_MAIL_CLAIM_ALL')[0]?.automaticSource,'OTHER_REWARD');
+    h.mail({...bonus,status:'CLAIMED'});await h.flush();
+    assert.equal(h.of('COR3_MAIL_CLAIM_ALL').length,1);
+});
+test('extra rewards wait for space without selling even when expedition sales are enabled',async()=>{
+    const h=harness({autoClaimOtherMailEnabled:true,autoSellForExpeditionRewards:true});
+    h.stash([stock]);h.mail(pending('QUEST'));await h.flush();
+    h.stash([stock]);await h.flush();
+    assert.equal(h.data.expeditionMailNotice,'expedition-mail.capacity');
+    assert.equal(h.of('COR3_SELL_ITEM').length,0);
+    assert.equal(h.data['expeditionRewardSale:m'],undefined);
+});
+test('expedition rewards precede other letters, which never interrupt a drone task',async()=>{
+    const h=harness({autoClaimOtherMailEnabled:true});
+    h.withOwner('auto-drone');
+    const other={...pending('GIFT'),id:'letter'};
+    h.mail(other);await h.flush();assert.equal(h.of('COR3_MAIL_CLAIM_ALL').length,0);
+    h.withOwner(null);h.mail(other,pending());await h.flush();
+    assert.equal(h.of('COR3_MAIL_CLAIM_ALL')[0]?.automaticSource,'DRONE_MISSION');
+});

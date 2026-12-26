@@ -66,11 +66,80 @@
   function validSession(s){return masterAllowed()&&findHackContainer()===s.app&&logRoot(s.app)===s.log&&visible(s.log)&&fieldButtons(s.app).length===s.fields.length;}
   function assertSession(s){if(!validSession(s))throw codeError('TERMINAL_SESSION_CHANGED');}
   async function key(s,key,keyCode){assertSession(s);for(const type of ['keydown','keyup']){assertSession(s);s.app.dispatchEvent(new KeyboardEvent(type,{key,code:key,keyCode,which:keyCode,bubbles:true,cancelable:true}));}}
-  async function waitValueChange(s,index,before,timeout=1500){const start=Date.now();while(true){assertSession(s);const values=fieldValues(s.app);if(!values.every((v,i)=>s.fields[i].includes(v)))throw codeError('TERMINAL_FIELDS_CHANGED');if(values[index]!==before)return;if(Date.now()-start>=timeout)throw codeError('TERMINAL_NAVIGATION_UNCONFIRMED');await sleep(25);}}
-  async function submitGuess(s,indices){assertSession(s);s.app.focus();await sleep(40);for(let i=0;i<s.fields.length;i++){await key(s,'ArrowLeft',37);await sleep(25);}
-   for(let f=0;f<s.fields.length;f++){if(f){await key(s,'ArrowRight',39);await sleep(40);}let settled=false;for(let tries=0;tries<s.fields[f].length*2+2;tries++){assertSession(s);const current=fieldValues(s.app)[f],options=s.fields[f],at=options.indexOf(current),target=indices[f];if(at<0)throw codeError('TERMINAL_FIELDS_CHANGED');if(at===target){settled=true;break;}const up=(target-at+options.length)%options.length,down=(at-target+options.length)%options.length;await key(s,down<=up?'ArrowDown':'ArrowUp',down<=up?40:38);await waitValueChange(s,f,current);}if(!settled)throw codeError('TERMINAL_NAVIGATION_UNCONFIRMED');}
-   // Read every rendered value again immediately before the one Enter.
-   await sleep(40);assertSession(s);if(!fieldValues(s.app).every((v,i)=>v===s.fields[i][indices[i]]))throw codeError('TERMINAL_NAVIGATION_UNCONFIRMED');const before=responseRecords(logText(s.log));await key(s,'Enter',13);return before;
+  function renderedFields(s) {
+    assertSession(s);
+    const values = fieldValues(s.app);
+    if (values.length !== s.fields.length || values.some((v, i) => !s.fields[i].includes(v))) {
+      throw codeError('TERMINAL_FIELDS_CHANGED');
+    }
+    return values;
+  }
+  async function waitValueChange(s, index, before, timeout = 1500, previous = null) {
+    const start = Date.now();
+    while (true) {
+      const values = renderedFields(s);
+      // A missed horizontal key can change a different column. Stop walking it immediately.
+      if (previous && values.some((v, i) => i !== index && v !== previous[i])) break;
+      if (values[index] !== before) return;
+      if (Date.now() - start >= timeout) break;
+      await sleep(25);
+    }
+    throw codeError('TERMINAL_NAVIGATION_UNCONFIRMED');
+  }
+  async function selectFields(s, indices, recovery) {
+    assertSession(s);
+    s.app.focus();
+    await sleep(recovery ? 80 : 40);
+    const moveDelay = recovery ? 80 : 40;
+    for (let i = 0; i < s.fields.length; i++) {
+      await key(s, 'ArrowLeft', 37);
+      await sleep(recovery ? moveDelay : 25);
+    }
+    for (let f = 0; f < s.fields.length; f++) {
+      if (f) {
+        await key(s, 'ArrowRight', 39);
+        await sleep(moveDelay);
+      }
+      const options = s.fields[f], target = indices[f];
+      for (let tries = 0; ; tries++) {
+        const previous = renderedFields(s), at = options.indexOf(previous[f]);
+        if (at === target) break;
+        if (tries >= options.length * 2 + 2) throw codeError('TERMINAL_NAVIGATION_UNCONFIRMED');
+        const up = (target - at + options.length) % options.length;
+        const down = (at - target + options.length) % options.length;
+        await key(s, down <= up ? 'ArrowDown' : 'ArrowUp', down <= up ? 40 : 38);
+        await waitValueChange(s, f, previous[f], 1500, previous);
+      }
+    }
+    await sleep(moveDelay);
+    if (renderedFields(s).some((v, i) => v !== s.fields[i][indices[i]])) {
+      throw codeError('TERMINAL_NAVIGATION_UNCONFIRMED');
+    }
+  }
+  async function submitGuess(s, indices) {
+    assertSession(s);
+    const before = responseRecords(logText(s.log));
+    const checkRound = () => {
+      assertSession(s);
+      if (JSON.stringify(responseRecords(logText(s.log))) !== JSON.stringify(before)) {
+        throw codeError('TERMINAL_SESSION_CHANGED');
+      }
+    };
+    // Only the uncommitted UI selection can be retried. Enter stays outside this loop.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await selectFields(s, indices, attempt > 0);
+        checkRound();
+        if (attempt) report('TERMINAL_NAVIGATION_RECOVERED');
+        break;
+      } catch (error) {
+        if (error.code !== 'TERMINAL_NAVIGATION_UNCONFIRMED' || attempt >= 2) throw error;
+        await sleep(240);
+        checkRound();
+      }
+    }
+    await key(s, 'Enter', 13);
+    return before;
   }
   async function waitForResponse(s,combo,before,timeout=15000){const start=Date.now();while(true){assertSession(s);const result=freshResponse(before,responseRecords(logText(s.log)),combo);if(result!==null)return result;if(Date.now()-start>=timeout)throw codeError('TERMINAL_RESPONSE_UNCONFIRMED');await sleep(50);}}
   function historyCandidates(all,fields,records){let candidates=all.map((_,i)=>i);for(const r of records){const values=r.combo.split(' ');if(values.length!==fields.length||r.mismatch>fields.length)continue;const indices=values.map((v,i)=>fields[i].indexOf(v));if(indices.some(i=>i<0))continue;candidates=candidates.filter(p=>distance(all[p],indices)===r.mismatch);}return candidates;}

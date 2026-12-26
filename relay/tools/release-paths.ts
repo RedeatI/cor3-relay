@@ -12,7 +12,7 @@ const release = JSON.parse(readFileSync(join(runtimeRoot, 'package.json'), 'utf8
 export const releaseDisplayVersion = release.displayVersion ?? release.version;
 const browserVersion = release.browserVersion ?? release.version.split('-', 1)[0]!;
 export const outputRoot = join(root, 'build', 'relay');
-export const platforms = ['Chrome', 'Edge'] as const;
+export const platforms = ['Chromium', 'Firefox'] as const;
 
 export function files(directory: string): string[] {
     return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
@@ -51,4 +51,41 @@ export function checkedDirectory(workspace: string, segments: readonly string[],
         directory = next;
     }
     return directory;
+}
+
+// Derive both entry points from the same ordered imports. An unrecognised
+// worker must fail the build rather than dropping a dependency on Firefox.
+export function backgroundScripts(): string[] {
+    const source = readFileSync(join(runtimeRoot, 'extension', 'center-worker.js'), 'utf8').trim();
+    const call = /^importScripts\(([^()]*)\);?$/.exec(source);
+    if (!call?.[1]) throw new Error('Expected a single ordered importScripts call');
+    const scripts = call[1].split(',').map(arg => {
+        const path = /^\s*'([a-z0-9-]+\.js)'\s*$/.exec(arg)?.[1];
+        if (!path) throw new Error('Unsupported background dependency');
+        return path;
+    });
+    if (new Set(scripts).size !== scripts.length) throw new Error('Duplicate background script');
+    return scripts;
+}
+
+export function platformManifest(platform: (typeof platforms)[number]) {
+    const manifest = publicManifest();
+    if (platform === 'Chromium') return manifest;
+    const panel = manifest.side_panel.default_path;
+    delete manifest.side_panel;
+    delete manifest.version_name;
+    manifest.version = release.version;
+    manifest.permissions = manifest.permissions.filter((p: string) => p !== 'sidePanel');
+    manifest.sidebar_action = {
+        default_panel: panel, default_title: manifest.name, default_icon: manifest.icons, open_at_install: false,
+    };
+    manifest.background = { scripts: backgroundScripts() };
+    manifest.browser_specific_settings = {
+        gecko: {
+            id: 'cor3-relay@redeati.github.io',
+            strict_min_version: '140.0',
+            data_collection_permissions: { required: ['authenticationInfo', 'websiteActivity', 'websiteContent'] },
+        },
+    };
+    return manifest;
 }

@@ -1,3 +1,5 @@
+import {blueprints, inspectBuild, matchBuild, normalizeName} from './loadout-blueprints.ts';
+
 const slots = ['cpu', 'gpu', 'ram', 'psu'] as const;
 type Slot = (typeof slots)[number];
 type Fields = Record<string, unknown>;
@@ -71,6 +73,14 @@ export function capture(value: unknown): Kit | null {
     return kit({ hardware, software: data.equippedSoftware.map(row => record(row)?.id) });
 }
 
+function requirements(primary:unknown, secondary:unknown){
+    const first=record(primary), next=record(secondary);
+    if(![first,next].some(row=>row&&resources.some(([,a,b])=>row[a]!=null||row[b]!=null)))return undefined;
+    return Object.fromEntries(resources.flatMap(([,a,b])=>{
+        const value=first?.[a]??first?.[b]??next?.[a]??next?.[b];
+        return value==null?[]:[[a,value]];
+    }));
+}
 function inventory(data: Fields): Inventory {
     const hardware = { cpu: new Map<string, Item>(), gpu: new Map<string, Item>(), ram: new Map<string, Item>(), psu: new Map<string, Item>() };
     const categories = new Map<string, Slot>();
@@ -89,7 +99,7 @@ function inventory(data: Fields): Inventory {
         const slot = slotOf(key), current = item(row);
         if (!slot || !current) continue;
         const known = hardware[slot].get(current.id);
-        track(slot, { ...current, name: current.name ?? known?.name, fallbackSpecs: known?.specs });
+        track(slot, { ...current, name: normalizeName(current.name) ? current.name : known?.name, fallbackSpecs: known?.specs });
     }
     const software = new Map<string, Item>();
     if (Array.isArray(data.ownedSoftware)) for (const row of data.ownedSoftware) {
@@ -101,7 +111,7 @@ function inventory(data: Fields): Inventory {
         if (!current) continue;
         const known = software.get(current.id);
         // Inventory describes the install requirement. The equipped entry can include live allocations.
-        software.set(current.id, { ...current, name: current.name ?? known?.name, consuming: known?.consuming ?? current.consuming });
+        software.set(current.id, { ...current, name: normalizeName(current.name) ? current.name : known?.name, consuming: requirements(known?.consuming,current.consuming) });
     }
     return { hardware, software, ambiguousHardware };
 }
@@ -129,7 +139,7 @@ function demandFor(data: Inventory, modules: string[]): number[] | null {
     const base = resources.map(() => 0), peak = resources.map(() => 0);
     for (const moduleId of modules) {
         const consuming = record(data.software.get(moduleId)?.consuming);
-        if (!consuming) return null;
+        if (!consuming || !resources.some(([,a,b])=>consuming[a]!=null||consuming[b]!=null)) return null;
         for (const [index, [, snake, camel]] of resources.entries()) {
             const requirement = consuming[snake] ?? consuming[camel];
             if (requirement === undefined) continue;
@@ -228,7 +238,8 @@ type SuggestionAbility = (typeof suggestionAbilities)[number];
 type Role = { ability: SuggestionAbility; target: string };
 type SuggestionEngine = {
     abilityList: (software: Fields) => unknown[];
-    plan: (loadout: Fields, candidates: { sw: Fields; spec: Fields }[], ability: SuggestionAbility, target: string, requiredPower: number) => unknown;
+    matchesTargetValue?: (value:string,target:string)=>boolean;
+    plan: (loadout: Fields, candidates: { sw: Fields; spec: Fields }[], ability: SuggestionAbility, target: string, requiredPower: number, strategy:'best'|'weakest') => unknown;
 };
 const suggestionRowLimit = 240;
 const suggestionWorkLimit = 4096;
@@ -239,7 +250,7 @@ const roleTarget = (value: unknown): value is string =>
     typeof value === 'string' && value.length > 0 && value.length <= 100 && value.trim() === value &&
     !/[\p{Cc}\p{Cf}]/u.test(value);
 
-function suggestionSoftware(data: Fields) {
+function suggestionSoftware(data: Fields, optimizer:SuggestionEngine) {
     const owned = data.ownedSoftware;
     const equipped = data.equippedSoftware;
     if (!Array.isArray(owned) || !Array.isArray(equipped) || owned.length + equipped.length > suggestionRowLimit) return null;
@@ -248,7 +259,18 @@ function suggestionSoftware(data: Fields) {
         const row = record(value);
         if (!row || !id(row.id)) continue;
         const base = byId.get(row.id);
-        const software = { ...base, ...row, consuming: base?.consuming ?? row.consuming } as Fields;
+        const software:Fields = {...base,...row, name:normalizeName(row.name)?row.name:base?.name,
+            consuming:requirements(base?.consuming,row.consuming)};
+        const sources=[row,...(base?[base]:[])];
+        const abilities=sources.flatMap(entry=>[entry.abilities,entry.specs]).map(source=>{
+            if(!source||Array.isArray(source)&&source.length>32)return [];
+            return optimizer.abilityList({specs:source}).filter(entry=>{
+                const spec=record(entry);
+                return spec&&roleTargets(spec)?.targets.some(roleTarget);
+            });
+        }).find(options=>options.length);
+        software.abilities=abilities??[];
+        delete software.specs;
         byId.set(row.id, software);
     }
     return [...byId.values()].filter((software) => {
@@ -268,14 +290,15 @@ function roleTargets(spec: Fields): { ability: SuggestionAbility; targets: unkno
 export function suggestionRoles(value: unknown, optimizer?: SuggestionEngine): Role[] {
     const data = record(value), roles = new Map<string, Role>();
     if (!data || !optimizer) return [];
-    for (const software of suggestionSoftware(data) ?? []) {
+    for (const software of suggestionSoftware(data,optimizer) ?? []) {
         for (const value of optimizer.abilityList(software)) {
             const spec = record(value);
             const role = spec && roleTargets(spec);
             if (!role) continue;
-            for (const target of role.targets) {
+            for (const raw of role.targets) {
+                const target=typeof raw==='string'?raw.trim():'';
                 if (!roleTarget(target)) continue;
-                const key = JSON.stringify([role.ability, target]);
+                const key = JSON.stringify([role.ability, target.toLowerCase().replace(/^\./,'')]);
                 if (!roles.has(key)) roles.set(key, { ability: role.ability, target });
                 if (roles.size >= suggestionRoleLimit) return [...roles.values()];
             }
@@ -289,18 +312,24 @@ export function suggestOwnedLoadout(value: unknown, role: unknown, optimizer?: S
     const blocked = (code: string) => ({ blocked: code, steps: [] as Step[] });
     if (!data || !optimizer || !choice || !validAbility(choice.ability) || !roleTarget(choice.target))
         return blocked('PAGE_PRESET_SUGGEST_UNAVAILABLE');
-    const current = capture(data), software = suggestionSoftware(data);
+    const current = capture(data), software = suggestionSoftware(data,optimizer);
     if (!current || !Array.isArray(data.ownedHardware) || data.ownedHardware.length > suggestionRowLimit || !software)
         return blocked('PAGE_PRESET_SUGGEST_UNAVAILABLE');
-    const { ability, target } = choice;
+    const { ability, target, requiredPower=1, strategy='best' } = choice;
+    if (typeof requiredPower!=='number'||!Number.isSafeInteger(requiredPower)||requiredPower<0||requiredPower>99999||
+        (strategy!=='best'&&strategy!=='weakest')) return blocked('PAGE_PRESET_SUGGEST_UNAVAILABLE');
     const stock = inventory(data);
+    const profile=matchBuild(choice.build,ability,target);
+    if(choice.build!==undefined&&!profile)return blocked('PAGE_PRESET_SUGGEST_UNAVAILABLE');
     const candidates = software.flatMap((sw) => {
+        if(profile&&normalizeName(sw.name)!==normalizeName(profile.goal.software))return [];
         if (!id(sw.id) || !demandFor(stock, [sw.id])) return [];
         const consuming = record(stock.software.get(sw.id)?.consuming);
         const spec = optimizer.abilityList(sw).flatMap((entry) => {
             const fields = record(entry);
             const role = fields && roleTargets(fields);
-            if (!fields || !role || role.ability !== ability || !role.targets.includes(target)) return [];
+            if (!fields || !role || role.ability !== ability || !role.targets.some(t=>typeof t==='string'&&
+                (optimizer.matchesTargetValue?.(t,target)??t===target))) return [];
             return [{ type: ability, minPower: fields.minPower, maxPower: fields.maxPower,
                 [ability === 'DECRYPT' ? 'fileTypes' : 'serverTypes']: [target] }];
         });
@@ -316,6 +345,7 @@ export function suggestOwnedLoadout(value: unknown, role: unknown, optimizer?: S
     } as const;
     const hardware = slots.flatMap((slot) => [...stock.hardware[slot].values()].flatMap((entry) => {
         if (stock.ambiguousHardware.has(entry.id)) return [];
+        if(profile&&normalizeName(entry.name)!==normalizeName(profile.profile.parts[slot]))return [];
         const dimensions = resources.filter(([kind]) => kind === slot).map(([, ...fields]) => fields);
         const required = draws[slot] ? [...dimensions, draws[slot]] : dimensions;
         const specs = Object.fromEntries(required.map(([snake, camel]) => [camel, power(entry, snake, camel)]));
@@ -332,8 +362,9 @@ export function suggestOwnedLoadout(value: unknown, role: unknown, optimizer?: S
         equippedHardware: Object.fromEntries(hardware.filter((row) => current.hardware[row.slot] === row.id).map((row) => [row.slot, row])),
         ownedSoftware: candidates.map(({ sw }) => sw),
         equippedSoftware: current.software.map((id) => candidates.find(({ sw }) => sw.id === id)?.sw ?? { id }),
-    }, candidates, ability, target, 1));
+    }, candidates, ability, target, strategy==='weakest'?Math.max(1,requiredPower):0, strategy));
     const chosen = record(planned?.hardware), softwareId = planned?.softwareId, powerValue = amount(planned?.power);
+    if (powerValue!==null && powerValue<requiredPower && requiredPower>0) return blocked('PAGE_PRESET_POWER_SHORT');
     if (!chosen || !id(softwareId) || !stock.software.has(softwareId) || powerValue === null || powerValue <= 0)
         return blocked('PAGE_PRESET_SUGGEST_UNAVAILABLE');
     const next = kit({
@@ -343,8 +374,8 @@ export function suggestOwnedLoadout(value: unknown, role: unknown, optimizer?: S
     if (!next) return blocked('PAGE_PRESET_SUGGEST_UNAVAILABLE');
     const changes = makePlan(data, next);
     if (changes.blocked) return changes;
-    return { ...changes, softwareName: label(stock.software.get(softwareId)!), power: powerValue, role: { ability, target } };
+    return { ...changes, kit: next, softwareName: label(stock.software.get(softwareId)!), power: powerValue, role: { ability, target, requiredPower, strategy, ...(profile?{build:profile.profile.id}:{}) } };
 }
 
 const host = globalThis as typeof globalThis & { Cor3LoadoutPresets?: object };
-host.Cor3LoadoutPresets = Object.freeze({ presetName, readLibrary, capture, equal, makePlan, afterStep, verifiesStep, suggestionRoles, suggestOwnedLoadout, limit });
+host.Cor3LoadoutPresets = Object.freeze({ blueprints, inspectBuild, presetName, readLibrary, capture, equal, makePlan, afterStep, verifiesStep, suggestionRoles, suggestOwnedLoadout, limit });

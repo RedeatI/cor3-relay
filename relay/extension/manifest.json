@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "COR3 Relay",
-  "version": "2.5.2.0",
+  "version": "2.5.3.0",
   "description": "__MSG_extension_description__",
   "default_locale": "en",
   "permissions": [
@@ -41,6 +41,8 @@
         "page-lifetime.js",
         "read-runtime.js",
         "expedition-cost.js",
+        "mercenary-value.js",
+        "job-resources.js",
         "content-early.js"
       ],
       "run_at": "document_start",
@@ -66,20 +68,25 @@
         "ws-messages.js",
         "expedition-cost.js",
         "expedition-goals.js",
+        "mercenary-value.js",
         "expedition-priority.js",
         "helper-ui-shell.js",
         "expedition-diagnostics.js",
         "daily-schedule.js",
         "network-coordinator.js",
         "job-batch.js",
+        "market-cleanup.js",
         "auto-market-jobs.js",
         "loadout-details.js",
         "loadout-algorithms.js",
         "loadout-presets.js",
+        "loadout-finder.js",
         "inpage-controls-core.js",
         "market-refresh-clock.js",
         "stash-space.js",
         "expedition-mailbox.js",
+        "stash-rental.js",
+        "sai-markers.js",
         "content.js",
         "page-data-loader.js",
         "inpage-controls.js"
@@ -160,7 +167,7 @@
       ]
     }
   ],
-  "version_name": "2.5.2",
+  "version_name": "2.5.3",
   "side_panel": {
     "default_path": "popup.html?mode=sidepanel"
   },

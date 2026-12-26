@@ -259,3 +259,33 @@ test('an echoed quote ID with a contradictory target is returned only as an erro
     assert.equal(f.posts[0][0].error.code,'MERC_QUOTE_CONTEXT_MISMATCH');
     assert.equal(f.window.__cor3PendingMercConfigures.length,0);
 });
+
+test('a missing configure settles its reader and the next round ignores the delayed response',()=>{
+    const f=fixture(),reports=[],spec={...home,mercQuote};
+    f.read(spec,[target],[candidate('m')],r=>reports.push(r));
+    f.advance(12501);
+    assert.equal(reports[0].code,'MERC_CONFIGURE_UNCONFIRMED');
+    assert.equal(f.runtime.active(),0);
+    f.read({...home,mercQuote:{...mercQuote,roundId:'next'}},[target],[candidate('m')],r=>reports.push(r));
+    f.emit(result('m',f.configures[0].quoteRequestId));
+    f.advance(200);
+    assert.equal(reports.length,1);
+    f.emit(result('m',f.configures[1].quoteRequestId));
+    f.advance(200);
+    assert.equal(reports[1].status,'ok');
+});
+test('retiring a quote releases its socket slot without allowing a delayed quote to authorize a new purchase',()=>{
+    const f=mainQuoteFixture();
+    for(const n of [1,2]){
+        assert.equal(f.window.__cor3RequestMercConfigure('m','core','loc','zone','goal',false,()=>{},'relay-merc-quote-'+n),true);
+        f.queued[n-1].beforeSend(f.socket);
+        if(n===1)f.window.__cor3RetireMercConfigure(f.window.__cor3PendingMercConfigures[0]);
+    }
+    for(const requestId of ['relay-merc-quote-1',undefined]){
+        f.c.handleMercConfigureReceipt({requestId,data:{totalCost:100}},f.socket);
+    }
+    assert.equal(f.posts.length,0);
+    f.c.handleMercConfigureReceipt({requestId:'relay-merc-quote-2',data:{totalCost:200}},f.socket);
+    assert.equal(f.posts.length,1);
+    assert.equal(f.posts[0][0].data.totalCost,200);
+});

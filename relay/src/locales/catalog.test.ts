@@ -92,11 +92,11 @@ test('shipped labels preserve distinct saved states and render as clean text', (
 test('market lists retain the complete count and jobs use one term in each affected locale', () => {
     assert.equal(uiCatalog.format('de', 'popup.itemsList') + '1)', 'Artikelliste (1)');
     const cases = [
-        ['de', 'Aufträge', 'Auftragsliste (2/5)', 'Schalter ausblenden ▴', 'Erweiterung'],
-        ['fr', 'Contrats', 'Liste des contrats (2/5)', 'Masquer les options ▴', 'Extension'],
-        ['es', 'Contratos', 'Lista de contratos (2/5)', 'Ocultar opciones ▴', 'Extensión'],
-        ['ja', '依頼', '依頼一覧 (2/5)', '設定を隠す ▴', 'エクステンション'],
-        ['ru', 'Задания', 'Список заданий (2/5)', 'Скрыть настройки ▴', 'Расширение'],
+        ['de', 'Aufträge', 'Auftragsliste (2/5)', 'Zuklappen', 'Erweiterung'],
+        ['fr', 'Contrats', 'Liste des contrats (2/5)', 'Réduire', 'Extension'],
+        ['es', 'Contratos', 'Lista de contratos (2/5)', 'Contraer', 'Extensión'],
+        ['ja', '依頼', '依頼一覧 (2/5)', '閉じる', 'エクステンション'],
+        ['ru', 'Задания', 'Список заданий (2/5)', 'Свернуть', 'Расширение'],
     ] as const;
     for (const [id, jobs, jobListWithCount, hide, extension] of cases) {
         assert.equal(uiCatalog.format(id, 'popup.jobs'), jobs, id);

@@ -770,3 +770,28 @@ test('lost first jobs reply permits only the exact admitted detail, never a cach
  assert.equal(sent[0].readAt,80);assert.equal(sent[0].row,row);
  assert.equal(ctx.window.__cor3SoyuzMarketCache,undefined);
 });
+
+test('a missing in-game route receipt uses one matched read-only proof, never a second route change',()=>{
+ const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.advance(16001);
+ assert.deepEqual(f.packets.map(p=>p.event.action),['set.endpoint','get.map']);
+ const check=f.packets.at(-1).requestId;
+ for(const [endpointProbe,id] of [[undefined,remote.serverId],['old',remote.serverId],[check,'other']]){
+   f.emit({type:'COR3_WS_MAP_DATA',endpointProbe,servers:[{id,isEndpoint:true}]});
+ }
+ assert.equal(f.packets.length,2);
+ f.emit({type:'COR3_WS_MAP_DATA',endpointProbe:check,servers:[{id:remote.serverId,isEndpoint:true}]});
+ assert.equal(f.packets.at(-1).event.action,'get.jobs');
+ f.marketObservers.at(-1).confirm(31);
+ f.advance(45000);
+ assert.deepEqual(r.map(x=>x.status),['ok']);
+ assert.equal(f.runtime.active(),0);
+});
+test('a silent endpoint expires and its anonymous late acknowledgement cannot advance another read',()=>{
+ const f=fixture(),r=[];f.runtime.market(remote,x=>r.push(x));f.advance(30001);
+ assert.equal(r[0].code,'ENDPOINT_UNCONFIRMED');assert.equal(r[0].status,'cancelled');
+ assert.equal(f.runtime.active(),0);assert.equal(f.listeners.size,0);
+ f.runtime.market(remote,x=>r.push(x));f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true});
+ assert.equal(f.packets.at(-1).event.action,'set.endpoint');
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:remote.serverId});
+ assert.equal(f.packets.at(-1).event.action,'get.jobs');
+});

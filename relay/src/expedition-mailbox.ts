@@ -51,6 +51,7 @@ type Work = { scope: Scope; epoch: number; message: Message; info: Info; wait: W
 type Settings = {
     autoSendMerc?: { autoClaim?: boolean };
     autoDrone?: { autoClaim?: boolean; paused?: boolean };
+    autoClaimOtherMailEnabled?: boolean;
     autoSellForExpeditionRewards?: boolean;
     expeditionRewardKeepRules?: unknown;
     expeditionRewardSaleTiers?: unknown;
@@ -103,6 +104,7 @@ const confirmedSourceLimit = 128;
 const settingsKeys = [
     'autoSendMerc',
     'autoDrone',
+    'autoClaimOtherMailEnabled',
     'autoSellForExpeditionRewards',
     'expeditionRewardKeepRules',
     'expeditionRewardSaleTiers',
@@ -120,9 +122,20 @@ const atts = (message: Message) => (Array.isArray(message?.attachments) ? messag
 const pendingItems = (message: Message) => atts(message).filter((item) => item && !item.claimedAt);
 const attachmentKeys = (items: Attachment[]) => JSON.stringify(items.map((item) => String(item.id)));
 const attachmentKey = (message: Message) => attachmentKeys(pendingItems(message));
+const bonusSources=new Set(['QUEST','QUEST_REWARD','DAILY_REWARD','EVENT_REWARD','ACHIEVEMENT','ACHIEVEMENT_REWARD','SYSTEM_REWARD','GIFT','REWARD']);
+function freeReward(value:Message|Attachment) {
+    const data=value as Record<string,unknown>;
+    return ['price','cost','fee','payment','payOnDelivery','cod','claimCost','amountDue','requiresPayment','requiresChoice','choices']
+        .every(k=>data[k]==null || data[k]===false || data[k]===0 || data[k]==='0');
+}
 function sourceOf(message: Message): Info | null {
     const items = atts(message),
         first = items[0];
+    if (first?.source && bonusSources.has(first.source) && freeReward(message) &&
+        items.every(a=>a?.source===first.source && a.sourceId===first.sourceId && freeReward(a)) &&
+        new Set(items.map(a=>String(a.id))).size===items.length) {
+        return { source:'OTHER_REWARD',sourceId:message.id };
+    }
     if (
         !first?.source ||
         !sourceTypes.has(first.source) ||
@@ -203,6 +216,7 @@ const busyStash = (settings: Settings, stash: Stash | undefined) =>
 const stagedStock = (stash: Stash) =>
     !!stash.sortingTable?.items?.length || stash.items.some((item) => item?.location === 'sorting_table');
 const canClaim = (info: Info, settings: Settings) =>
+    info.source === 'OTHER_REWARD' ? settings.autoClaimOtherMailEnabled === true :
     info.source === 'EXPEDITION'
         ? settings.autoSendMerc?.autoClaim !== false
         : settings.autoDrone?.autoClaim !== false && settings.autoDrone?.paused !== true;
@@ -291,10 +305,17 @@ function create({
         }
         return scopeForData;
     }
-    function wake(ms = 0) {
-        if (timer !== null || !current()) return;
+    let waitingForIdle = false;
+    function wake(ms = 0, idle = false) {
+        if (!current()) return;
+        if (timer !== null) {
+            if (!waitingForIdle || ms !== 0) return;
+            cancel(timer);
+        }
+        waitingForIdle = idle;
         timer = delay(() => {
             timer = null;
+            waitingForIdle = false;
             void pump();
         }, ms);
     }
@@ -321,6 +342,7 @@ function create({
     }
     function permits(info: Info) {
         const endpoint = owner();
+        if(info.source==='OTHER_REWARD')return !busy() && !endpoint;
         return !busy() && (!endpoint || endpoint === (info.source === 'EXPEDITION' ? 'auto-send' : 'auto-drone'));
     }
     function recentSortObservation(at: number, lifetime = sortProofLifetime) {
@@ -661,6 +683,7 @@ function create({
             return 'claimed';
         }
         if (
+            work.info.source==='OTHER_REWARD' ||
             settings.autoSellForExpeditionRewards !== true ||
             !canClaim(work.info, settings) ||
             !latest ||
@@ -773,7 +796,7 @@ function create({
             );
         });
         if (!available.length) {
-            if (entries.some((x) => !permits(x.info))) wake(5000);
+            if (entries.some((x) => !permits(x.info))) wake(5000,true);
             return;
         }
         if (checking) return;
@@ -793,6 +816,7 @@ function create({
             mail?.messages.some((m) => m.id === message.id && m.status === 'PENDING');
         const chosen = available.find(entry =>
             preferredSource.get(entry.info.source) === entry.info.sourceId && ready(entry)) ??
+            available.find(entry=>entry.info.source!=='OTHER_REWARD'&&ready(entry)) ??
             available.find(ready);
         if (!chosen?.info || !permits(chosen.info)) return;
         if (claimSortingHold(settings)) {
@@ -805,7 +829,7 @@ function create({
         if (blocked.get(work.message.id)?.reason === 'not-sent') claimRetries.add(work.message.id);
         active = work;
         try {
-            const needsWarehouse = settings.autoSellForExpeditionRewards === true && !freshStash(stash) &&
+            const needsWarehouse = work.info.source!=='OTHER_REWARD' && settings.autoSellForExpeditionRewards === true && !freshStash(stash) &&
                 !strictSortingHold(settings);
             if (needsWarehouse) await nextStash(work, () => send('COR3_REQUEST_STASH'));
             if (!valid(bound, epoch) || !permits(work.info)) return;
@@ -899,7 +923,7 @@ function create({
             (gameplay?.oldValue?.gameplayBlockReason === 'stash-sorting' || gameplay?.newValue?.gameplayBlockReason === 'stash-sorting');
         if (changes.stashSorting?.newValue === true && changes.stashSorting.oldValue !== true && sortingStash?.staged === false)
             sortingStash = null;
-        if (changedRules || changes.autoSellForExpeditionRewards || changes.stashSorting || mercClaimChanged || droneClaimChanged || sortingChanged)
+        if (changedRules || changes.autoClaimOtherMailEnabled || changes.autoSellForExpeditionRewards || changes.stashSorting || mercClaimChanged || droneClaimChanged || sortingChanged)
             rewardSettingsRevision++;
         if (changes.autoSellForExpeditionRewards?.newValue === true || changedRules ||
             (mercClaimChanged && merc?.newValue?.autoClaim !== false) ||

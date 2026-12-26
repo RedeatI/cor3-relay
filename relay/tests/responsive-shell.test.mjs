@@ -322,7 +322,7 @@ test('the cached shell keeps its launcher but drops old queue state and closes u
 
 test('Update status uses the shared action styling and keeps keyboard focus visible',()=>{
  const controls=readFileSync(new URL('../extension/inpage-controls.js',import.meta.url),'utf8');
- assert.match(controls,/<button id="state" data-i18n-key="c3.label.update-status">[^<]+<\/button>/);
+ assert.match(controls,/<button id="state" type="button" data-i18n-title-key="c3.label.update-status" data-i18n-aria-label-key="c3.label.update-status" data-i18n-key="c3.ops.status">[^<]+<\/button>/);
  assert.doesNotMatch(controls, /\.operation-actions\s+#state\s*\{/);
  assert.match(controls, /\.operation-actions\s+#state::before\s*\{/);
  assert.match(controls, /\.operation-actions\s+button:not\(:disabled\):hover\s*\{/);

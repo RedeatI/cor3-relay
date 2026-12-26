@@ -49,20 +49,20 @@ jobs:
       - name: Lint Relay tooling
         run: npm run relay:lint
 
-      - name: Test Chrome and Edge packages
+      - name: Test Chromium and Firefox packages
         run: npm run relay:test
 
       - name: Read Relay version
         id: relay
         run: node -p "'version=' + require('./relay/package.json').version" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Chrome and Edge packages
+      - name: Upload Chromium and Firefox packages
         uses: actions/upload-artifact@v4
         with:
-          name: COR3-Relay-${{ steps.relay.outputs.version }}-Chrome-Edge
+          name: COR3-Relay-${{ steps.relay.outputs.version }}-Chromium-Firefox
           path: |
-            build/relay/Chrome/extension/
-            build/relay/Chrome/SHA256.json
-            build/relay/Edge/extension/
-            build/relay/Edge/SHA256.json
+            build/relay/Chromium/extension/
+            build/relay/Chromium/SHA256.json
+            build/relay/Firefox/extension/
+            build/relay/Firefox/SHA256.json
           if-no-files-found: error

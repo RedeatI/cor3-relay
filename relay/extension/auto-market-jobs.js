@@ -11,8 +11,9 @@
  const settled=batch=>isolated(batch)||!batch||['complete','cancelled'].includes(batch.phase)||
   (batch.phase==='blocked'&&batch.noDispatch===true&&Number.isFinite(batch.finishedAt))||
   (batch.phase==='unconfirmed'&&batch.recoveryStopped===true);
+ const sameRetries=(a,b)=>(a?.retriedIds?.length||0)===(b?.retriedIds?.length||0)&&(!a.retriedIds?.length||a.retriedIds.every((id,i)=>id===b.retriedIds[i]));
  const sameCoverage=(a,b)=>a?.reset===b.reset&&a?.at===b.at&&Array.isArray(a.ids)&&
-  a.ids.length===b.ids.length&&a.ids.every((id,index)=>id===b.ids[index])&&
+  sameRetries(a,b)&&a.ids.length===b.ids.length&&a.ids.every((id,index)=>id===b.ids[index])&&
   (a.readyIds?.length||0)===(b.readyIds?.length||0)&&(!a.readyIds?.length||a.readyIds.every((id,i)=>id===b.readyIds[i]));
  function freshPools(data,scope,now){
   const pools={};
@@ -23,20 +24,34 @@
    if(after===null)continue;
    const reset=String(md.nextJobsResetAt||''),deadline=Date.parse(reset);
    if(Number.isFinite(deadline)&&deadline<=now)continue;
-   const ids=[],readyIds=[];
+   const ids=[],readyIds=[],retryIds=[];
+   const deferred=new Map();
+   if(Array.isArray(data.autoJobsCooldownsV1)){
+    for(const item of data.autoJobsCooldownsV1){
+     if(item?.market===key&&item.reset===reset&&typeof item.taken==='boolean'&&Number.isFinite(item.until)&&
+        item.until>0&&item.until<deadline)deferred.set(item.id,item);
+    }
+   }
    for(const {job,status} of root.Cor3JobBatchFactory.marketJobRows(md,now,m.id).current){
     if(held.has(job.id)&&status!=='ready')continue;
-    ids.push(job.id);
+    const delay=deferred.get(job.id);
     if(status==='ready')readyIds.push(job.id);
+    else if(delay){
+     // History can be evicted before the cooldown expires. A stale offer is never a new job.
+     if(proof.complete!==true||delay.until>after||delay.until>now||delay.taken!==(status==='taken'))continue;
+     retryIds.push(job.id);
+    }
+    ids.push(job.id);
    }
-   pools[key]={reset,ids:ids.sort(),readyIds:readyIds.sort(),after};
+   pools[key]={reset,ids:ids.sort(),readyIds:readyIds.sort(),retryIds:retryIds.sort(),after};
   }
   return pools;
  }
  function changed(previous,pool){
   if(!previous||previous.reset!==pool.reset)return true;
   const seen=new Set(previous.ids||[]),claimed=new Set(previous.readyIds||[]);
-  return pool.ids.some(id=>!seen.has(id))||pool.readyIds?.some(id=>!claimed.has(id))===true;
+  const retried=new Set(previous.retriedIds||[]);
+  return pool.retryIds?.some(id=>!retried.has(id))||pool.ids.some(id=>!seen.has(id))||pool.readyIds?.some(id=>!claimed.has(id))===true;
  }
  function create({scope,check,read,claim,begin,batch,queue,allowed,busy=()=>false,log=()=>{},now=()=>Date.now(),setTimer=setTimeout,clearTimer=clearTimeout}={}){
   let enabled=false,timer=null,timerAt=null,flight=null,deferredAt=null,generation=0,state=null,pendingCoverage=null,readRetry=null;
@@ -106,7 +121,9 @@
    const all=freshPools(data,s,now()),seen=data[seenKey]||{},pools=Object.fromEntries(Object.entries(all).filter(([k,p])=>p.after>=afterFailedRead&&changed(seen[k],p)));
    const markets=Object.keys(pools);if(!markets.length){update(s,'idle');return;}
    const after=Math.min(...Object.values(pools).map(p=>p.after));
-   const attempted=new Set([...(data.autoJobsCompletedResults||[]),...(data.autoJobsTracker||[])].filter(x=>terminal.has(x.status)).map(x=>x.jobId));
+   const outcomes=[...(data.autoJobsCompletedResults||[]),...(data.autoJobsTracker||[])].filter(x=>terminal.has(x.status));
+   const attempted=new Set(outcomes.map(x=>x.jobId));
+   const protectedIds=new Set(outcomes.filter(x=>x.status!=='skipped').map(x=>x.jobId));
    if(quarantine){
     const withheld=new Set(latest.dispatchedIds);
     // A later verified delivery is distinct from taking the job. Never retry a previous delivery.
@@ -114,7 +131,7 @@
      const claims=new Set(latest.claimOnlyIds);
      for(const pool of Object.values(pools))for(const id of pool.readyIds)if(!claims.has(id))withheld.delete(id);
     }
-    for(const id of withheld)attempted.add(id);
+    for(const id of withheld){attempted.add(id);protectedIds.add(id);}
    }
    // A changed market does not invalidate earlier admissions of sibling offers.
    // Claim-only transitions are a separate, one-way action in the same reset.
@@ -124,14 +141,22 @@
     const covered=new Set(prior?.ids||[]),claimed=new Set(prior?.readyIds||[]);
     const freshIds=new Set(p.ids.filter(id=>!covered.has(id)));
     const freshClaims=new Set(p.readyIds.filter(id=>!claimed.has(id)));
-    requests.set(k,{freshIds,freshClaims});
-    return [k,{reset:p.reset,ids:[...new Set([...covered,...p.ids])],readyIds:[...new Set([...claimed,...p.readyIds])],at:now()}];
+    const retried=new Set(prior?.retriedIds||[]);
+    const retryIds=new Set(p.retryIds.filter(id=>!retried.has(id)));
+    requests.set(k,{freshIds,freshClaims,retryIds});
+    for(const id of retryIds)retried.add(id);
+    return [k,{reset:p.reset,...(retried.size?{retriedIds:[...retried]}:{}),ids:[...new Set([...covered,...p.ids])],readyIds:[...new Set([...claimed,...p.readyIds])],at:now()}];
    }));
    const selected=root.Cor3JobBatchFactory.collect(data,data.autoFinishAllJobTypes,after,now(),s.documentId).jobs.filter(j=>{
     const request=requests.get(j.marketKey);
-    return request&&!attempted.has(j.jobId)&&(j.canComplete?request.freshClaims:request.freshIds).has(j.jobId);
+    if(!request||protectedIds.has(j.jobId))return false;
+    if(j.canComplete)return request.freshClaims.has(j.jobId);
+    if(request.retryIds.has(j.jobId))return true;
+    return !attempted.has(j.jobId)&&request.freshIds.has(j.jobId);
    });
    const jobIds=selected.map(j=>j.jobId),claimOnlyIds=selected.filter(j=>j.canComplete).map(j=>j.jobId);
+   const admissions=selected.map(j=>({id:j.jobId,market:j.marketKey,reset:pools[j.marketKey].reset,
+    taken:j.alreadyTaken,after:pools[j.marketKey].after,retry:requests.get(j.marketKey).retryIds.has(j.jobId)}));
    const previous=Object.fromEntries(markets.map(k=>[k,seen[k]||null]));
    // Claim before admission. A lost start acknowledgement must not replay the same pool after reload.
    await valid();await claim(patch,s);
@@ -147,7 +172,7 @@
    if(verified[flag]===false){await claim(previous,s);await valid();update(s,'off');return;}
    if(!jobIds.length){update(s,'empty',{markets});return;}
    update(s,'admitting',{markets,count:jobIds.length});
-   try{const result=await begin(s,{markets,after,jobIds,claimOnlyIds});await valid();update(s,'submitted',{markets,count:jobIds.length,batchId:result.id});}
+   try{const result=await begin(s,{markets,after,jobIds,claimOnlyIds,admissions});await valid();update(s,'submitted',{markets,count:jobIds.length,batchId:result.id});}
    catch(e){
     // Only explicit pre-admission refusals are retryable. Unknown outcomes keep the claim.
     const code=e.code||e.message;

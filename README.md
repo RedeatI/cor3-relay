@@ -2,16 +2,21 @@
 
 [Download the latest release](https://github.com/RedeatI/cor3-relay/releases/latest) · [Release notes](https://github.com/RedeatI/cor3-relay/releases) · [简体中文](README.zh-CN.md)
 
-COR3 Relay is a Chrome and Edge extension for [COR3](https://cor3.gg). It can pick up jobs when a market refreshes, send expeditions within your budget, solve puzzles, collect rewards and switch loadouts. Each game account keeps its own settings.
+COR3 Relay runs market jobs, sends expeditions, collects rewards and manages loadouts in [COR3](https://cor3.gg). Chrome, Edge and Firefox share the same C3 panel, toolbar and seven game languages. Each account keeps its own settings.
 
 ## Install
 
-1. Under **Assets** on the [latest release](https://github.com/RedeatI/cor3-relay/releases/latest), download the ZIP with **Chrome** or **Edge** in its name. Extract it somewhere you plan to keep it.
-2. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select the extracted `extension` folder. You should see `manifest.json` directly inside it.
-4. Open the game or refresh the game tab if it's already open. Look for **C3** in the bottom left.
+### Chrome and Edge
 
-**Updating an existing copy?** Finish any active batch or timed puzzle first. Copy the new files into the same `extension` folder, click **Reload** on the extensions page, then refresh the game tab. Keeping the folder in place preserves the connection to your settings. Uninstalling can erase them.
+1. Download **Chrome-Edge** from the [latest release](https://github.com/RedeatI/cor3-relay/releases/latest) and extract it to a permanent folder.
+2. Open `chrome://extensions` or `edge://extensions` and enable **Developer mode**.
+3. Choose **Load unpacked** and select the `extension` folder containing `manifest.json`. Open or refresh the game, then look for **C3** at the bottom left.
+
+**Updating?** Let any active job or puzzle finish. Replace the files in your original `extension` folder, click **Reload** on the extensions page and refresh the game. Keeping the folder and extension ID preserves settings.
+
+### Firefox desktop
+
+Download the **Firefox** ZIP. In Firefox 140 or newer, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select the ZIP. Grant access to the game site if prompted, then open or refresh the game. This build is unsigned. [Temporary installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) lasts until the next Firefox restart.
 
 ### Changed your nickname?
 
@@ -44,6 +49,12 @@ Try **Renown sprint** for frequent mercenary runs. Set a balance floor for credi
 
 Drones have their own switch. Try **Endurance cycling** to conserve battery, then set your repair and reward preferences. After saving, check the game's active expeditions to see who has left.
 
+Try **Best value** to compare the cost of a successful trip across CORE and USOL. The estimate includes partial successes and gives shorter trips a modest advantage. **Choose insurance per trip** weighs the premium against the credits at risk. You can use this switch with any goal.
+
+## Find a loadout
+
+Open **C3 → Operations → Loadout → Recommended kits & shopping**. Pick a kit and a target. Compare your best owned option with the [five reference kits](relay/LOADOUT.md), preview the changes and choose **Apply suggestion**. For a missing part, check stock and price, open its listing and confirm the purchase in the game. The kit updates when the item reaches your inventory.
+
 ## Common questions
 
 **Why are there jobs in the market but nothing running?**
@@ -52,7 +63,11 @@ An available job is an offer. Once work starts, it appears under **In progress**
 
 **Should I start again if a result is unconfirmed?**
 
-Check **Recent events** and the job in the game first. Starting again while a reply is pending can repeat an action. C3 groups consecutive identical events. Hover over the count to see the timestamps.
+Give Relay time to check the result. It can retry a read and reconcile a delayed reply while other eligible jobs continue. Open **C3 → Status** for recent events and seven days of totals. The toolbar also lets you export the summary or move your preferences to another browser.
+
+**Did the game refresh while the sidebar was open?**
+
+Click **Reconnect panel** to read the new page. This reloads the panel only. Relay checks the account again and leaves previous actions alone.
 
 **How do I change the language?**
 

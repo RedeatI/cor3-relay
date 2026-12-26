@@ -40,6 +40,22 @@
   return solverStatusKeys.has(key)?sanitizeSolverStatus(value):value;
  }
  const marketKeys=['marketData','darkMarketData','soyuzMarketData','usolMarketData'];
+ const marketNames=['home','dark','soyuz','usol'];
+ const untouched=row=>row&&(row.status==='pending'||row.status==='not-started')&&row.executionStartedAt==null&&
+  !row.alreadyTaken&&!row.takeConfirmed&&!row.canComplete;
+ // The next batch replaces the tracker. Keep the minimal receipt evidence
+ // independently so that a late list cannot reopen an already-started job.
+ function holdEvidence(previous,held,ids,tracker,at){
+  const keep=new Set(held),pending=new Map((Array.isArray(previous)?previous:[]).filter(x=>keep.has(x?.id)).map(x=>[x.id,x]));
+  const byId=new Map((Array.isArray(tracker)?tracker:[]).map(row=>[row?.jobId,row]));
+  for(const id of ids){
+   const row=byId.get(id),prior=pending.get(id);
+   pending.set(id,{id,at,market:marketNames.includes(row?.marketKey)?row.marketKey:prior?.market||null,
+    started:prior?.started===true||!untouched(row),
+    ...(prior?.claimPending||row?.receiptPending==='complete'?{claimPending:true}:{})});
+  }
+  return [...pending.values()].slice(-1000);
+ }
  const summarySources=Object.fromEntries(marketKeys.map(k=>[k+'SummaryV1',k]));
  function marketReputation(value){
   if(!value||typeof value!=='object'||Array.isArray(value))return null;
@@ -143,7 +159,16 @@
    return {accountId:expected.accountId,...(child?{child:true}:{})};
   }
   const b=expected;
-  const prefix='center:'+b.accountId+':';
+  const prefix='center:'+b.accountId+':',evidenceKey=prefix+'autoJobsReceiptHoldsV1';
+  const activityKey=prefix+'activityHistoryV1';
+  async function activity(change){
+   const prior=(await raw.get(activityKey))[activityKey];
+   if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+   const history=prefix+'autoJobsCompletedResults';
+   const initial=prior===undefined?(await raw.get(history))[history]:undefined;
+   if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+   return root.Cor3ActivityHistory.update(prior,initial,change);
+  }
   const execute=()=>binding.guard(b.tabId,async()=>{await verifyChild();
    if(op==='get'){
     const keys=value===null||value===undefined?null:typeof value==='string'?[value]:Array.isArray(value)?value:Object.keys(value);
@@ -286,66 +311,96 @@
     const historyKey=prefix+'autoJobsCompletedResults',trackerKey=prefix+'autoJobsTracker';
     const state=await raw.get([proofKey,heldKey,observedKey,dispatchKey,runningKey]);
     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
-    const market=value.market,marketName=['home','dark','soyuz','usol'][marketKeys.indexOf(value.key)];
+    const market=value.market,marketName=marketNames[marketKeys.indexOf(value.key)];
+    const owner=root.Cor3JobBatchFactory?.markets?.[marketName]?.id||market.market?.id;
+    if(market.market?.id&&owner!==market.market.id)return {saved:false};
     const previous=state[proofKey]?.[marketName];
     if(previous?.documentId===b.documentId&&previous.jobsReadId>=value.jobsReadId)return {saved:false};
     const at=value.jobsReadId,now=Date.now();
     if(at>now+1000||now-at>45000)return {saved:false};
-    const proof={status:'ok',at,documentId:b.documentId,jobsReadId:at};
+    const proof={status:'ok',at,documentId:b.documentId,jobsReadId:at,complete:value.hasRecentJobs===true};
     const patch={
      [key]:market,[key+'UpdatedAt']:at,[key+'SummaryV1']:summarize(market),
      [proofKey]:{...state[proofKey],[marketName]:proof}
     };
     if(marketName!=='home')patch[prefix+value.key.replace(/Data$/,'Available')]=true;
     const held=state[heldKey],reset=Date.parse(market.nextJobsResetAt),heldAt=state[observedKey];
+    if(held?.length&&(state[dispatchKey]||state[runningKey]===true))proof.holdsDeferred=true;
     let reopened=0;
     // A complete later list can prove the job remained available. A conflicting
     // recent job, pending dispatch, or recorded result keeps its protection.
     if(value.hasRecentJobs===true&&reset>now&&Array.isArray(held)&&held.length&&
-       !state[dispatchKey]&&state[runningKey]!==true&&(!Number.isFinite(heldAt)||at-heldAt>=interruptedJobHoldMs)){
-     const related=await raw.get([seenKey,historyKey,trackerKey]);
+       !state[dispatchKey]&&state[runningKey]!==true){
+     const related=await raw.get([seenKey,historyKey,trackerKey,evidenceKey]);
      if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
-     const blocked=new Set(market.recentJobs.map(row=>row?.id));
-     for(const key of [historyKey,trackerKey]){
-      for(const row of Array.isArray(related[key])?related[key]:[]){
-       if(['done','failed','skipped','bugged'].includes(row?.status))blocked.add(row.jobId);
+     const evidence=new Map((Array.isArray(related[evidenceKey])?related[evidenceKey]:[]).map(x=>[x?.id,x]));
+     const candidates=new Set(held.filter(id=>{
+      const item=evidence.get(id),since=item?.at??heldAt;
+      return (!item?.market||item.market===marketName)&&(!Number.isFinite(since)||at-since>=interruptedJobHoldMs);
+     }));
+     const tracker=Array.isArray(related[trackerKey])?related[trackerKey]:[];
+     const history=new Map((Array.isArray(related[historyKey])?related[historyKey]:[]).map(row=>[row?.jobId,row]));
+     const tracked=new Map(tracker.map(row=>[row?.jobId,row]));
+     const conflicts=new Set(),blocked=new Set(),terminal=new Map();
+     const wrongMarket=row=>row?.marketKey&&row.marketKey!==marketName||row?.marketId&&row.marketId!==owner;
+     for(const row of market.recentJobs){
+      if(!candidates.has(row?.id))continue;
+      blocked.add(row.id);
+      const result=row.status==='COMPLETED'?'done':row.status==='FAILED'?'failed':null;
+      if(wrongMarket(row)||!result||(terminal.has(row.id)&&terminal.get(row.id)!==result))conflicts.add(row.id);
+      else terminal.set(row.id,result);
+     }
+     for(const row of market.jobs){
+      if(!candidates.has(row?.id))continue;
+      if(wrongMarket(row))conflicts.add(row.id);
+      if(row.isCompleted||row.isExpired||(row.status!=null&&row.status!=='OPEN'&&row.status!=='AVAILABLE'))blocked.add(row.id);
+      if(terminal.has(row.id)){
+       const expected=terminal.get(row.id)==='done'?'COMPLETED':'FAILED';
+       if(row.status!==expected&&!(row.status==null&&row.isCompleted===true&&expected==='COMPLETED'))conflicts.add(row.id);
       }
      }
-     const remove=new Set(held);
+     for(const id of candidates){
+      const row=tracked.get(id),previous=history.get(id);
+      if(wrongMarket(row)||wrongMarket(previous))conflicts.add(id);
+      // The receipt log is bounded. Missing evidence after a tracker replacement
+      // cannot prove a timed interruption left this offer untouched.
+      if(row&&!untouched(row)||evidence.get(id)?.started||previous||
+         Number.isFinite(heldAt)&&!row&&evidence.get(id)?.started!==false)blocked.add(id);
+      for(const prior of [row,previous]){
+       if((prior?.status==='done'||prior?.status==='failed')&&terminal.get(id)!==prior.status)conflicts.add(id);
+      }
+     }
      const open=new Set(market.jobs.filter(row=>{
-      if(!row||!remove.has(row.id)||blocked.has(row.id)||row.isCompleted||row.isExpired||(row.marketId&&row.marketId!==market.market?.id)||
-         (row.status!=null&&row.status!=='OPEN'&&row.status!=='AVAILABLE'))return false;
+      if(!row||!candidates.has(row.id)||blocked.has(row.id)||conflicts.has(row.id))return false;
       const deadline=new Date(row.expiresAt||row.deadline).getTime();
       return !Number.isFinite(deadline)||deadline>now;
      }).map(row=>row.id));
-     // The latest market snapshot can also settle a stale, interrupted
-     // tracker. Preserve the original batch timestamp and never infer a
-     // result from an absent row or turn a TAKEN job into an offer.
-     const tracker=related[trackerKey];
-     if(Array.isArray(tracker)){
-      const terminal=new Map(),conflicts=new Set();
-      for(const row of market.recentJobs){
-       if(!remove.has(row?.id))continue;
-       if(row.marketId&&row.marketId!==market.market?.id){conflicts.add(row.id);continue;}
-       const result=row.status==='COMPLETED'?'done':row.status==='FAILED'?'failed':null;
-       if(!result||(terminal.has(row.id)&&terminal.get(row.id)!==result))conflicts.add(row.id);
-       else terminal.set(row.id,result);
-      }
-      const settled=new Set();
-      const updated=tracker.map(row=>{
-       if(!row||!['pending','running','not-started'].includes(row.status)||
-          (row.marketKey&&row.marketKey!==marketName)||conflicts.has(row.jobId))return row;
-       if(terminal.has(row.jobId)){
-        settled.add(row.jobId);
-        return {...row,status:terminal.get(row.jobId),error:null};
-       }
-       if(open.has(row.jobId)&&row.status==='pending'&&row.executionStartedAt==null&&!row.alreadyTaken&&!row.takeConfirmed&&!row.canComplete)
-        return {...row,status:'not-started'};
-       return row;
-      });
-      if(updated.some((row,i)=>row!==tracker[i]))patch[trackerKey]=updated;
-      if(settled.size)patch[heldKey]=held.filter(id=>!settled.has(id));
+     // A second batch can have replaced the tracker while this receipt was in flight.
+     // Only explicit terminal results may retire an older, already-started hold.
+     const settled=new Set();
+     for(const [id,status] of terminal){
+      if(conflicts.has(id))continue;
+      const row=tracked.get(id);
+      if(!row&&!evidence.has(id))continue;
+      settled.add(id);
+      if(history.get(id)?.status!==status)history.set(id,{jobId:id,marketKey:marketName,status,
+       name:row?.name||row?.type||'',type:row?.type||row?.name||'',serverName:row?.serverName||'',error:null,completedAt:at});
      }
+     const updated=tracker.map(row=>{
+      if(!row||!['pending','running','not-started','unconfirmed'].includes(row.status))return row;
+      if(settled.has(row.jobId))return {...row,status:terminal.get(row.jobId),receiptPending:null,error:null,completedAt:at};
+      if(open.has(row.jobId)&&row.status==='pending')return {...row,status:'not-started'};
+      return row;
+     });
+     if(updated.some((row,i)=>row!==tracker[i])){
+      patch[trackerKey]=updated;
+      patch[prefix+'autoJobsTrackerUpdatedAt']=now;
+     }
+     if(settled.size){
+      patch[heldKey]=held.filter(id=>!settled.has(id));
+      patch[historyKey]=[...history.values()];
+     }
+     if(evidence.size&&(open.size||settled.size))patch[evidenceKey]=[...evidence.values()].filter(x=>x&&!open.has(x.id)&&!settled.has(x.id));
      if(open.size){
       const coverage=related[seenKey],entry=coverage?.[marketName];
       reopened=open.size;
@@ -364,23 +419,52 @@
     const runningKey=prefix+'autoJobsRunning', documentKey=prefix+'autoJobsRunDocumentId';
     const dispatchKey=prefix+'autoJobsDispatch', trackerKey=prefix+'autoJobsTracker';
     const historyKey=prefix+'autoJobsCompletedResults', heldKey=prefix+'autoJobsUnconfirmedIds';
-    const keys=action==='reconcile'?[runningKey,documentKey,dispatchKey,heldKey,prefix+'autoJobsUnconfirmedAt']:
+    const cooldownKey=prefix+'autoJobsCooldownsV1';
+    const keys=action==='reconcile'?[runningKey,documentKey,dispatchKey,heldKey,prefix+'autoJobsUnconfirmedAt',evidenceKey]:
       action==='prune'?[dispatchKey,historyKey,trackerKey]:
-      action==='results'?[dispatchKey,historyKey,heldKey]:action==='finish'?[dispatchKey,heldKey,trackerKey]:[dispatchKey,heldKey];
+      action==='results'?[dispatchKey,historyKey,heldKey,evidenceKey]:action==='finish'?[dispatchKey,heldKey,trackerKey,evidenceKey,cooldownKey,...marketKeys.map(k=>prefix+k+'SummaryV1')]:[dispatchKey,heldKey,evidenceKey,cooldownKey];
     const state=await raw.get(keys);
     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
     const dispatch=state[dispatchKey];
+    // Completed, explicitly deferred rows can precede a different job that
+    // was interrupted. Preserve the same retry limits across a page replacement.
+    function rememberDeferrals(patch,admitted,protect){
+     const now=Date.now(),previous=Array.isArray(state[cooldownKey])?state[cooldownKey]:[];
+     const deadlines=new Map(previous.filter(row=>row?.id&&Date.parse(row.reset)>now).map(row=>[row.id,row]));
+     const prior=new Set(deadlines.keys()),completed=new Set(dispatch.completedIds||[]);
+     const held=new Set(Array.isArray(state[heldKey])?state[heldKey]:[]);
+     for(const id of admitted)deadlines.delete(id);
+     for(const row of Array.isArray(state[trackerKey])?state[trackerKey]:[]){
+      if(row?.status!=='skipped'||!admitted.has(row.jobId)||prior.has(row.jobId)||row.canComplete||
+         completed.has(row.jobId)||held.has(row.jobId)||protect.has(row.jobId))continue;
+      const index=['home','dark','soyuz','usol'].indexOf(row.marketKey);
+      if(index<0)continue;
+      const reset=state[prefix+marketKeys[index]+'SummaryV1']?.nextJobsResetAt;
+      const taken=row.alreadyTaken===true||row.takeConfirmed===true;
+      const end=row.lockExpiresAt||row.maintenanceEndsAt,until=typeof end==='string'?Date.parse(end):NaN;
+      // Locked challenges follow acceptance. Only pre-acceptance maintenance
+      // may make an open offer eligible, and only in its original market cycle.
+      if((row.lockExpiresAt&&!taken)||!(until>0&&until<Date.parse(reset)&&Date.parse(reset)>now))continue;
+      deadlines.set(row.jobId,{id:row.jobId,market:row.marketKey,reset,taken,until});
+     }
+     if(previous.length||deadlines.size)patch[cooldownKey]=[...deadlines.values()].slice(-1000);
+    }
     if(action==='reconcile'){
      // A reload can discard the delayed read while the recovery hold is in effect.
-     // Re-arm only for the explicit unstarted tail still awaiting a market receipt.
+     // A document reload can lose the timer even when only the last active
+     // job was interrupted. Re-arm once until its market has had a full read.
      const heldAt=state[prefix+'autoJobsUnconfirmedAt'];
      if(!dispatch&&state[runningKey]!==true&&Number.isFinite(heldAt)&&
         Array.isArray(state[heldKey])&&state[heldKey].length){
-      const rows=(await raw.get([trackerKey]))[trackerKey];
+      const proofKey=prefix+'marketReadProofs',related=await raw.get([trackerKey,proofKey]);
       if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
-      const held=new Set(state[heldKey]);
-      if(Array.isArray(rows)&&rows.some(row=>held.has(row?.jobId)&&
-         (row.status==='not-started'||(row.status==='pending'&&row.executionStartedAt==null&&!row.alreadyTaken&&!row.takeConfirmed&&!row.canComplete))))
+      const held=new Set(state[heldKey]),rows=related[trackerKey],proofs=related[proofKey]||{};
+      const pending=(Array.isArray(state[evidenceKey])?state[evidenceKey]:[]).filter(x=>held.has(x?.id));
+      const waiting=pending.some(x=>{
+       const reads=x.market?[proofs[x.market]]:Object.values(proofs);
+       return !reads.some(p=>p?.documentId===b.documentId&&p.complete===true&&p.holdsDeferred!==true&&p.status==='ok'&&Number.isFinite(p.at)&&Number.isFinite(x.at)&&p.at>=x.at+interruptedJobHoldMs);
+      });
+      if(waiting||(!pending.length&&Array.isArray(rows)&&rows.some(row=>held.has(row?.jobId)&&(untouched(row)||row.status==='running'))))
        return {cleared:false,recheckAt:Math.max(Date.now()+5000,heldAt+interruptedJobHoldMs)};
      }
      if((dispatch?.documentId===b.documentId&&value?.inactive!==true)||
@@ -391,11 +475,18 @@
      if(Array.isArray(dispatch?.jobIds)){
       const succeeded=new Set(Array.isArray(dispatch.completedIds)?dispatch.completedIds:[]);
       const held=Array.isArray(state[heldKey])?state[heldKey]:[];
+      Object.assign(state,await raw.get([trackerKey,cooldownKey,...marketKeys.map(k=>prefix+k+'SummaryV1')]));
+      const tracker=state[trackerKey];
+      if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+      if(Array.isArray(tracker))for(const row of tracker)
+       if(['done','failed','skipped','bugged'].includes(row?.status))succeeded.add(row.jobId);
       const unresolved=dispatch.jobIds.filter(id=>!succeeded.has(id));
+      rememberDeferrals(patch,new Set(dispatch.jobIds),new Set(unresolved));
       patch[heldKey]=[...new Set([...held,...unresolved])];
       if(unresolved.length){
        const interruptedAt=Date.now();
        patch[prefix+'autoJobsUnconfirmedAt']=interruptedAt;
+       patch[evidenceKey]=holdEvidence(state[evidenceKey],held,unresolved,tracker,interruptedAt);
        recheckAt=interruptedAt+interruptedJobHoldMs;
       }
      }
@@ -418,6 +509,30 @@
     const ticket=value?.ticket;
     if(typeof ticket!=='string'||!/^\d{1,16}$/.test(ticket))throw Error('CENTER_STORE_KEYS');
     const matches=dispatch?.documentId===b.documentId&&dispatch.ticket===ticket;
+    if(action==='reserveResourceSearch'){
+     const {jobId,marketKey,serverId}=value;
+     const no={reserved:false},ix=marketNames.indexOf(marketKey);
+     if(!matches||ix<0||!jobId||!serverId||!dispatch.jobIds?.includes(jobId)||dispatch.completedIds?.includes(jobId))return no;
+     const key=prefix+'jobResourceSearchesV1',marketDataKey=prefix+marketKeys[ix],enabled=prefix+'autoJobServerRecoveryEnabled';
+     const current=await raw.get([enabled,marketDataKey,key,prefix+'marketReadProofs']);
+     const proof=current[prefix+'marketReadProofs']?.[marketKey],market=current[marketDataKey];
+     const now=Date.now(),reset=Date.parse(market?.nextJobsResetAt);
+     const owner=root.Cor3JobBatchFactory?.markets?.[marketKey]?.id||market?.market?.id;
+     if(current[enabled]!==true||!market||proof?.documentId!==b.documentId||proof.status!=='ok'||
+        !proof.complete||!Number.isSafeInteger(proof.jobsReadId)||proof.jobsReadId!==market.relayJobsReadId||
+        !(reset>now)||!Array.isArray(market.jobs)||!Array.isArray(market.recentJobs)||
+        market.market?.id&&market.market.id!==owner)return no;
+     const rows=[...market.jobs,...market.recentJobs].filter(row=>row?.id===jobId);
+     if(!rows.length||!rows.some(row=>(row.server?.id||row.serverId||row.conditions?.serverConfigId)===serverId)||
+       rows.some(row=>row.isCompleted||row.isExpired||row.canComplete||row.marketKey&&row.marketKey!==marketKey||
+         row.marketId&&row.marketId!==owner||row.status!=null&&!['OPEN','AVAILABLE','TAKEN','IN_PROGRESS'].includes(row.status)||
+         (row.server?.id||row.serverId||row.conditions?.serverConfigId||serverId)!==serverId))return no;
+     // Persist before sending. A reload or uncertain reply cannot spend SEARCH twice.
+     const recent=Array.isArray(current[key])?current[key].filter(x=>x?.reset>now):[];
+     if(recent.length>=2000||recent.some(x=>x.jobId===jobId&&x.marketKey===marketKey)||!binding.isCurrent(b))return no;
+     await raw.set({[key]:[...recent,{jobId,marketKey,reset}]});
+     return {reserved:binding.isCurrent(b)};
+    }
     if(action==='reserve'){
      const jobIds=value.jobIds;
      if(!Array.isArray(jobIds)||!jobIds.length||jobIds.length>1000||
@@ -425,15 +540,34 @@
      if(dispatch)return {reserved:false};
      const held=new Set(Array.isArray(state[heldKey])?state[heldKey]:[]);
      const claimOnly=new Set(Array.isArray(value.claimOnlyIds)?value.claimOnlyIds:[]);
-     const admitted=[...new Set(jobIds)].filter(id=>!held.has(id)||claimOnly.has(id));
-     if(admitted.length)await raw.set({[dispatchKey]:{documentId:b.documentId,ticket,jobIds:admitted,completedIds:[]},[trackerKey]:[]});
+     const taken=new Set(Array.isArray(value.takenIds)?value.takenIds:[]);
+     const now=Date.now(),delays=new Map((Array.isArray(state[cooldownKey])?state[cooldownKey]:[])
+      .filter(row=>row?.id&&Date.parse(row.reset)>now).map(row=>[row.id,row]));
+     const inDoubt=new Set((Array.isArray(state[evidenceKey])?state[evidenceKey]:[]).filter(x=>x?.claimPending).map(x=>x.id));
+     const admitted=[...new Set(jobIds)].filter(id=>{
+      if(held.has(id)&&(!claimOnly.has(id)||inDoubt.has(id)))return false;
+      const delay=delays.get(id);
+      if(!delay||claimOnly.has(id))return true;
+      // A stale toolbar selection cannot spend another deposit on a taken job.
+      return Number.isFinite(delay.until)&&now>=delay.until&&delay.taken===taken.has(id);
+     });
+     if(admitted.length){
+      const patch={[dispatchKey]:{documentId:b.documentId,ticket,jobIds:admitted,completedIds:[]},[trackerKey]:[]};
+      // Seed old results once, before the first incremental save in a newly loaded browser.
+      if(root.Cor3ActivityHistory)patch[activityKey]=await activity({kind:'initialize'});
+      await raw.set(patch);
+     }
      return {reserved:true,jobIds:admitted};
     }
     if(action==='finish'){
      if(dispatch&&!matches)return {finished:false};
      const patch={[dispatchKey]:null,[runningKey]:false,[documentKey]:null};
      const admitted=new Set(matches&&Array.isArray(dispatch.jobIds)?dispatch.jobIds:[]);
-     const protect=new Set(admitted.has(value.unknownId)?[value.unknownId]:[]);
+     const protect=new Set(admitted.has(value.unknownId)&&!dispatch.completedIds?.includes(value.unknownId)?[value.unknownId]:[]);
+     if(matches&&Array.isArray(state[trackerKey])){
+      for(const row of state[trackerKey])if(row?.status==='unconfirmed'&&admitted.has(row.jobId)&&
+       !dispatch.completedIds?.includes(row.jobId))protect.add(row.jobId);
+     }
      // Coverage was claimed for the whole pool. Only a fresh complete market
      // observation may reopen the untouched tail after an automatic stop.
      if(matches&&value.recoverPending===true&&Array.isArray(state[trackerKey])){
@@ -445,13 +579,27 @@
        return {...row,status:'not-started'};
       });
      }
+     if(matches)rememberDeferrals(patch,admitted,protect);
      let recheckAt;
      if(protect.size){
       const held=Array.isArray(state[heldKey])?state[heldKey]:[];
       patch[heldKey]=[...new Set([...held,...protect])];
       const at=Date.now();
       patch[prefix+'autoJobsUnconfirmedAt']=at;
+      patch[evidenceKey]=holdEvidence(state[evidenceKey],held,protect,patch[trackerKey]||state[trackerKey],at);
       if(value.recoverPending===true)recheckAt=at+interruptedJobHoldMs;
+     }
+     if(matches&&!recheckAt&&state[heldKey]?.length){
+      const proofKey=prefix+'marketReadProofs';
+      const proofs=(await raw.get(proofKey))[proofKey];
+      if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+      if(Object.values(proofs||{}).some(p=>p?.holdsDeferred&&p.documentId===b.documentId))recheckAt=Date.now()+5000;
+     }
+     if(matches&&root.Cor3ActivityHistory){
+      const unknown=new Set(protect.has(value.unknownId)?[value.unknownId]:[]);
+      if(Array.isArray(state[trackerKey]))for(const row of state[trackerKey])
+       if(row?.status==='unconfirmed'&&protect.has(row.jobId))unknown.add(row.jobId);
+      patch[activityKey]=await activity({tracker:state[trackerKey],admitted,unknown});
      }
      await raw.set(patch);
      return {finished:true,recheckAt};
@@ -472,15 +620,32 @@
      if(changed){
       const patch={[historyKey]:[...history.values()],[dispatchKey]:{...dispatch,completedIds:[...completed]}};
       const held=state[heldKey];
-      if(Array.isArray(held)&&held.some(id=>completed.has(id)))patch[heldKey]=held.filter(id=>!completed.has(id));
+      if(Array.isArray(held)&&held.some(id=>completed.has(id))){
+       patch[heldKey]=held.filter(id=>!completed.has(id));
+       if(Array.isArray(state[evidenceKey]))patch[evidenceKey]=state[evidenceKey].filter(x=>!completed.has(x?.id));
+      }
       await raw.set(patch);
      }
      return {saved:changed};
     }
     throw Error('CENTER_STORE_OPERATION');
    }
+   if(op==='importPreferences'){
+    const transfer=root.Cor3PreferenceTransfer;
+    if(!ui||!transfer||!['popup.html','popup.html?mode=sidepanel','popup.html?mode=popout'].some(p=>sender.url===api.runtime.getURL(p)))throw Error('CENTER_STORE_OPERATION');
+    const rows=await raw.get(transfer.keys.map(k=>prefix+k));
+    if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+    const saved=Object.fromEntries(transfer.keys.filter(k=>Object.hasOwn(rows,prefix+k)||enabledDefaults.includes(k)).map(k=>[k,Object.hasOwn(rows,prefix+k)?rows[prefix+k]:true]));
+    const changes=transfer.changes(value.settings,saved);
+    if(JSON.stringify(transfer.serialize(saved,'1').settings)!==JSON.stringify(value.previous))throw Error('CENTER_STORE_CHANGED');
+    const patch=transfer.merge(changes,saved);
+    if(patch.autoDailyHackEnabled===false)patch.dailyHackNextCheckAt=null;
+    if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
+    await raw.set(Object.fromEntries(Object.entries(patch).map(([k,v])=>[prefix+k,v])));
+    return {saved:true};
+   }
    if(op==='update'){
-    if(!value||!validKey(value.key)||value.key===helper||value.key===consoleKey||value.key===errorKey||solverStatusKeys.has(value.key)||!value.patch||typeof value.patch!=='object'||Array.isArray(value.patch)||Object.keys(value.patch).length>1000)throw Error('CENTER_STORE_KEYS');
+    if(!value||!validKey(value.key)||value.key==='activityHistoryV1'||value.key===helper||value.key===consoleKey||value.key===errorKey||solverStatusKeys.has(value.key)||!value.patch||typeof value.patch!=='object'||Array.isArray(value.patch)||Object.keys(value.patch).length>1000)throw Error('CENTER_STORE_KEYS');
     const pk=prefix+value.key,droneDataKey=prefix+'droneData';
     const matchDroneLocation=Object.hasOwn(value,'expectedDroneLocationId');
     const validId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(id);
@@ -500,15 +665,37 @@
      }
     }
     const next={...previous,...value.patch};
+    // Two panels may have edited opposite halves of the pair since their last read.
+    if(value.key==='autoDrone'&&(Object.hasOwn(value.patch,'repairTarget')||Object.hasOwn(value.patch,'repairDurabilityThreshold'))){
+     const threshold=next.repairDurabilityThreshold??60,target=next.repairTarget??100;
+     if(!Number.isInteger(threshold)||threshold<1||threshold>99||!Number.isInteger(target)||target<=threshold||target>100)throw Error('CENTER_STORE_KEYS');
+    }
     const patch = {[pk]:next};
     if (marketKeys.includes(value.key)) patch[pk+'SummaryV1'] = summarize(next);
     await raw.set(patch);return matchDroneLocation?{updated:true}:next;
    }
    if(op==='set'){
     if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>1000||!Object.keys(value).every(k=>validKey(k)&&k!==helper&&k!==consoleKey))throw Error('CENTER_STORE_KEYS');
+    if(Object.hasOwn(value,'activityHistoryV1'))throw Error('CENTER_STORE_KEYS');
     const values={...value};
+    if(Object.hasOwn(values,'equipmentReceiptV1')){
+     const key=prefix+'equipmentReceiptV1',previous=(await raw.get(key))[key],next=values.equipmentReceiptV1;
+     if(!binding.isCurrent(b)||ui||child||typeof next?.token!=='string'||next.token.length>220||
+        (next.phase==='pending'?previous?.phase==='pending'||next.documentId!==b.documentId:
+         !['closed','resume'].includes(next.phase)||previous?.phase!=='pending'||previous.token!==next.token))
+      throw Error('CENTER_STORE_CHANGED');
+    }
     if(Object.hasOwn(values,errorKey))values[errorKey]=redactErrors(values[errorKey]);
     for(const key of solverStatusKeys)if(Object.hasOwn(values,key))values[key]=sanitizeSolverStatus(values[key]);
+    if(root.Cor3ActivityHistory&&!ui&&!child){
+     for(const key of ['decryptSolverStatus','iceWallSolverStatus','automationRunLogs']){
+      if(!Object.hasOwn(values,key))continue;
+      const result=values[key];
+      if(key==='automationRunLogs'&&(result?.documentId!==b.documentId||result?.accountId!==b.accountId))continue;
+      const kind=root.Cor3ActivityHistory.event(key,result);
+      if(kind){values.activityHistoryV1=await activity({kind});break;}
+     }
+    }
     if(typeof value.autoJobsRunning==='boolean')values.autoJobsRunDocumentId=value.autoJobsRunning?b.documentId:null;
     if(value.autoDailyHackEnabled===false)values.dailyHackNextCheckAt=null;for(const k of marketKeys)if(Object.hasOwn(value,k))values[k+'SummaryV1']=summarize(value[k])||null;
     await raw.set(Object.fromEntries(Object.entries(values).map(([k,v])=>[prefix+k,v])));return {};
@@ -596,7 +783,7 @@
   const subscriberChanges=changeViews(mapped);
   for(const fn of [...listeners])if(listeners.has(fn))try{fn(subscriberChanges(),'local');}catch{}
  });
- root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),recordMarketJobs:v=>call('recordMarketJobs',v),reconcileJobs:v=>call('reconcileJobs',v),marketJobRun:v=>call('marketJobRun',v),onChanged:events});
+ root.Cor3CenterStore=Object.freeze({get:(v,cb)=>call('get',v,cb),set:(v,cb)=>call('set',v,cb),update:(key,patch,cb)=>call('update',{key,patch},cb),updateDroneAtLocation:(patch,expectedDroneLocationId)=>call('update',{key:'autoDrone',patch,expectedDroneLocationId}),remove:(v,cb)=>call('remove',v,cb),importPreferences:v=>call('importPreferences',v),rewardSaleIntent:v=>call('rewardSaleIntent',v),reconcileStashSort:v=>call('reconcileStashSort',v),appendConsole:v=>call('appendConsole',v),appendError:v=>call('appendError',v),daily:v=>call('daily',v),recordMarketJobs:v=>call('recordMarketJobs',v),reconcileJobs:v=>call('reconcileJobs',v),marketJobRun:v=>call('marketJobRun',v),onChanged:events});
 })(globalThis);
 
 

@@ -177,9 +177,11 @@
   }
   function formatMinigameLockError(lockData) {
     var expiresAt = lockData && lockData.lockExpiresAt;
-    if (!expiresAt) return null;
-    var remaining = new Date(expiresAt).getTime() - Date.now();
-    if (remaining <= 0) return null;
+    if (typeof expiresAt !== "string" && typeof expiresAt !== "number") return null;
+    var deadline = new Date(expiresAt);
+    var remaining = deadline.getTime() - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) return null;
+    expiresAt = deadline.toISOString();
     var mins = Math.ceil(remaining / 6e4);
     return { message: "Minigame locked (~" + mins + "m remaining)", lockExpiresAt: expiresAt, remainingMs: remaining };
   }
@@ -1287,6 +1289,7 @@
     } finally { invalidateLoadoutCache(); }
   }
   async function ensureLoadoutForJob(job) {
+    if (job.canComplete) return true;
     var serverId = job.serverId;
     if (!serverId) {
       log("Loadout: job has no target server \u2014 skipping loadout check");
@@ -1346,7 +1349,13 @@
     }
     log('Loadout: best HACK plan "' + plan.software.name + '" \u2014 power: ' + plan.power + (serverDefenceRate > 0 ? " / required: " + serverDefenceRate : "") + (plan.sufficient ? " \u2713" : " \u2717") + " \u2014 hardware: " + hardwareLabel(plan.hardware));
     if (serverDefenceRate > 0 && !plan.sufficient) {
-      log("Loadout: best achievable HACK power is below serverDefenceRate (" + serverDefenceRate + ")", "error");
+      log("Loadout: best achievable HACK power is below serverDefenceRate (" + serverDefenceRate + ")", "warn");
+      // A stale zero or incomplete inventory cannot establish a deficit.
+      if (confirmedNoAccess && !job.alreadyTaken && !job.takeConfirmed && completeSoftwareList(loadout) &&
+          Number.isFinite(plan.power) && plan.power > 0 && Number.isFinite(Number(serverDefenceRate)) &&
+          plan.power < Number(serverDefenceRate)) {
+        throw Object.assign(new Error("JOB_POWER_INSUFFICIENT: " + plan.power + "/" + Number(serverDefenceRate)), {code:"JOB_LOADOUT_UNAVAILABLE"});
+      }
     }
     var currentSwIds = (loadout.equippedSoftware || []).map(function(s) {
       return s.id;
@@ -1774,6 +1783,7 @@
       }
       var MAX_HACK_ATTEMPTS = 6;
       var hackAttempt = 0;
+      var equipmentRetried = false;
       var loggedIn = false;
       while (hackAttempt < MAX_HACK_ATTEMPTS && !loggedIn) {
         hackAttempt++;
@@ -1799,7 +1809,8 @@
               }
             }, 3e4);
             function onMsg(evt) {
-              if (!evt.data) return;
+              if (evt.source !== window || evt.origin !== location.origin || !evt.data || state.abortFlag || !masterAllowed()) return;
+              if (evt.data.data?.serverId && evt.data.data.serverId !== serverId) return;
               if (evt.data.type === "COR3_AUTOJOB_SAI_HACK_START") {
                 if (!done) {
                   done = true;
@@ -1862,13 +1873,18 @@
           }
           var hackErrMsg = hackResult.error.message || JSON.stringify(hackResult.error);
           if (hackErrMsg.indexOf("sai-no-hack-software") >= 0 || hackErrMsg.indexOf("sai-hack-impossible") >= 0) {
-            log("Loadout: attempting software swap for hack retry...");
-            var loadoutSwapped = await tryLoadoutSwapForError(hackErrMsg, { serverId, type: state._currentJobRef ? state._currentJobRef.type : "" });
-            if (loadoutSwapped) {
-              log("Loadout: swap successful \u2014 will retry hack");
-              await delay(1e3);
-              continue;
+            // A game stat refusal cannot improve without a verified equipment change.
+            if (!equipmentRetried && hackAttempt < MAX_HACK_ATTEMPTS) {
+              equipmentRetried = true;
+              const swapped = await tryLoadoutSwapForError(hackErrMsg, { serverId, type: state._currentJobRef?.type || "" });
+              if (swapped) {
+                log("Loadout: equipment changed; checking the game requirement once more");
+                await delay(1e3);
+                continue;
+              }
             }
+            const reason = hackErrMsg.includes("sai-hack-impossible") ? "JOB_POWER_INSUFFICIENT" : "No compatible game software is available.";
+            throw Object.assign(new Error(reason), {code:"JOB_LOADOUT_UNAVAILABLE"});
           }
           if (hackAttempt < MAX_HACK_ATTEMPTS) {
             log("Hack failed \u2014 will retry", "warn");
@@ -1962,8 +1978,7 @@
     window.addEventListener("message", fileHandler);
     try {
       try {
-        sendCmd("job.take", { marketId: job.marketId, jobId: job.jobId });
-        var result = await waitForEvent("COR3_AUTOJOB_JOB_TAKEN", 1e4);
+        var result = await requestJobReceipt(job, "job.take", "COR3_AUTOJOB_JOB_TAKEN", 10000);
         if (result.error) throw new Error("Job take error: " + friendlyError(result.error.message || JSON.stringify(result.error)));
         // A downstream failure can retry this job object. Keep the acknowledged admission.
         job.takeConfirmed = true;
@@ -1985,6 +2000,29 @@
     }
     if (capturedFileInfo && !job.fileInfo) {
       job.fileInfo = capturedFileInfo;
+    }
+  }
+  async function requestJobReceipt(job, command, eventType, timeout) {
+    // Some older game replies are unlabelled. Never accept a conflicting id,
+    // including errors and nested job / market shapes, for a different offer.
+    const matches = packet => {
+      for (const body of [packet, packet?.data, packet?.error, packet?.error?.data]) {
+        if (!body || typeof body !== "object") continue;
+        if ([body.jobId, body.job?.id, body.job?.jobId].some(id => id != null && id !== job.jobId)) return false;
+        if ([body.marketId, body.market?.id, body.job?.marketId, body.job?.market?.id].some(id => id != null && id !== job.marketId)) return false;
+      }
+      return true;
+    };
+    if (job.receiptPending) throw new Error("JOB_RECEIPT_PENDING");
+    const pending = waitForEvent(eventType, timeout, matches);
+    try { sendCmd(command, { marketId: job.marketId, jobId: job.jobId }); }
+    catch (err) { void pending.catch(() => {}); throw err; }
+    try { return await pending; }
+    catch (err) {
+      // An absent receipt says nothing about whether a deposit was charged.
+      // Finish the rest of the queue, and verify this id from a later market list.
+      job.receiptPending = command === "job.take" ? "take" : "complete";
+      throw err;
     }
   }
   function needsJobDetails(job, items) {
@@ -2058,8 +2096,7 @@
     window.addEventListener("message", profileHandler);
     try {
       while (true) {
-        sendCmd("job.complete", { marketId: job.marketId, jobId: job.jobId });
-        var result = await waitForEvent("COR3_AUTOJOB_JOB_COMPLETED", 2e4);
+        var result = await requestJobReceipt(job, "job.complete", "COR3_AUTOJOB_JOB_COMPLETED", 20000);
         if (result.error) {
           var errMsg = result.error.message || "";
           if (errMsg.indexOf("not found") >= 0) {
@@ -2191,8 +2228,9 @@
     ensureIceWallSolverEnabled();
     ensureSimpleDecryptSolverEnabled();
     log("Opening file for decryption: " + fileName);
+    var opening = waitForMinigameOrError(12e3);
     sendCmd("decrypt.file", { fileId });
-    var openResult = await waitForMinigameOrError(12e3);
+    var openResult = await opening;
     if (openResult.locked) {
       throwMinigameLockError(openResult.locked);
     }
@@ -2212,8 +2250,9 @@
           ensureDecryptSolverEnabled();
           ensureIceWallSolverEnabled();
           ensureSimpleDecryptSolverEnabled();
+          var reopening = waitForMinigameOrError(12e3);
           sendCmd("decrypt.file", { fileId });
-          var retryResult = await waitForMinigameOrError(12e3);
+          var retryResult = await reopening;
           if (retryResult.locked) throwMinigameLockError(retryResult.locked);
           if (retryResult.error) {
             var retryErrMsg = retryResult.error.message || retryResult.error.kind || JSON.stringify(retryResult.error);
@@ -2370,10 +2409,11 @@
     await stepSetEndpoint(job.serverId);
     await stepLogin(job.serverId);
     log("Getting transit data");
+    var listWait=waitForEvent("COR3_AUTOJOB_SAI_TRANSIT", 1e4);
     sendCmd("get.transit", { serverId: job.serverId });
     var transitData;
     try {
-      transitData = await waitForEvent("COR3_AUTOJOB_SAI_TRANSIT", 1e4);
+      transitData = await listWait;
     } catch (e) {
       throw new Error("Failed to get transit data");
     }
@@ -2429,6 +2469,66 @@
     await delay(humanDelay());
     return await stepCompleteJob(job);
   }
+  let resourceSerial=0;
+  async function recoverResource(job,key,initial,targets=[]){
+    const api=window.Cor3GameTargets,ticket=state.runTicket;
+    if(!api||state.solverSettings?.autoJobServerRecoveryEnabled!==true||!ticket||
+      !(job.alreadyTaken||job.takeConfirmed)||job.canComplete||!job.marketKey)return initial;
+    const server=()=>serverMap.isReady()?serverMap.getServer(job.serverId):null;
+    const valid=()=>state.runTicket===ticket&&state.running&&!state.abortFlag&&masterAllowed()&&
+      !isHackMinigameOpen()&&!!server()?.typeName&&!server().isInMaintenance;
+    const nextId=()=>ticket+'-'+(++resourceSerial);
+    const ask=action=>{
+      if(!valid())return;
+      const id=nextId();
+      const waiting=waitForEvent('COR3_GAME_RESOURCE_REPLY',15000,x=>x.id===id&&x.action===action&&x.serverId===job.serverId);
+      sendCmd('game.resource',{id,serverId:job.serverId,action});
+      return waiting;
+    };
+    let plan=null,loadout=null;
+    function equipped(data){
+      if(!Array.isArray(data?.equippedSoftware)||!valid())return false;
+      const ids=data.equippedSoftware.map(item=>item.id);
+      const analysis=calculateAnalysis(data,ids);
+      return ids.some(id=>abilityPower(analysis,id,'SEARCH',server().typeName)>=1);
+    }
+    try{
+      const result=await api.recover(job,key,initial,Array.isArray(targets)?targets:[],{
+        valid,read:()=>ask(api.actions[key]),
+        ready:async()=>{
+          loadout=await getLoadoutData(true,8000);
+          if(!valid()||!loadout)return false;
+          if(equipped(loadout))return true;
+          if(!completeSoftwareList(loadout))return false;
+          const type=server().typeName;
+          const choices=abilityCandidates([...(loadout.ownedSoftware||[]),...(loadout.equippedSoftware||[])],'SEARCH',type);
+          if(!choices.length)return false;
+          plan=findBestSoftwareForAbility(loadout,choices,'SEARCH',1,type);
+          return !!plan?.softwareId&&plan.power>=1;
+        },
+        reserve:async()=>{
+          const id=nextId();
+          const waiting=waitForEvent('COR3_JOB_RESOURCE_RESERVED',6000,x=>x.id===id&&x.runTicket===ticket);
+          window.postMessage({type:'COR3_JOB_RESOURCE_RESERVE',id,runTicket:ticket,jobId:job.jobId,
+            serverId:job.serverId,marketKey:job.marketKey},location.origin);
+          return (await waiting).reserved===true;
+        },
+        search:async()=>{
+          if(plan){
+            await applyLoadoutChange(loadout,plan.hardware,[plan.softwareId]);
+            if(!valid()||!equipped(await getLoadoutData(true,8000)))return;
+          }
+          return ask('file.search-valuable');
+        },wait:()=>delay(1200)
+      });
+      if(state.runTicket!==ticket||state.abortFlag||!masterAllowed())throw Error('Aborted');
+      return result;
+    }catch(e){
+      if(e?.message==='Aborted'||state.runTicket!==ticket||state.abortFlag||!masterAllowed())throw Error('Aborted');
+      log('Job target check could not be confirmed. No repeat search.','warn');
+      return initial;
+    }
+  }
   async function solveDataDownload(job) {
     log("=== Data Download: " + jobLabel(job) + " ===");
     var fileListener = createFileUpdateListener(job);
@@ -2453,6 +2553,7 @@
       if (filesData.error) {
         throw new Error("Files error: " + friendlyError(filesData.error.message || JSON.stringify(filesData.error)));
       }
+      if(typeof recoverResource==="function")filesData=await recoverResource(job,"files",filesData);
       var jobFile = null;
       var serverFileName = null;
       if (filesData.data && filesData.data.files) {
@@ -2515,16 +2616,18 @@
     await stepSetEndpoint(job.serverId);
     await stepLogin(job.serverId);
     log("Getting server logs");
+    var listWait=waitForEvent("COR3_AUTOJOB_SAI_LOGS", 1e4);
     sendCmd("get.logs", { serverId: job.serverId });
     var logsData;
     try {
-      logsData = await waitForEvent("COR3_AUTOJOB_SAI_LOGS", 1e4);
+      logsData = await listWait;
     } catch (e) {
       throw new Error("Failed to get server logs");
     }
     if (logsData.error) {
       throw new Error("Logs error: " + friendlyError(logsData.error.message || JSON.stringify(logsData.error)));
     }
+    if(typeof recoverResource==="function")logsData=await recoverResource(job,"logs",logsData);
     var jobLog = null;
     if (logsData.data && logsData.data.logs) {
       jobLog = logsData.data.logs.find(function(l) {
@@ -2560,16 +2663,18 @@
     await stepSetEndpoint(job.serverId);
     await stepLogin(job.serverId);
     log("Getting server logs");
+    var listWait=waitForEvent("COR3_AUTOJOB_SAI_LOGS", 1e4);
     sendCmd("get.logs", { serverId: job.serverId });
     var logsData;
     try {
-      logsData = await waitForEvent("COR3_AUTOJOB_SAI_LOGS", 1e4);
+      logsData = await listWait;
     } catch (e) {
       throw new Error("Failed to get server logs");
     }
     if (logsData.error) {
       throw new Error("Logs error: " + friendlyError(logsData.error.message || JSON.stringify(logsData.error)));
     }
+    if(typeof recoverResource==="function")logsData=await recoverResource(job,"logs",logsData);
     var jobLog = null;
     if (logsData.data && logsData.data.logs) {
       jobLog = logsData.data.logs.find(function(l) {
@@ -2623,6 +2728,7 @@
         }
         throw new Error("Files error: " + filesErr);
       }
+      if(typeof recoverResource==="function")filesData=await recoverResource(job,"files",filesData);
       var jobFile = null;
       var serverFileName = null;
       if (filesData.data && filesData.data.files) {
@@ -2660,10 +2766,11 @@
     await stepSetEndpoint(job.serverId);
     await stepLogin(job.serverId);
     log("Getting server files");
+    var listWait=waitForEvent("COR3_AUTOJOB_SAI_FILES", 1e4);
     sendCmd("get.files", { serverId: job.serverId });
     var filesData;
     try {
-      filesData = await waitForEvent("COR3_AUTOJOB_SAI_FILES", 1e4);
+      filesData = await listWait;
     } catch (e) {
       throw new Error("Failed to get server files");
     }
@@ -2680,6 +2787,7 @@
         }
       }
     }
+    if(typeof recoverResource==="function")filesData=await recoverResource(job,"files",filesData,targetFileIds);
     if (Array.isArray(filesData.data?.files)) {
       const candidates = filesData.data.files.filter(f => f?.fileId &&
         (f.jobId ? f.jobId === job.jobId : Array.isArray(targetFileIds) && targetFileIds.includes(f.fileId)));
@@ -2758,10 +2866,11 @@
     await stepSetEndpoint(job.serverId);
     await stepLogin(job.serverId);
     log("Getting transit data");
+    var listWait=waitForEvent("COR3_AUTOJOB_SAI_TRANSIT", 1e4);
     sendCmd("get.transit", { serverId: job.serverId });
     var transitData;
     try {
-      transitData = await waitForEvent("COR3_AUTOJOB_SAI_TRANSIT", 1e4);
+      transitData = await listWait;
     } catch (e) {
       throw new Error("Failed to get transit data");
     }
@@ -2777,6 +2886,7 @@
         }
       }
     }
+    if(ipsToRemove.length===0&&typeof recoverResource==="function")transitData=await recoverResource(job,"ips",transitData);
     if (ipsToRemove.length === 0 && transitData.data && transitData.data.ips) {
       var jobIps = transitData.data.ips.filter(function(entry) {
         return entry.source === "job" && entry.jobId === job.jobId;
@@ -2976,8 +3086,8 @@
             }
           } catch (e) {
             if (state.abortFlag) break;
-            cj.status = "failed";
-            cj.error = e.message;
+            cj.status = cj.receiptPending ? "unconfirmed" : "failed";
+            cj.error = cj.receiptPending ? null : e.message;
             log("\u274C Failed to claim reward: " + cj.name + " \u2014 " + e.message, "error");
           }
           updateTracker();
@@ -3059,6 +3169,14 @@
         } catch (e) {
           if (state.abortFlag) break;
           var errText = friendlyError(e.message);
+          if (job.receiptPending) {
+            job.status = "unconfirmed";
+            job.error = null;
+            log("Waiting for the market to confirm " + job.receiptPending + " · " + job.name, "warn");
+            state._currentJobRef = null;
+            updateTracker();
+            continue;
+          }
           if (e.message && (e.message.includes("job-not-found-refresh") || e.message.includes("job-not-found") || e.message.includes("Job is not available"))) {
             job.status = "skipped";
             job.error = "Job no longer available (stale data)";
