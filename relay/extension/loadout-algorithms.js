@@ -716,6 +716,15 @@ async function completeDecrypted(ports){
             // expired sessions, or stale IDs. Only explicit refusals are safe.
             const conditions=/job-conditions-not-met|conditions.*not.*met/i.test(message);
             if(attempt===3||(!conditions&&!/market-not-reachable/i.test(message)))throw error;
+            if(conditions&&ports.confirmReady){
+                // A game may have started even if its receipt was lost. Only
+                // a fresh, deliverable row permits one further completion.
+                if(attempt===0){
+                    await ports.sleep(3000);ports.check();
+                    if(await ports.confirmReady()){ports.check();continue;}
+                }
+                throw Object.assign(Error('Minigame result not confirmed'),{code:'JOB_CHALLENGE_UNCONFIRMED'});
+            }
             if(conditions&&attempt<2&&!ports.knownDecoded)await ports.reopen();
             ports.check();await ports.refresh();ports.check();await ports.sleep(3000);
         }

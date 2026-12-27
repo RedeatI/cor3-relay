@@ -40,8 +40,10 @@
 
 	function findIceWallApp() {
 		const nodes=document.querySelectorAll('[data-component-name="IceWallBreakApplication"],[data-sentry-component="IceWallBreakApplication"]');
-        return Array.from(nodes).find(node=>node.getClientRects().length && getComputedStyle(node).visibility==='visible')||null;
+		const visible = Array.from(nodes).filter(node=>node.getClientRects().length && getComputedStyle(node).visibility==='visible');
+		return visible.length === 1 ? visible[0] : null;
 	}
+	let wakeWindow = null;
 
 	// --- Glyph Fingerprinting -------------------------------------------------
 
@@ -304,6 +306,8 @@
 	}
 
 	// --- Round Tracking -------------------------------------------------------
+	let wakeRound = null;
+	let completedWall = null;
 
 	function getRoundCounts(app = findIceWallApp()) {
 		const counter = app?.querySelector('[data-sentry-element="SidebarCounterStyled"]');
@@ -333,11 +337,23 @@
 		return masterAllowed() && !window.__iceWallGameEnded && findIceWallApp() === app;
 	}
 
+	// A minimized window can lose its layout without losing its pending move.
+	// Keep observing that node, but only interact once it is visible again.
+	function temporarilyHidden(app) {
+		return app.isConnected === true && !findIceWallApp();
+	}
+
 	function isNewRound(previous, current, cells) {
 		if (!previous) return true;
 		if (current.completed <= previous.completed) return false;
-		if (current.targetKey !== previous.targetKey ||
-			(current.preview !== previous.preview && current.board !== previous.board)) return true;
+		if (current.board !== previous.board &&
+			(current.targetKey !== previous.targetKey || current.preview !== previous.preview)) return true;
+		if (current.targetKey !== previous.targetKey && cells.size && previous.cells.size) {
+			// Short targets can advance after just two revealed cells. A fully
+			// replaced set of tiles also proves a redeal inside a reused SVG.
+			const oldTiles = new Set(Array.from(previous.cells.values(), cell=>cell.el));
+			if (Array.from(cells.values()).every(cell=>!oldTiles.has(cell.el))) return true;
+		}
 
 		// The game can reuse both SVGs for a repeated target. Revealing more
 		// cells in the old board is not evidence of a new board. Require changed
@@ -356,10 +372,9 @@
 		return match ? cells.get(match.col + ',' + match.row + ',up') : null;
 	}
 
-	function gameDeadline(app, fallbackMs) {
-		const fallback = Date.now() + fallbackMs;
+	function gameDeadline(app) {
 		let lastClock, deadline;
-		return () => {
+		return fallback => {
 			const clock = app.querySelector('[data-sentry-element="TimerBoxesStyled"]')?.textContent;
 			if (clock !== lastClock) {
 				lastClock = clock;
@@ -367,7 +382,7 @@
 				if (match && Number(match[2]) < 60) {
 					const remaining = (Number(match[1]) * 60 + Number(match[2])) * 1000;
 					// The loading view can show zero before the clock starts.
-					if (remaining > 0 || deadline !== undefined) deadline = Date.now() + remaining;
+					if (remaining > 0 || deadline !== undefined) deadline = Math.min(deadline ?? Infinity, Date.now() + remaining);
 				}
 			}
 			return deadline ?? fallback;
@@ -386,6 +401,7 @@
 
 			function finish(result) {
 				settled = true;
+				if (wakeRound === sample) wakeRound = null;
 				observer.disconnect();
 				clearInterval(poll);
 				document.removeEventListener('visibilitychange', sample);
@@ -394,7 +410,10 @@
 
 			function sample() {
 				if (settled) return;
-				if (!gameActive(app)) return finish({ phase: 'stopped' });
+				if (!gameActive(app)) {
+					if (masterAllowed() && !window.__iceWallGameEnded && temporarilyHidden(app) && Date.now() < deadline()) return;
+					return finish({ phase: 'stopped' });
+				}
 				const counts = getRoundCounts(app);
 				if (counts && counts.completed === counts.total) return finish({ phase: 'complete' });
 
@@ -413,6 +432,7 @@
 			}
 
 			const poll = setInterval(sample, 150);
+			wakeRound = sample;
 			observer.observe(app, {subtree:true,childList:true,characterData:true,attributes:true,
 				attributeFilter:['transform','d','x','y','width','height','fill','fill-opacity','style','viewBox']});
 			document.addEventListener('visibilitychange', sample);
@@ -433,16 +453,17 @@
 		return notices;
 	}
 
-	function waitForRoundResult(app, round, priorNotices) {
+	function waitForRoundResult(app, round, priorNotices, gameEndsAt) {
 		// A response can arrive after a background tab is throttled. Keep the
 		// submission pending for the current game and never retransmit on silence.
-		const deadline = gameDeadline(app, 15000);
+		const fallback = Date.now() + 15000;
 		return new Promise(resolve => {
 			let settled = false;
 			const observer = new MutationObserver(sample);
 			const poll = setInterval(sample, 100);
 			function finish(result) {
 				settled = true;
+				if (wakeRound === sample) wakeRound = null;
 				observer.disconnect();
 				clearInterval(poll);
 				document.removeEventListener('visibilitychange',sample);
@@ -450,16 +471,22 @@
 			}
 			function sample() {
 				if (settled) return;
-				if (!masterAllowed() || findIceWallApp() !== app) return finish('stopped');
+				if (!masterAllowed()) return finish('stopped');
+				const deadline = gameEndsAt(fallback);
+				if (findIceWallApp() !== app) {
+					if (!window.__iceWallGameEnded && temporarilyHidden(app) && Date.now() < deadline) return;
+					return finish('stopped');
+				}
 				const counts = getRoundCounts(app);
 				if (counts && counts.completed > round.completed &&
 					(!window.__iceWallGameEnded || counts.completed === counts.total)) return finish('advanced');
 				if (window.__iceWallGameEnded) return finish('stopped');
 				if (counts?.completed === round.completed &&
 					[...mismatchNotices(app)].some(([line,count]) => count > (priorNotices.get(line) || 0))) return finish('rejected');
-				if (Date.now() >= deadline()) finish('advance-unconfirmed');
+				if (Date.now() >= deadline) finish('advance-unconfirmed');
 			}
-			observer.observe(app,{subtree:true,childList:true,characterData:true});
+			wakeRound = sample;
+			observer.observe(app,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','hidden','class']});
 			document.addEventListener('visibilitychange',sample);
 			sample();
 		});
@@ -467,10 +494,12 @@
 
 	// --- Solve one round and confirm the game's counter -----------------------
 
-	async function runIceWallRound(app, previous) {
-		const gameEndsAt = gameDeadline(app, 45000);
+	async function runIceWallRound(app, previous, gameEndsAt) {
+		// Allow the game's connection view its full recovery interval. Once
+		// the game timer starts it governs all rounds, including feedback.
+		const fallback = Date.now() + 180000;
 		let retryEndsAt = Infinity;
-		const deadline = () => Math.min(gameEndsAt(), retryEndsAt);
+		const deadline = () => Math.min(gameEndsAt(fallback), retryEndsAt);
 		const rejected = new Set();
 		let retryRound = null;
 		while (gameActive(app) && Date.now() < deadline()) {
@@ -498,7 +527,7 @@
 			const notices = mismatchNotices(app);
 			const submitted = { ...current, cells, submittedAnchor: anchor.el };
 			clickAnchor(anchor);
-			const phase = await waitForRoundResult(app, submitted, notices);
+			const phase = await waitForRoundResult(app, submitted, notices, gameEndsAt);
 			// A missing reply does not prove the click was rejected.
 			if (phase !== 'rejected' || retryRound) return { phase, round: submitted };
 			rejected.add(anchor.col + ',' + anchor.row);
@@ -512,17 +541,21 @@
 		const app = findIceWallApp();
 		if (!app) return;
 		postStatus('ICE Wall solver started', 'info', 'started');
+		const gameEndsAt = gameDeadline(app);
 		let previous = null;
 
 		while (masterAllowed() && findIceWallApp() === app) {
 			const counts = getRoundCounts(app);
 			if (counts && counts.completed === counts.total) {
+				const board = app.querySelector('[data-component-name="WallBoard"]');
+				completedWall = {app, board, preview:app.querySelector('[data-component-name="TargetPreview"]'),
+					tiles:new Set(board?.querySelectorAll(':scope > g > g > g') || [])};
 				postStatus('Finished (' + counts.completed + '/' + counts.total + ' round(s) completed)', 'success', 'complete');
 				return;
 			}
 			if (window.__iceWallGameEnded) return;
 			postStatus('Scanning the current ICE Wall round', 'info');
-			const result = await runIceWallRound(app, previous);
+			const result = await runIceWallRound(app, previous, gameEndsAt);
 			if (result.phase === 'advanced') {
 				previous = result.round;
 				continue;
@@ -559,10 +592,16 @@
 	window.awaitIceWallSolver = awaitCompletion;
 
 	function observeGame(event) {
-        if (!masterAllowed() || event.source !== window || event.origin !== location.origin) return;
+		if (event.source !== window || event.origin !== location.origin) return;
+		if (!masterAllowed()) {
+			wakeRound?.();
+			wakeWindow?.();
+			return;
+		}
 		if (event.data?.type === 'COR3_ICE_WALL_MINIGAME_START') {
-			window.__iceWallGameEnded = true;
-			gameGeneration++;
+			// START can trail the visible board. It is not by itself an END
+			// for a still-live submission on that same window.
+			if (window.__iceWallGameEnded || completedWall) gameGeneration++;
 			// Static parameters are advisory. Diagnostics only use known numeric fields.
 			const params = event.data.data?.meta?.staticParams;
 			const logParts = ['Difficulty:', Number.isFinite(params?.difficulty) ? params.difficulty : '?',
@@ -571,62 +610,97 @@
 			console.log('[COR3 Helper] ICE Wall minigame started', ...logParts);
 		} else if (event.data?.type === 'COR3_ICE_WALL_GAME_ENDED') {
 			window.__iceWallGameEnded = true;
-		}
+			finishWaitingForRound();
+		} else return;
+		wakeRound?.();
+		wakeWindow?.();
 	}
 	window.addEventListener('message', observeGame);
 
 	async function watchForIceWall() {
-		console.log(
-			'%c\uD83D\uDD13 [COR3 Helper] ICE Wall solver watching for minigame...',
-			'color: #888; font-style: italic'
-		);
-
-		let handledApp=null, handledGeneration=-1;
-        while ((masterAllowed() && !window.__iceWallSolverAbort)) {
-			const app = findIceWallApp();
-			if (!app) handledApp=null;
-            if (app && (app!==handledApp || gameGeneration!==handledGeneration)) {
-                handledApp=app;
-                handledGeneration=gameGeneration;
-				// Reset game-ended flag for this new game session
-				window.__iceWallGameEnded = false;
-				var currentGen = gameGeneration;
-				console.log(
-					'%c\uD83D\uDD13 [COR3 Helper] ICE Wall game detected in DOM!',
-					'color: #4ec9f3; font-weight: bold'
-				);
-
-				await runIceWallSolver();
-
-				if (!masterAllowed() || window.__iceWallSolverAbort) break;
-
-				// Wait for the game app to be removed from DOM OR a new game to start
-				if (findIceWallApp() && !window.__iceWallGameEnded) {
-					console.log(
-						'%c\u23f3 [COR3 Helper] Waiting for ICE Wall game to close...',
-						'color: #888; font-style: italic'
-					);
-				}
-				while ((masterAllowed() && !window.__iceWallSolverAbort) && !window.__iceWallGameEnded && findIceWallApp()===app) {
-					// Also break out if a new game generation started
-					if (gameGeneration !== currentGen) break;
-					await sleep(100);
-				}
-
-				finishWaitingForRound();
-
-				if ((masterAllowed() && !window.__iceWallSolverAbort)) {
-					console.log(
-						'%c\uD83D\uDD13 [COR3 Helper] ICE Wall game closed. Watching for next one...',
-						'color: #888; font-style: italic'
-					);
-				}
-
-			}
-
-			await sleep(250);
+		let handledApp = null, handledGeneration = -1, lastBoard = null;
+		const selector = '[data-component-name="IceWallBreakApplication"],[data-sentry-component="IceWallBreakApplication"]';
+		const isWindow = node => node === handledApp || node.getAttribute?.('data-component-name') === 'IceWallBreakApplication' ||
+			node.getAttribute?.('data-sentry-component') === 'IceWallBreakApplication' ||
+			(node.childElementCount !== 0 && node.querySelector?.(selector));
+		function hasNewBoard(app) {
+			if (gameGeneration === handledGeneration || getRoundCounts(app)?.completed !== 0) return false;
+			const board = app.querySelector('[data-component-name="WallBoard"]');
+			if (!board) return false;
+			if (board !== lastBoard) return true;
+			// Some clients recycle the outer SVG. Require an explicitly finished
+			// game, a reset counter, a fresh preview and a full replacement of tiles.
+			if (completedWall?.app !== app || completedWall.board !== board || !completedWall.tiles.size) return false;
+			const preview = app.querySelector('[data-component-name="TargetPreview"]');
+			if (!preview || preview === completedWall.preview) return false;
+			const tiles = Array.from(board.querySelectorAll(':scope > g > g > g'));
+			return tiles.length > 0 && tiles.every(node=>!completedWall.tiles.has(node));
 		}
-
+		function waitForChange() {
+			if (!document.documentElement || typeof MutationObserver !== 'function') return sleep(250);
+			return new Promise(resolve => {
+				const timer = setTimeout(done, 1000);
+				// Keep style observations off the game desktop while no wall exists.
+				const visibility = new MutationObserver(done);
+				for (const node of document.querySelectorAll(selector)) {
+					for (let host=node; host; host=host.parentElement)
+						visibility.observe(host,{attributes:true,attributeFilter:['style','hidden','class']});
+					if (node === handledApp && gameGeneration !== handledGeneration)
+						visibility.observe(node,{subtree:true,characterData:true,childList:true,attributes:true,
+							attributeFilter:['style','hidden','class']});
+				}
+				function done() {
+					visibility.disconnect();
+					clearTimeout(timer);
+					document.removeEventListener('visibilitychange', done);
+					wakeWindow = null;
+					resolve();
+				}
+				wakeWindow = done;
+				document.addEventListener('visibilitychange', done);
+			});
+		}
+		// The app-level observer cannot see its own replacement. Listen for
+		// mounts and removals even while a hidden tab's timers are suspended.
+		let mounts;
+		if (document.documentElement && typeof MutationObserver === 'function') {
+			mounts = new MutationObserver(changes => {
+				if (!changes.some(change => Array.from(change.addedNodes).some(isWindow) ||
+					Array.from(change.removedNodes).some(isWindow))) return;
+				wakeRound?.();
+				wakeWindow?.();
+			});
+			mounts.observe(document.documentElement,{subtree:true,childList:true});
+		}
+		try {
+			while (masterAllowed()) {
+				const app = findIceWallApp();
+				if (!app && handledApp?.isConnected === false) {
+					finishWaitingForRound();
+					handledApp = null;
+					lastBoard = null;
+					completedWall = null;
+				}
+				const replaced = app && app !== handledApp;
+				// A new START may arrive while the preceding 3/3 view is still mounted.
+				if (app && (replaced || hasNewBoard(app))) {
+					if (handledApp) finishWaitingForRound();
+					handledApp = app;
+					handledGeneration = gameGeneration;
+					completedWall = null;
+					window.__iceWallGameEnded = false;
+					await runIceWallSolver();
+					lastBoard = app.querySelector?.('[data-component-name="WallBoard"]') || null;
+					if (window.__iceWallGameEnded || findIceWallApp() !== app) finishWaitingForRound();
+					// Catch a new app mounted during the previous round's last await.
+					continue;
+				}
+				await waitForChange();
+			}
+		} finally {
+			mounts?.disconnect();
+			wakeWindow?.();
+		}
 	}
 
     watchForIceWall().catch(() => {

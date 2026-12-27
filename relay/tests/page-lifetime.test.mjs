@@ -433,12 +433,14 @@ test('maintenance select-all excludes ineligible targets and a selection change 
 test('ICE observer ignores hidden remnants and starts once per visible window and game generation',async()=>{
  const code=source('ice-wall-solver.js');
  const part=(a,b)=>code.slice(code.indexOf(a),code.indexOf(b,code.indexOf(a)));
- const nodes=[{getClientRects:()=>[]},{getClientRects:()=>[{}]}],old=nodes[1],next={getClientRects:()=>[{}]};
+ let board={};
+ const visible=()=>({getClientRects:()=>[{}],querySelector:()=>board});
+ const nodes=[{getClientRects:()=>[]},visible()],old=nodes[1],next=visible();
  let ticks=0;const calls=[];
- const c=vm.createContext({window:{},console:{log(){}},gameGeneration:1,finishWaitingForRound(){},
+ const c=vm.createContext({window:{},console:{log(){}},gameGeneration:1,getRoundCounts:()=>({completed:0,total:3}),finishWaitingForRound(){},
   getComputedStyle:()=>({visibility:'visible'}),document:{querySelectorAll:()=>nodes},masterAllowed:()=>ticks<7,
   runIceWallSolver:async()=>{calls.push([c.findIceWallApp(),c.gameGeneration]);c.window.__iceWallGameEnded=true;},
-  sleep:async()=>{ticks++;if(ticks===2)nodes[1]=next;if(ticks===4)c.gameGeneration++;}
+  sleep:async()=>{ticks++;if(ticks===2)nodes[1]=next;if(ticks===4)c.gameGeneration++;if(ticks===5){assert.equal(calls.length,2);board={};}}
  });
  vm.runInContext(part('function findIceWallApp()', '// --- Glyph')+part('async function watchForIceWall()', '    watchForIceWall().catch'),c);
  await c.watchForIceWall();

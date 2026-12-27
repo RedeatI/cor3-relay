@@ -291,7 +291,9 @@
     if (entries?.length) {
       const tag = logLanguage?.locale?.()?.formatTag || "en-US";
       text = entries.map(entry => {
-        const event = logCopy("c3.status.event." + entry.code, entry.text);
+        const event = entry.code === "game-lock" && Number.isSafeInteger(entry.unlockAt) && Math.abs(entry.unlockAt)<=8.64e15
+          ? logCopy("c3.job.gameLockEvent",entry.text,{time:new Date(entry.unlockAt).toLocaleTimeString(tag,{hour12:false})})
+          : logCopy("c3.status.event." + entry.code, entry.text);
         const reason = entry.reason && logCopy("c3.status.reason." + entry.reason, "");
         const content = reason && event !== entry.text
           ? logCopy("c3.status.event-with-reason", event + ": " + reason, { event, reason }) : event;

@@ -138,6 +138,18 @@ test('a scoped cooldown asks for one fresh market read without advancing the sch
  assert.equal(f.plan(d,{},until+2000).due,false);
 });
 
+test('server locks schedule targeted fresh reads, including an earlier reset and a matching sibling market',()=>{
+ const f=factory(),until=at+1200000;
+ const d={...cached(at+7200000),autoJobsLockedJobs:[{jobId:'a',market:'home',lockServerId:'alpha',lockExpiresAt:iso(until)}]};
+ d.marketData.nextJobsResetAt=iso(at+30000);
+ assert.deepEqual(Array.from(f.plan(d,{},at+32000).markets),['home']);
+ d.marketData.nextJobsResetAt=iso(at+7200000);
+ d.darkMarketData.jobServerIds=['alpha','beta'];
+ assert.deepEqual(Array.from(f.plan(d,{},until+2000).markets).sort(),['dark','home']);
+ d.marketReadProofs={dark:{status:'ok',at:until+1,complete:true,documentId:'doc'}};
+ assert.deepEqual(Array.from(f.plan(d,{},until+2000,'doc').markets),['home']);
+ assert.equal(f.plan({...d,autoRunMarketJobsEnabled:false},{},until+2000).due,false);
+});
 test('one job recheck cannot delay the next cooldown or the market reset',()=>{
  const f=factory(),deadline=at+90000,reset=iso(deadline),d=cached(deadline);
  const saved={retryByMarket:{dark:{deadline,recheck:at+4000,nextAt:at+130000,count:3}}};

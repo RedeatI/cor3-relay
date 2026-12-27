@@ -340,6 +340,50 @@ test('reload re-arms a legacy interrupted tail and resolves only matching termin
  assert.deepEqual(Array.from(f.data[f.key('autoJobsUnconfirmedIds')]),['c']);
 });
 
+test('a completed alternate route preserves the locked intermediate only',async()=>{
+ const f=fixture(),until=new Date(Date.now()+1200000).toISOString();
+ await f.marketJobRun({action:'reserve',ticket:'71',jobIds:['job']});
+ const row={jobId:'job',status:'done',routeLocks:[{lockServerId:'blocked',lockExpiresAt:until}]};
+ await f.store.set({autoJobsTracker:[row]});
+ await f.marketJobRun({action:'results',ticket:'71',jobs:[row]});
+ await f.marketJobRun({action:'finish',ticket:'71'});
+ const locks=f.data[f.key('autoJobsLockedJobs')];
+ assert.equal(locks.length,1);assert.equal(locks[0].jobId,undefined);assert.equal(locks[0].serverOnly,true);
+ const next=await f.marketJobRun({action:'reserve',ticket:'72',jobIds:['same','other'],
+  serverJobs:[{jobId:'same',serverId:'blocked'},{jobId:'other',serverId:'elsewhere'}]});
+ assert.deepEqual(Array.from(next.value.jobIds),['other']);
+});
+test('an expired pre-take lock records later acceptance and protects the deposit across reloads',async()=>{
+ const f=fixture(),until=new Date(Date.now()-10).toISOString();
+ await f.store.set({autoJobsLockedJobs:[{jobId:'job',taken:false,lockExpiresAt:until}]});
+ const ids=async ticket=>Array.from((await f.marketJobRun({action:'reserve',ticket,jobIds:['job']})).value.jobIds);
+ assert.deepEqual(await ids('73'),['job']);
+ await f.store.set({autoJobsTracker:[{jobId:'job',status:'skipped',marketKey:'home',takeConfirmed:true}]});
+ await f.marketJobRun({action:'finish',ticket:'73'});
+ f.reload();await f.reconcile();
+ assert.deepEqual(await ids('74'),[]);
+ assert.equal(f.data[f.key('autoJobsLockedJobs')][0].taken,true);
+ const fresh=await f.marketJobRun({action:'reserve',ticket:'75',jobIds:['job'],takenIds:['job']});
+ assert.deepEqual(Array.from(fresh.value.jobIds),['job']);
+});
+test('real lock expiry survives a second lock, market reset, page replacement and unrelated admissions',async()=>{
+ for(const scenario of ['second','reset','replacement','before-take']){
+  const f=fixture(),now=Date.now(),until=new Date(now+1200000).toISOString(),reset=new Date(now+(scenario==='reset'?30000:7200000)).toISOString();
+  await f.store.set({marketData:{nextJobsResetAt:reset,jobs:[],recentJobs:[]}});
+  if(scenario==='second')await f.store.set({autoJobsCooldownsV1:[{id:'locked',market:'home',until:now-1,reset,taken:true}]});
+  await f.marketJobRun({action:'reserve',ticket:'51',takenIds:['locked'],jobIds:['locked']});
+  await f.store.set({autoJobsTracker:[{jobId:'locked',marketKey:'home',status:'skipped',lockServerId:'node-A',
+   lockExpiresAt:until,...(scenario==='before-take'?{lockBeforeTake:true}:{takeConfirmed:true})}]});
+  if(scenario==='replacement'){f.reload();await f.reconcile();}else await f.marketJobRun({action:'finish',ticket:'51'});
+  assert.equal(f.data[f.key('autoJobsLockedJobs')]?.[0]?.lockExpiresAt,until,scenario);
+  const delays=f.data[f.key('autoJobsCooldownsV1')]??[];
+  assert.equal(delays.length,['second','reset'].includes(scenario)?0:1,scenario);
+  if(scenario==='before-take')assert.equal(delays[0].taken,false);
+  const next=await f.marketJobRun({action:'reserve',ticket:'52',jobIds:['locked','sibling','other','ready'],takenIds:['locked','ready'],
+   serverJobs:[{jobId:'sibling',serverId:'node-A'},{jobId:'ready',serverId:'node-A'},{jobId:'other',serverId:'node-B'}],claimOnlyIds:['ready']});
+  assert.deepEqual(Array.from(next.value.jobIds),['other','ready'],scenario);
+ }
+});
 test('only admitted, explicitly deferred jobs are scheduled and the next completed run consumes the recheck',async()=>{
  const f=fixture(),now=Date.now(),reset=new Date(now+7200000).toISOString(),lock=new Date(now+60000).toISOString();
  const rows=['game','wait','absent','failed','claimed','expired','wrong-market','foreign','stopped'].map(jobId=>({
@@ -357,6 +401,9 @@ test('only admitted, explicitly deferred jobs are scheduled and the next complet
  // retry nor a later attempt to take it again may spend a second deposit.
  for(const takenIds of [[],['game']])assert.equal((await f.marketJobRun({action:'reserve',ticket:'52',jobIds:['game'],takenIds})).value.jobIds.length,0);
  f.data[key][0].until=now-1;
+ // Advancing only the retry allowance cannot override the game's own lock.
+ assert.equal((await f.marketJobRun({action:'reserve',ticket:'52',jobIds:['game'],takenIds:['game']})).value.jobIds.length,0);
+ f.data[f.key('autoJobsLockedJobs')].find(row=>row.jobId==='game').lockExpiresAt=new Date(now-1).toISOString();
  assert.equal((await f.marketJobRun({action:'reserve',ticket:'52',jobIds:['game']})).value.jobIds.length,0);
  assert.deepEqual(Array.from((await f.marketJobRun({action:'reserve',ticket:'52',jobIds:['game'],takenIds:['game']})).value.jobIds),['game']);
  await f.store.set({autoJobsTracker:[rows[0]]});

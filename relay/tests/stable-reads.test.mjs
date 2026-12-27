@@ -795,3 +795,113 @@ test('a silent endpoint expires and its anonymous late acknowledgement cannot ad
  f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,serverId:remote.serverId});
  assert.equal(f.packets.at(-1).event.action,'get.jobs');
 });
+
+const routeMap=(id=remote.serverId)=>Array.from({length:47},(_,i)=>({id:i?'node-'+i:id,isEndpoint:i===0}));
+function routeWire(){
+ const source=src('content-early.js'),socket={},posted=[];
+ let time=0,serial=0;
+ const f=fixture({send:(packet,fail,unknown,observer,check,done)=>{
+  if(check&&!check(socket))return false;
+  ctx.noteMarketReadRequest(socket,packet,observer);done?.();return true;
+ }});
+ const ctx=vm.createContext({getActiveSocket:()=>socket,performance:{now:()=>time},location:{origin:'https://example.test'},
+  window:{postMessage:msg=>{posted.push(msg);f.emit(msg);}},USOL_MARKET_ID:remote.marketId,HOME_MARKET_ID:'home',SOYUZ_MARKET_ID:'soyuz',DARK_MARKET_ID:'dark'});
+ vm.runInContext(src('read-runtime.js'),ctx);
+ vm.runInContext(source.slice(source.indexOf('  const marketReadRequests'),source.indexOf('  function installWebSocketProxy('))+
+  'function publish(payload,socket){ const eventName="network-map";'+
+  source.slice(source.indexOf('    if (eventName === "network-map" && payload && payload.event)'),source.indexOf('    if (eventName === "sai" && payload && payload.event)'))+'}',ctx);
+ return {...f,posted,advance:ms=>{time+=ms;f.advance(ms);},
+  external:action=>ctx.noteMarketReadRequest(socket,'42'+JSON.stringify(['event',{event:{name:'network-map',action},data:{}}])),
+  reply:(action,data={},requestId='b0065500-5501-4123-8898-'+String(++serial).padStart(12,'0'),from=socket)=>ctx.publish({event:{action},data,requestId},from)};
+}
+test('replayed map and endpoint UUIDs cannot authorize a later request or consume its live response',()=>{
+ for(const action of ['set.endpoint','get.map']){
+  const f=routeWire(),id='12345678-1111-4222-8111-0123456789ab';
+  f.external(action);f.reply(action,{servers:routeMap()},id);
+  f.external('set.endpoint');f.reply('set.endpoint',{servers:routeMap('other')});
+  f.runtime.market(remote);if(action==='get.map')f.advance(16001);
+  f.reply(action,{servers:routeMap()},id.toUpperCase());
+  assert.equal(f.packets.some(p=>p.event.action==='get.jobs'),false,action);
+  f.reply(action,{servers:routeMap()});
+  assert.equal(f.packets.at(-1).event.action,'get.jobs',action);
+  f.marketObservers.at(-1).confirm(11);
+  assert.equal(f.runtime.active(),0);
+ }
+});
+test('Chrome map-shaped endpoint receipts still finish after an earlier route timeout, including subsequent jobs reads',()=>{
+ const f=routeWire(),results=[];
+ f.runtime.market(remote,r=>results.push(r));f.advance(30001);
+ f.runtime.market(remote,r=>results.push(r));
+ const valid=routeMap();
+ for(const data of [{},{servers:[]},{servers:routeMap('elsewhere')},{servers:[...valid,{id:'another',isEndpoint:true}]},
+  {serverId:remote.serverId,servers:routeMap('elsewhere')},{serverId:remote.serverId,servers:[]},{servers:[null]},{servers:null}]){
+  f.reply('set.endpoint',data);
+ }
+ f.reply('set.endpoint',{servers:valid},undefined,{});
+ assert.equal(f.packets.length,3);
+ f.reply('set.endpoint',{servers:valid});
+ assert.equal(f.posted.at(-1).serverId,remote.serverId);
+ assert.deepEqual(f.packets.slice(3).map(p=>p.event.action),['get.options','get.lots','get.jobs']);
+ f.marketObservers.at(-1).confirm(13);f.advance(40000);
+ assert.deepEqual(results.map(r=>r.code||r.status),['ENDPOINT_UNCONFIRMED','ok']);
+ assert.equal(f.runtime.active(),0);
+});
+test('an endpoint snapshot naming a different node is never an anonymous success, even on a clean page',()=>{
+ const f=fixture();f.runtime.market(remote);
+ for(const data of [{servers:[]},{servers:routeMap('other')},{servers:routeMap(),serverId:'other'}])
+  f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,data});
+ assert.equal(f.packets.length,1);
+ f.emit({type:'COR3_WS_ENDPOINT_RESULT',success:true,data:{servers:routeMap()}});
+ assert.equal(f.packets.at(-1).event.action,'get.jobs');
+});
+test('a single on-wire map probe can use a server-assigned UUID, only for the same socket and route',()=>{
+ const f=routeWire();f.runtime.market(remote);
+ f.reply('get.map',{servers:routeMap()});f.advance(16001);
+ f.reply('get.map',{servers:routeMap()},undefined,{});
+ assert.equal(f.packets.length,2);
+ f.reply('get.map',{servers:routeMap()});
+ assert.deepEqual(f.packets.map(p=>p.event.action),['set.endpoint','get.map','get.options','get.lots','get.jobs']);
+ f.reply('get.map',{servers:routeMap()});
+ assert.equal(f.posted.at(-1).endpointProbe,null);
+ f.marketObservers.at(-1).confirm(14);
+ assert.equal(f.runtime.active(),0);
+});
+test('a missing map receipt cannot permanently quarantine the next live probe',()=>{
+ for(const mode of ['uuid','echo']){
+  const f=routeWire();
+  f.runtime.market(remote);f.advance(16001);f.advance(14000);
+  f.runtime.market(remote);
+  if(mode==='echo')f.external('get.map');
+  f.advance(16001);const id=f.packets.at(-1).requestId;
+  f.reply('get.map',{servers:routeMap()},mode==='echo'?id:undefined);
+  assert.equal(f.packets.at(-1).event.action,'get.jobs');
+  f.marketObservers.at(-1).confirm(52);assert.equal(f.runtime.active(),0);
+ }
+});
+test('overlap, route changes, stale proof and wrong endpoints never grant the read-only fallback',()=>{
+ for(const scenario of ['earlier','later','switch','stale','wrong','cancel','expired']){
+  const f=routeWire();f.runtime.market(remote);
+  if(scenario==='earlier')f.external('get.map');
+  f.advance(16001);
+  if(scenario==='later')f.external('get.map');
+  if(scenario==='switch')f.external('set.endpoint');
+  if(scenario==='cancel')f.revoke();
+  if(scenario==='expired')f.advance(15000);
+  f.reply('get.map',{servers:routeMap(scenario==='wrong'?'other':undefined)},scenario==='stale'?'relay-route-99':undefined);
+  f.reply('get.map',{servers:routeMap()});
+  assert.equal(f.packets.length,2,scenario);
+ }
+});
+test('known network links update the map and its summary together without an out-of-scope clock',()=>{
+ const s=src('content.js'),saved=[];
+ const ctx=vm.createContext({location:{origin:'test'},Cor3CenterStore:{set:x=>saved.push(x)},Date:{now:()=>12345}});
+ const start=s.indexOf('      if (event.origin===location.origin && event.data?.type === "COR3_WS_MAP_DATA")');
+ vm.runInContext('function store(event){'+s.slice(start,s.indexOf('      if (event.data && event.data.type === "COR3_DEV_TC_REACH_PROGRESS")',start))+'}',ctx);
+ const data={type:'COR3_WS_MAP_DATA',servers:routeMap(),connections:[{isHidden:true},{}],linksKnown:true};
+ ctx.store({origin:'foreign',data});ctx.store({origin:'test',data});
+ assert.equal(saved.length,1);
+ assert.deepEqual({...saved[0].networkMapSummaryV1},{servers:47,links:2,hidden:1,at:12345});
+ assert.equal(saved[0].networkMapUpdatedAt,12345);
+ ctx.store({origin:'test',data:{...data,linksKnown:false}});
+ assert.equal(saved[1].networkMapSummaryV1,null);
+});

@@ -1863,6 +1863,8 @@
   return executor==='idle'?'':c3Copy("c3.copy.checking-market-batch-status","正在核对市场任务状态");
  }
  function jobProgress(batch){
+  if(batch.phase==='complete'&&batch.total===0&&batch.lockedCount>0&&batch.unlockAt>Date.now())
+   return c3Copy('c3.job.gameLocks','小游戏冷却影响 {count} 单 · 最早 {time} 解锁',{count:batch.lockedCount,time:jobClockTime(batch.unlockAt)});
   if(batch.phase==='complete'&&batch.total===0&&!batch.unreadMarkets?.length)
    return batch.heldCount>0?c3Copy("c3.copy.some-jobs-in-the-previous-batch-are-unconfirmed","等待上轮委托结果"):c3Copy("c3.copy.no-pending-tasks-in-this-refresh","本次刷新没有待执行任务");
   const review=batch.recoveryStopped?c3Copy('c3.job.awaitingGame','正在核对游戏结果'):c3Copy("c3.copy.batch-unconfirmed-check-status","等待游戏返回委托结果");
@@ -1992,6 +1994,7 @@
      item.error==='JOB_POWER_INSUFFICIENT'?c3Copy('c3.job.powerUnavailable','装备能力不足'):
      format?c3Copy('c3.job.missingFormat','缺少支持 {format} 的解密软件',{format:format[1]}):
      item.error==='JOB_DETAILS_UNCONFIRMED'?c3Copy('c3.job.detailsPending','已接单，详情待核对'):
+     item.error==='Minigame result not confirmed'?c3Copy('c3.job.gameUnknown','小游戏结果未确认，已暂停重试'):
      item.error==='No compatible game software is available.'?c3Copy("c3.copy.no-compatible-game-software-is-available","缺少兼容的游戏软件"):item.error;
     const status=batch?factory?.resultStatus(item.status,active):item.status;
     const state=Object.hasOwn(statusLabels,status)?status:'unknown';

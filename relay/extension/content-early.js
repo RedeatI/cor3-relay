@@ -114,6 +114,64 @@
     }
   }
   const marketReadRequests = new WeakMap();
+  // The game may replace requestId with its own UUID. Only an exclusive map
+  // read actually sent on this socket can stand in for an echoed probe ID.
+  const routeMapReads = new WeakMap();
+  const routeReceipts = new WeakMap();
+  const assignedId = id => typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+  function duplicateRouteReceipt(socket,action,id) {
+    if (!socket || !assignedId(id) || (action !== "get.map" && action !== "set.endpoint")) return false;
+    const now = globalThis.performance?.now() ?? Date.now();
+    let seen = routeReceipts.get(socket);
+    if (!seen) routeReceipts.set(socket,seen=new Map());
+    const key = action+":"+id.toLowerCase();
+    if (seen.get(key)>now) return true;
+    seen.delete(key);
+    for (const [old,expires] of seen) {
+      if (expires > now && seen.size<128) break;
+      seen.delete(old);
+    }
+    seen.set(key,now+120000);
+    return false;
+  }
+  function noteRouteRead(socket, request, observer) {
+    const now = globalThis.performance?.now() ?? Date.now();
+    const pending = routeMapReads.get(socket) || [];
+    if (request.event.action === "set.endpoint") {
+      for (const row of pending) row.probe = null;
+      return;
+    }
+    if (request.event.action !== "get.map") return;
+    // Deadlines belong to individual sends. A dropped packet cannot keep
+    // renewing its own exclusion window through subsequent refreshes.
+    const queue = pending.filter(row => now < row.until);
+    for (const row of queue) row.exclusive = false;
+    const probe = observer?.endpointProbe && observer.endpointProbe === request.requestId ? observer : null;
+    queue.push({probe, exclusive:!queue.length, until:now+30000, deadline:now+14000});
+    routeMapReads.set(socket, queue.slice(-16));
+  }
+  function consumeRouteRead(socket, requestId) {
+    const queue = routeMapReads.get(socket);
+    if (!queue?.length) return null;
+    const now = globalThis.performance?.now() ?? Date.now();
+    const assigned = assignedId(requestId);
+    const matched = queue.findIndex(row => row.probe && requestId === row.probe.endpointProbe);
+    // An anonymous response cannot settle overlapping requests, even if the
+    // next response leaves only one candidate. Exact replies remain usable.
+    let index = matched;
+    if (index < 0) {
+      index = queue.findIndex(row => !row.probe || now >= row.deadline);
+      if (index < 0 && queue.length === 1 && assigned && queue[0].exclusive) index = 0;
+      if (index < 0) {
+        for (const row of queue) row.exclusive = false;
+        return null;
+      }
+    }
+    const [row] = queue.splice(index,1);
+    if (!queue.length) routeMapReads.delete(socket);
+    if (!row.probe || now >= row.deadline || !row.probe.valid()) return null;
+    return row.probe.endpointProbe;
+  }
   const lastMarketReadRequest = new Map();
   let marketReadRequestSerial = 0;
   const relaySocketSends = new WeakSet();
@@ -136,10 +194,11 @@
     });
   }
   function noteMarketReadRequest(socket, packet, marketObserver) {
-    if (typeof packet !== "string" || !packet.startsWith("42") || !(packet.includes('"get.jobs"') || packet.includes('"get.lots"'))) return;
+    if (typeof packet !== "string" || !packet.startsWith("42") || !(packet.includes('"get.jobs"') || packet.includes('"get.lots"') || packet.includes('"network-map"'))) return;
     let event;
     try { event = JSON.parse(packet.slice(2)); } catch { return; }
     const request = event?.[1];
+    if (event?.[0] === "event" && request?.event?.name === "network-map") return noteRouteRead(socket, request, marketObserver);
     if (event?.[0] !== "event" || request?.event?.name !== "market") return;
     const {action} = request.event;
     if (action !== "get.jobs" && action !== "get.lots") return;
@@ -355,6 +414,8 @@
             if (idx !== -1) trackedSockets.splice(idx, 1);
             socketLastActivity.delete(ws);
             marketReadRequests.delete(ws);
+            routeMapReads.delete(ws);
+            routeReceipts.delete(ws);
             for(const entry of window.__cor3PendingMercConfigures?.slice()||[]){
               if(entry.socket===ws)entry.onDisconnect?.();
             }
@@ -1232,6 +1293,8 @@
       }
     }
     if (eventName === "network-map" && payload && payload.event) {
+      if (socket && socket !== getActiveSocket()) return;
+      if (duplicateRouteReceipt(socket,payload.event.action,payload.requestId)) return;
       if (payload.event.action === "set.endpoint") {
         var errMsg = payload.error && payload.error.message;
         var isUnreachableErr = errMsg === "no-path-to-server" || errMsg === "server-in-maintenance" || errMsg === "market-not-reachable";
@@ -1260,22 +1323,26 @@
           }
         } else {
           var success = !payload.error;
-          var epServerId = payload.error && payload.error.serverId || null;
+          var epServerId = success ? Cor3ReadRuntimeFactory.endpointId(payload) : payload.error.serverId;
+          if (success && epServerId === null) return;
           window.postMessage({
             type: "COR3_WS_ENDPOINT_RESULT",
             success,
             data: payload.data,
             error: payload.error || null,
-            serverId: epServerId
+            serverId: epServerId ?? null
           }, "*");
         }
       }
-      if (payload.event.action === "get.map" && !payload.error && Array.isArray(payload.data?.servers)) {
+      if (payload.event.action === "get.map") {
+        const endpointProbe = consumeRouteRead(socket, payload.requestId);
+        if (payload.error || !Array.isArray(payload.data?.servers)) return;
         var servers = payload.data.servers;
         var maintenanceInfo = {};
         var serverTypeMap = {};
         for (var si = 0; si < servers.length; si++) {
           var srv = servers[si];
+          if (!srv || typeof srv.id !== "string" || !srv.id) continue;
           maintenanceInfo[srv.id] = {
             serverName: srv.serverName,
             isInMaintenance: !!srv.isInMaintenance,
@@ -1291,7 +1358,7 @@
         window.__cor3ServerTypeMap = serverTypeMap;
         window.postMessage({ type: "COR3_WS_NETWORK_MAP", servers: maintenanceInfo }, "*");
         window.postMessage({ type: "COR3_WS_MAP_DATA", servers: payload.data.servers, connections: payload.data.connections || [], linksKnown: Array.isArray(payload.data.connections),
-          endpointProbe: typeof payload.requestId==='string'&&/^relay-route-\d+$/.test(payload.requestId)?payload.requestId:null }, location.origin);
+          endpointProbe }, location.origin);
       }
       if (payload.event.action === "maintenance" && payload.data) {
         window.postMessage({ type: "COR3_WS_MAINTENANCE_STARTED" }, location.origin);

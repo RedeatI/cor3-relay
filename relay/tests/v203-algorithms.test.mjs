@@ -123,7 +123,9 @@ test('an analysis response from a revoked generation cannot trigger a new loadou
 });
 function decryptFlow(extra={}){
  const actions=[],{c}=jobContext({delay:async()=>{},humanDelay:()=>1,readDecryptAnalysis:async()=>({canDecrypt:true}),ensureDecryptOnlyLoadout:async()=>actions.push('equip'),ensureDecryptSolverEnabled:()=>{},ensureIceWallSolverEnabled:()=>{},ensureSimpleDecryptSolverEnabled:()=>{},sendCmd:cmd=>actions.push(cmd),waitForMinigameOrError:async()=>({}),waitForHackToBeDone:async()=>actions.push('solver'),stepCompleteJob:async()=>({credits:100}),...extra});
- vm.runInContext(jobSource.slice(jobSource.indexOf('  async function runDecryptFlow('),jobSource.indexOf('  function findFileInFolder(')),c);return {c,actions};
+ Object.assign(c,{addEventListener(){},removeEventListener(){},isHackMinigameOpen:()=>false});
+ vm.runInContext(jobSource.slice(jobSource.indexOf('  function formatMinigameLockError('),jobSource.indexOf('  function createWaitForHackToBeDone('))+
+  jobSource.slice(jobSource.indexOf('  async function runDecryptFlow('),jobSource.indexOf('  function findFileInFolder(')),c);return {c,actions};
 }
 test('already decryptable files retain the current gear and run the solver',async()=>{const f=decryptFlow();assert.equal((await f.c.runDecryptFlow('file','file.eb52x',{})).credits,100);assert.ok(!f.actions.includes('equip'));assert.deepEqual(f.actions,['decrypt.file','solver']);});
 test('known decoded files complete without gear changes or opening a minigame',async()=>{const f=decryptFlow();await f.c.runDecryptFlow('file','file.eb52x',{},false);assert.deepEqual(f.actions,[]);});

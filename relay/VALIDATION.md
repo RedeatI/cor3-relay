@@ -1,5 +1,51 @@
 # Relay test results
 
+## 2.5.7
+
+### Chrome game page
+
+On 2.5.6, a market refresh stopped for 30 seconds before it requested any
+jobs. Both the route reply and the later map read showed the requested
+endpoint in the server list. Neither supplied the flat server ID the reader
+expected after a timeout. The map listener also threw a separate error when
+it referenced a missing timestamp.
+
+After reloading 2.5.7 on the same page, one automatic **Decrypt & Extract**
+job finished successfully in 24 seconds. The queue returned to idle. A
+separate **Refresh all markets** check received all four job lists in 4.51
+seconds, with no new console errors and no job accepted by the read.
+
+The calendar style was applied to the running page after the reload. A visual
+check confirmed the glyph beside **Last 7 days** with all four status headings
+visible. The packaged panels were tested separately below.
+
+### Automated and isolated checks
+
+| Check | Result |
+| --- | --- |
+| Relay and reference app type checks and linters | Passed |
+| Relay source tests | 51 passed |
+| Chromium and Firefox packages | 1,370 passed per package, none skipped |
+| Release ZIPs | Each archive contained 107 files. All matched the build's SHA-256 digests. |
+| Reference app | 573 passed across 109 files, both builds passed |
+| Additional puzzle and delayed-map replays | 69 passed |
+| Packaged status panel in isolated Chrome 159, Edge 159 and Firefox 162 | 840 layout cases passed |
+
+The status checks covered all seven languages, ten themes, 300 and 450 px
+viewports, and both states of the history section. All four headings displayed
+their icons. Mouse and keyboard toggles passed in each browser.
+
+Controlled cases covered delayed and duplicate map replies, overlapping reads,
+late puzzle results, a 20-minute cooldown, shared routes, reloading during
+a lock, and a fresh read after expiry. The live check did not trigger a new
+lock. The prior daily totals combine maintenance and cooldowns, so they cannot
+identify the cause of each reported lock.
+
+**Next live check.** The Relay maintainer should observe the next naturally
+occurring cooldown on an eligible Chrome job. Check that the affected node
+stays idle while other jobs continue, then verify a fresh eligible result
+before a single resumption, with no second deposit.
+
 ## 2.5.6
 
 Tested on Windows with Node.js 24.14.1. Both archives contain 107 runtime files.

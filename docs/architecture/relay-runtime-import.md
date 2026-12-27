@@ -1146,3 +1146,49 @@ appears immediately. Controls become visible on the first usable answer, with
 a 520 ms fallback from DOM readiness for offline tabs. Later game-language
 changes still reach the visible panel. Diagnostic entries share the daily
 action row so the first log does not shift the sections below it.
+
+## Relay 2.5.7 · Market reads and game cooldowns
+
+### Confirm the route before reading jobs
+
+The game can acknowledge a route change with a map. When a response contains a
+server list, exactly one row must mark itself as the endpoint and its ID must
+agree with any explicit server ID. A contradictory map always fails this check.
+After an endpoint timeout, a later read needs a named endpoint. A map summary
+and its full snapshot use the same observation time.
+
+The read reports a delay at five seconds. At 16 seconds it can ask for the
+map once. It releases the lease at 30 seconds if the endpoint remains unknown.
+The fallback never repeats the route change. The bridge tracks actual sends on
+each socket, keeping at most 16 pending map reads. A probe accepts its own
+echoed ID, or a server-assigned UUID when the read was exclusive throughout.
+Another route change invalidates the probe. It must still be live within 14
+seconds of sending, in the original scope, with the requested endpoint selected.
+The bridge discards duplicate route receipts by action and UUID using a bounded
+two-minute cache.
+
+### Keep one attempt per game challenge
+
+A started challenge retains its pending move through visibility changes,
+overlapping views and delayed responses. ICE Wall checks the visible timer,
+target and board together before acting. A new preview alone cannot turn an
+old board into another round. A missing response allows status reads. Only a
+confirmed refusal before a challenge starts can trigger an equipment retry.
+If the game reports unmet conditions on file delivery, Relay can retry delivery
+once with fresh evidence that the same job is still taken and ready. That
+retry never opens the game again.
+
+Manual and automatic collection and the final reservation check honor game
+deadlines for jobs and shared servers. An affected offer waits before paying
+a deposit. Independent jobs and verified reward claims remain available.
+The account store keeps up to 1,000 lock records, including routes and recent
+expirations from the last day, so a reload cannot turn an old market snapshot
+into permission to start. Only the market clock sees the intersection of
+locked server IDs and current market summaries.
+
+When automatic reads and runs are enabled, the clock schedules a fresh read
+two seconds after a known expiry that falls before the market reset. Recovery
+requires a complete read in the current document and matching acceptance
+state. The existing single automatic resumption limit still applies. C3
+displays the earliest applicable unlock time and records each deadline once
+per page without including job, file or server identifiers.

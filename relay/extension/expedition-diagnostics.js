@@ -16,6 +16,7 @@
     "ice-progress": "ICE Wall 自动破解正在匹配",
     "ice-complete": "ICE Wall 自动破解已完成",
     "ice-error": "ICE Wall 自动破解报告错误",
+    "game-lock": "小游戏进入冷却",
     "expeditions": "收到雇佣兵远征列表",
     "drone-options": "收到无人机状态",
     "credit-floor": "余额低于设定值，暂缓派遣",
@@ -75,6 +76,13 @@
     currentEntries();
     if (!logDocumentId) return;
     const now = Date.now();
+    if (code === "game-lock") {
+      if (!Number.isSafeInteger(reason) || reason <= now || reason > 8.64e15 ||
+          entries.some(entry => entry.code === code && entry.unlockAt === reason)) return;
+      entries.push({at:now,code,text:messages[code],unlockAt:reason});
+      if (entries.length > 40) entries.shift();
+      return;
+    }
     const last = entries.at(-1);
     if (last?.code === code && (last.reason || null) === (reason || null) && now - last.at < 5000) return;
     entries.push({ at: now, code, text: messages[code] + (Object.hasOwn(iceReasons, reason) ? "：" + iceReasons[reason] : ""), ...(Object.hasOwn(iceReasons, reason) ? {reason} : {}) });
@@ -209,6 +217,15 @@
         linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df),linear-gradient(#8bd3df,#8bd3df);
       background-position:center 6px,center 10px,center 14px;
       background-size:10px 1.5px;
+    }
+    .diagnostic-week summary::before {
+      --ink:linear-gradient(#8bd3df,#8bd3df);
+      background-image:var(--ink),var(--ink),var(--ink),var(--ink),var(--ink),
+        var(--ink),var(--ink),var(--ink),var(--ink),var(--ink);
+      background-position:7px 3px,13px 3px,center 5px,center 8px,center 16px,
+        4px 5px,17px 5px,7px 11px,10px 11px,13px 11px;
+      background-size:2px 4px,2px 4px,14px 1px,14px 1px,14px 1px,
+        1px 12px,1px 12px,2px 2px,2px 2px,2px 2px;
     }
     .diagnostic-events summary::before {
       background-image:
@@ -605,13 +622,14 @@
   }
   function localizedLocalEvent(entry) {
     if (!Object.hasOwn(messages, entry.code)) return entry.text;
+    if (entry.code === "game-lock") return c3Copy('c3.job.gameLockEvent','小游戏冷却至 {time}',{time:time(entry.unlockAt)});
     const event = c3Copy("c3.status.event." + entry.code, messages[entry.code]);
     if (!Object.hasOwn(iceReasons, entry.reason)) return event;
     const reason = c3Copy("c3.status.reason." + entry.reason, iceReasons[entry.reason]);
     return c3Copy("c3.status.event-with-reason", "{event}：{reason}", { event, reason });
   }
   function eventCategory(code, local = false) {
-    if (local) return code === "ready" ? "connection" : code.startsWith("ice-") ? "puzzle" : "expedition";
+    if (local) return code === "ready" ? "connection" : code.startsWith("ice-") || code === "game-lock" ? "puzzle" : "expedition";
     if (/^(market|jobs)\./.test(code)) return "market";
     if (/^(expedition[.-]|mercenary[.-]|drone[.-])/.test(code)) return "expedition";
     if (code.startsWith("daily.")) return "daily";

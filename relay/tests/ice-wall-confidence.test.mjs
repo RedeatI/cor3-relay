@@ -12,19 +12,20 @@ test('a single partly revealed candidate cannot exclude an entirely unrevealed p
  add(10,null);add(2,'C');assert.equal(c.confidentCandidate(map,pattern,new Set()).col,0);
 });
 
-function puzzle({duplicate=false}={}) {
+function puzzle({duplicate=false,full=false,mounted=true}={}) {
  const selectors = {
   counter: '[data-sentry-element="SidebarCounterStyled"]',
   clock: '[data-sentry-element="TimerBoxesStyled"]',
   preview: '[data-component-name="TargetPreview"]',
   board: '[data-component-name="WallBoard"]'
  };
- let now = 0, serial = 0, active = true;
+ let now = 0, serial = 0, active = true, overlapping = false;
  const timers = new Map(), clicks = [], statuses = [];
  const observers = new Set();
  const counter = { textContent: '0/3' };
  let clock = null;
- const app = { innerText:"", querySelector(selector) {
+ const app = { innerText:"",get isConnected(){return mounted;},getClientRects:()=>active&&mounted?[{}]:[],
+  getAttribute:key=>key==='data-component-name'?'IceWallBreakApplication':null,querySelector(selector) {
   return ({[selectors.counter]:counter,[selectors.clock]:clock,[selectors.preview]:preview,[selectors.board]:board})[selector] ?? null;
  }};
  function region(signature, offset, owner) {
@@ -54,7 +55,14 @@ function puzzle({duplicate=false}={}) {
   timers.set(id,{callback, at:now + delay, repeat});
   return id;
  };
- const window = { __iceWallGameEnded:false };
+ const handlers=new Set();
+ let enabled=true;
+ const window = { __iceWallGameEnded:false,
+  __cor3SolverLifecycle:{begin:()=>({valid:()=>enabled,finish:()=>{},sleep:ms=>new Promise(resolve=>schedule(resolve,ms))})},
+  addEventListener:(type,fn)=>{if(type==='message')handlers.add(fn);},
+  removeEventListener:(type,fn)=>{if(type==='message')handlers.delete(fn);},
+  postMessage:msg=>statuses.push(msg)
+ };
  const ctx = {
   window, masterAllowed:()=>true, findIceWallApp:()=>active ? app : null,
   Date:{now:()=>now}, MouseEvent:class {},
@@ -63,7 +71,8 @@ function puzzle({duplicate=false}={}) {
    observe(node){ this.node=node;observers.add(this); }
    disconnect(){ observers.delete(this); }
   },
-  document:{addEventListener(){},removeEventListener(){}},
+  document:{documentElement:{},querySelectorAll:()=>mounted?(overlapping?[{...app},app]:[app]):[],addEventListener(){},removeEventListener(){}},
+  location:{origin:'https://example.test'},console:{log(){}},getComputedStyle:()=>({visibility:'visible'}),
   setTimeout:schedule, setInterval:(callback, delay) => schedule(callback,delay,delay),
   clearTimeout:id=>timers.delete(id), clearInterval:id=>timers.delete(id),
   sleep:delay=>new Promise(resolve=>schedule(resolve,delay)),
@@ -71,7 +80,7 @@ function puzzle({duplicate=false}={}) {
  };
  const geometry = src.slice(src.indexOf('const COL_STEP'),src.indexOf('// Post a status'));
  const scope = src.slice(src.indexOf('	// --- Glyph Fingerprinting'),src.indexOf('	// --- Watcher & External API'));
- vm.runInNewContext(geometry+scope,ctx);
+ if(!full)vm.runInNewContext(geometry+scope,ctx);
 
  async function advance(ms) {
   const end = now + ms;
@@ -91,10 +100,13 @@ function puzzle({duplicate=false}={}) {
  return {
   app, ctx, clicks, statuses, timers, advance, observers,
   async render() {
-   for (const observer of [...observers]) if (observer.node===app) observer.callback();
+   for (const observer of [...observers]) if (observer.node===app||full) observer.callback([{type:'childList',addedNodes:[app],removedNodes:[]}]);
    await new Promise(setImmediate);
   },
-  start:()=>ctx.runIceWallSolver(),
+  start:()=>full?vm.runInNewContext(src,ctx):ctx.runIceWallSolver(),
+  mount:value=>{mounted=value;}, visible:value=>{active=value;},disable:()=>{enabled=false;},
+  overlap:value=>{overlapping=value;},
+  announce:(type='COR3_ICE_WALL_MINIGAME_START')=>{for(const receive of [...handlers])receive({source:window,origin:ctx.location.origin,data:{type}});},
   setCount:(completed,total=3)=>{counter.textContent=completed+'/'+total},
   setClock:textContent=>{clock={textContent}},
   setTarget:signature=>{preview=region(signature,0,'preview')},
@@ -104,7 +116,7 @@ function puzzle({duplicate=false}={}) {
    const newSide=region(signature,20,owner).querySelectorAll();
    board.querySelectorAll=()=>[...oldSide,...newSide];
   },
-  stop:()=>{active=false}
+  stop:()=>{active=false;mounted=false;}
  };
 }
 
@@ -317,4 +329,57 @@ test('a background tab can finish from reveals and counter changes before a sing
  await run;
  assert.equal(f.observers.size,0);
  assert.equal(f.timers.size,0);
+});
+
+test('a completed window can start again on a fresh deal even if the end notice was lost or the SVG was reused',async()=>{
+ for(const ended of [true,false])for(const reused of [true,false]){
+  const f=puzzle({full:true});f.start();await f.render();
+  f.setCount(3);await f.render();assert.equal(f.statuses.at(-1).state,'complete');
+  if(ended)f.announce('COR3_ICE_WALL_GAME_ENDED');
+  f.announce();await f.render();
+  f.setCount(0);await f.render();
+  assert.equal(f.clicks.length,1);
+  f.setTarget(20);
+  if(reused)f.paintBoard(20,'fresh');else f.setBoard(20,'fresh');
+  await f.render();assert.deepEqual(f.clicks.map(x=>x.owner),['first','fresh']);
+  f.disable();f.announce('COR3_STOP_ICE_WALL_SOLVER');await new Promise(setImmediate);
+  assert.equal(f.timers.size,0);assert.equal(f.observers.size,0);
+ }
+});
+test('overlapping visible windows hold a pending move without repeating it after the second window closes',async()=>{
+ const f=puzzle({full:true});f.start();await f.render();
+ f.overlap(true);await f.render();await f.advance(300);
+ f.overlap(false);await f.render();await f.advance(300);
+ assert.equal(f.clicks.length,1);
+ f.setCount(1);f.setTarget(20);f.setBoard(20,'second');await f.render();
+ assert.deepEqual(f.clicks.map(x=>x.owner),['first','second']);
+ f.disable();f.announce('COR3_STOP_ICE_WALL_SOLVER');await new Promise(setImmediate);
+ assert.equal(f.timers.size,0);assert.equal(f.observers.size,0);
+});
+test('a late board still starts after 46 seconds in the same loading view',async()=>{
+ const f=puzzle();f.setBoard(undefined);const run=f.start();
+ await f.advance(46000);f.setClock('1M00S');f.setBoard(10,'late');await f.render();
+ assert.deepEqual(f.clicks.map(c=>c.owner),['late']);
+ f.setCount(3);await f.render();await run;assert.equal(f.statuses.at(-1).state,'complete');
+});
+test('the same visible clock governs feedback and the next target even on a simultaneous zero',async()=>{
+ const f=puzzle();f.setClock('0M01S');const run=f.start();await f.advance(900);
+ f.setClock('0M00S');f.setCount(1);f.setTarget(20);f.setBoard(20,'expired');await f.render();
+ assert.equal(f.clicks.length,1);await run;assert.equal(f.observers.size,0);
+});
+test('a new preview does not authorize a coincidental match on the old board',async()=>{
+ const f=puzzle();f.paintBoard(20,'old',true);const run=f.start();await f.render();
+ f.setCount(1);f.setTarget(20);await f.render();assert.equal(f.clicks.length,1);
+ f.setBoard(20,'next');await f.render();assert.deepEqual(f.clicks.map(c=>c.owner),['first','next']);
+ f.setCount(3);await f.render();await run;
+});
+test('document mutations wake hidden ICE and neither a late start nor a visibility gap resubmits',async()=>{
+ const f=puzzle({full:true,mounted:false});f.setClock('1M00S');f.start();
+ f.announce();f.mount(true);await f.render();await f.render();
+ assert.equal(f.clicks.length,1);
+ f.announce();await f.advance(500);f.visible(false);await f.advance(500);f.visible(true);await f.advance(500);
+ assert.equal(f.clicks.length,1);
+ f.setCount(1);f.setTarget(20);f.setBoard(20,'second');await f.render();
+ assert.deepEqual(f.clicks.map(c=>c.owner),['first','second']);
+ f.disable();await f.advance(2000);assert.equal(f.observers.size,0);assert.equal(f.timers.size,0);
 });

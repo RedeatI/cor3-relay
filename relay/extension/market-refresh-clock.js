@@ -1,7 +1,7 @@
 /* Persistent cached deadlines, checked against wall time. No UI countdown is read. */
 (function(root){'use strict';
  const key='marketRefreshClockV1',markets={home:'marketData',dark:'darkMarketData',soyuz:'soyuzMarketData',usol:'usolMarketData'};
- const keys=[key,'autoUpdateMarkets','autoRunMarketJobsEnabled','autoFinishAllJobsEnabled','autoJobsCooldownsV1','marketReadProofs',...Object.values(markets).flatMap(k=>[k+'SummaryV1',k+'UpdatedAt'])];
+ const keys=[key,'autoUpdateMarkets','autoRunMarketJobsEnabled','autoFinishAllJobsEnabled','autoJobsCooldownsV1','autoJobsLockedJobs','marketReadProofs',...Object.values(markets).flatMap(k=>[k+'SummaryV1',k+'UpdatedAt'])];
  const invalidatingKeys=[...keys,...Object.values(markets)];
  const firstRetryMs=60000,maxRetryMs=900000,maxAttempts=5;
  const quietReadLimitMs=120000;
@@ -13,12 +13,25 @@
   const unknownAt=timestamps.length?Math.min(...timestamps)+600000:!back&&Number(state.cacheProbeAt)>0?Number(state.cacheProbeAt):observed+600000;
   const retryByMarket={},due=[],rechecks={};
   if(data.autoRunMarketJobsEnabled!==false&&data.autoFinishAllJobsEnabled!==true&&data.autoUpdateMarkets!==false){
+   const schedule=(market,until)=>{
+    if(!Number.isFinite(until)||until<=0||!(until<deadlines[market]))return;
+    const proof=data.marketReadProofs?.[market];
+    if(proof?.status==='ok'&&(!documentId||proof.documentId===documentId)&&proof.complete===true&&proof.at>=until&&proof.at<=now+1000)return;
+    rechecks[market]=Math.min(rechecks[market]??Infinity,until+2000);
+   };
+   for(const lock of Array.isArray(data.autoJobsLockedJobs)?data.autoJobsLockedJobs:[]){
+    if(!lock?.jobId&&!lock?.serverOnly)continue;
+    const until=Date.parse(lock.lockExpiresAt);
+    if(!(until>now-86400000))continue;
+    for(const [market,key] of Object.entries(markets)){
+     const summary=data[key+'SummaryV1']||data[key];
+     if(lock.market===market||(!lock.market&&lock.jobId)||lock.lockServerId&&summary?.jobServerIds?.includes(lock.lockServerId))schedule(market,until);
+    }
+   }
    for(const item of Array.isArray(data.autoJobsCooldownsV1)?data.autoJobsCooldownsV1:[]){
     if(!item||!Object.hasOwn(markets,item.market)||!Number.isFinite(item.until)||item.until<=0||
        deadlines[item.market]!==Date.parse(item.reset)||item.until>=deadlines[item.market])continue;
-    const proof=data.marketReadProofs?.[item.market];
-    if(proof?.status==='ok'&&(!documentId||proof.documentId===documentId)&&proof.complete===true&&proof.at>=item.until&&proof.at<=now+1000)continue;
-    rechecks[item.market]=Math.min(rechecks[item.market]??Infinity,item.until+2000);
+    schedule(item.market,item.until);
    }
   }
   // Older saved clocks carried one cooldown. Import its remaining minute once.

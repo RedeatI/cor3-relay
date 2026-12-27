@@ -1,6 +1,22 @@
 /* Callback reads share one attempt per key. Callers retain the endpoint until a
  * terminal result. Endpoint changes require a response. Quotes can expire. */
 (function(root){'use strict';
+ // Undefined is the legacy anonymous receipt. Null is contradictory evidence
+ // and must never be treated as an anonymous acknowledgement.
+ function endpointId(row){
+  const payload=row?.data;
+  let id=row?.serverId??payload?.serverId??undefined;
+  if(id!==undefined&&(typeof id!=='string'||!id||payload?.serverId!=null&&payload.serverId!==id))return null;
+  for(const source of [row,payload]){
+   if(!source||!Object.hasOwn(source,'servers'))continue;
+   if(!Array.isArray(source.servers))return null;
+   const selected=source.servers.filter(node=>node?.isEndpoint===true);
+   const selectedId=selected[0]?.id;
+   if(selected.length!==1||typeof selectedId!=='string'||!selectedId||id!==undefined&&id!==selectedId)return null;
+   id=selectedId;
+  }
+  return id;
+ }
  function create({epoch,allowed,listen,send,configure,retireConfigure=()=>{},pickConfig,trackMarket=()=>{},unreachable=()=>null,notify=()=>{},setTimer=setTimeout,clearTimer=clearTimeout,setPending=()=>{}}){
   const runs=new Map();
   let mercQuoteSerial=0;
@@ -59,14 +75,13 @@
     if(data.type===spec.unreachableType)return !!spec.unreachableType;
     if(data.type==='COR3_WS_MAP_DATA')return proof!==null&&data.endpointProbe===proof;
     if(data.type!=='COR3_WS_ENDPOINT_RESULT')return false;
-    const server=data.serverId||data.data?.serverId;
-    return server?server===spec.serverId:!requireNamedEndpoint;
+    const server=endpointId(data);
+    return server===undefined?!requireNamedEndpoint:server===spec.serverId;
    };
    const remove=op.on(relevant,data=>{
     const fallback=data.type==='COR3_WS_MAP_DATA';
     if(fallback){
-     const active=Array.isArray(data.servers)?data.servers.filter(s=>s?.isEndpoint===true):[];
-     if(active.length!==1||active[0].id!==spec.serverId)return;
+     if(!Array.isArray(data.servers)||endpointId(data)!==spec.serverId)return;
     }
     complete=true;
     remove();timeout();retry();expiry();clearPending();
@@ -78,7 +93,9 @@
    const retry=op.later(()=>{
     // Read the in-game map once. A delayed route change is never sent twice.
     proof='relay-route-'+(++routeReadId);
-    try{send('42'+JSON.stringify(['event',{event:{name:'network-map',action:'get.map'},data:{},requestId:proof}]));}catch{}
+    const valid=()=>op.valid()&&!complete;
+    try{send('42'+JSON.stringify(['event',{event:{name:'network-map',action:'get.map'},data:{},requestId:proof}]),
+     undefined,undefined,{endpointProbe:proof,valid},valid);}catch{}
    },16000);
    const expiry=op.later(()=>op.finish({status:'cancelled',code:'ENDPOINT_UNCONFIRMED'}),30000);
    op.cleanup(()=>{if(!complete&&blocked)requireNamedEndpoint=true;});
@@ -190,5 +207,5 @@
   }
   return Object.freeze({market,mercenaries,droneOptions,cancelAll(){for(const op of [...runs.values()])op.finish({status:'cancelled',code:'READ_CANCELLED'});},active:()=>runs.size});
  }
- root.Cor3ReadRuntimeFactory=Object.freeze({create});
+ root.Cor3ReadRuntimeFactory=Object.freeze({create,endpointId});
 })(globalThis);

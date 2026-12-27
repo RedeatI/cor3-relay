@@ -142,6 +142,23 @@ test('a confirmed missing game prerequisite excludes repeated nodes and preserve
  await assert.rejects(mixed.result,/still unreachable/);
  assert.deepEqual(mixed.checks,['missing','alternate']);
 });
+test('one locked route node is excluded across alternative paths while an independent route remains usable',async()=>{
+ const code=src('auto-job-solver.js'),node=id=>({id,name:id}),target=node('target');
+ for(const alt of [false,true]){
+  const paths=[[node('locked'),target],[node('locked'),node('next'),target]];
+  if(alt)paths.push([node('free'),target]);
+  const visits=[],until=new Date(Date.now()+1200000).toISOString();
+  const c=vm.createContext({state:{serverLocks:new Map()},getServerNameById:id=>id,log(){},fetchMapData:async()=>{},
+   delay:async()=>{},humanDelay:()=>0,checkPathMaintenance:async()=>({blocked:false}),
+   serverMap:{isReady:()=>true,findAllPaths:()=>paths,findBestReachablePath:()=>paths[0],getServer:()=>null},
+   _sendSetEndpoint:async id=>({ok:id!==target.id||visits.includes('free'),unreachable:id===target.id&&!visits.includes('free')}),
+   stepLogin:async id=>{visits.push(id);if(id==='locked')throw Object.assign(Error('minigame-locked'),{lockExpiresAt:until});}});
+  vm.runInContext(code.slice(code.indexOf('  async function stepSetEndpoint('),code.indexOf('  async function stepLogin(')),c);
+  if(alt)await c.stepSetEndpoint('target');
+  else await assert.rejects(c.stepSetEndpoint('target'),e=>e.lockExpiresAt===until&&e.lockServerId==='locked');
+  assert.deepEqual(visits,alt?['locked','free']:['locked']);
+ }
+});
 test('retained engines stop on unknown endpoint outcome instead of caching or continuing',async()=>{
  for(const [name,method,end] of [
   ['auto-job-solver.js','stepSetEndpoint','stepLogin'],
@@ -174,19 +191,26 @@ test('seller loadout confirmation needs the exact hardware and does not repeat w
 });
 test('post-minigame login requires an acknowledged success receipt in both retained engines',async()=>{
  for(const name of ['auto-job-solver.js','auto-valuable-seller.js']){
-  const code=src(name),start=code.indexOf('  async function confirmLoginReceipt()');
+  const code=src(name),start=code.indexOf('  async function confirmLoginReceipt(');
   const end=code.indexOf('  async function ',start+4);
   let response;
-  const context=vm.createContext({waitForEvent:async(type,ms)=>{
+  const context=vm.createContext({waitForEvent:async(type,ms,accept)=>{
    assert.equal(type,'COR3_AUTOJOB_SAI_LOGIN_RESULT');assert.equal(ms,10000);
+    if(name==='auto-job-solver.js'){
+     assert.equal(accept({data:{serverId:'other'}}),false);
+     assert.equal(accept({data:{serverId:'target'}}),true);
+    }
    if(response===null)throw Error('fixture timeout');return response;
   }});
   vm.runInContext(code.slice(start,end),context);
   for(const unconfirmed of [null,{}, {data:{success:false}}, {data:{success:true},error:{kind:'rejected'}}]){
-   response=unconfirmed;await assert.rejects(context.confirmLoginReceipt(),/Login outcome was not confirmed/);
+   response=unconfirmed;await assert.rejects(context.confirmLoginReceipt('target'),/Login outcome was not confirmed/);
   }
-  response={data:{success:true}};await context.confirmLoginReceipt();
-  assert.equal(code.match(/await confirmLoginReceipt\(\)/g)?.length,3);
+  response={data:{success:true}};await context.confirmLoginReceipt('target');
+  if(name==='auto-job-solver.js'){
+   assert.equal(code.match(/sendCmd\("login\.with-access"/g)?.length,2);
+   assert.equal(code.match(/sendCmd\("login\.with-access",[^;]+;\s*await confirmLoginReceipt\(serverId\)/g)?.length,2);
+  }else assert.equal(code.match(/await confirmLoginReceipt\(\)/g)?.length,3);
  }
 });
 test('late tracker persistence is observed before handing the thread back',async()=>{const f=fixture();await f.manager.begin(f.scope());await flush();await f.next(1000,()=>{f.receipt().execution.finishedAt=f.now();f.data.autoJobsRunning=false;f.queue.active=null;});assert.equal(f.manager.status(f.scope()).phase,'finishing');assert.equal(f.manager.status(f.scope()).ready,false);await f.next(500,()=>f.data.autoJobsTracker[0].status='done');assert.equal(f.manager.status(f.scope()).phase,'complete');});
@@ -648,6 +672,42 @@ test('nonblocking task notices continue through the real loop without admitting 
  assert.equal(state._currentJobRef,null);
  assert.ok(!state.abortFlag);
 });
+test('manual refresh reports jobs on cooldown and earliest unlock without starting a batch',async()=>{
+ const f=fixture(),until=f.now()+1200000;
+ f.data.marketData.jobs.push(...['two','three'].map(id=>({id,name:'Data Download',serverId:'alpha'})));
+ f.data.autoJobsLockedJobs=[
+  {serverOnly:true,lockServerId:'alpha',lockExpiresAt:new Date(until).toISOString()},
+  {jobId:'job1',lockExpiresAt:new Date(until+5000).toISOString()}];
+ await f.manager.begin(f.scope());await flush();
+ const state=f.manager.status(f.scope());
+ assert.equal(state.lockedCount,3);assert.equal(state.unlockAt,until);
+ assert.equal(state.phase,'complete');assert.equal(state.total,0);
+ assert.deepEqual(f.calls.map(x=>x.action),['refreshAllMarketsSeq']);
+});
+test('a game lock or missing result defers untouched siblings before any deposit',async()=>{
+ for(const mode of ['locked','uncertain']){
+ const code=src('auto-job-solver.js'),until=new Date(Date.now()+1200000).toISOString();
+ const queue=['alpha','alpha','beta'].map((serverId,i)=>({serverId,jobId:'job'+i,name:'Data Download',type:'Data Download',status:'pending'}));
+ const state={jobQueue:queue,serverLocks:new Map(),unconfirmedNodes:new Set()},taken=[];
+ const c=vm.createContext({state,log(){},sendCmd(){},updateTracker(){},saveCompletedResultsIncremental(){},humanDelay:()=>0,
+  delay:async()=>{},friendlyError:x=>x,isJobBugged:()=>false,ensureLoadoutForJob:async()=>{},waitForMinigameWindow:async()=>null,
+  solveJob:async job=>{
+   taken.push(job.jobId);job.takeConfirmed=true;
+    if(mode==='uncertain'&&job.serverId==='alpha'){
+     state.unconfirmedNodes.add('alpha');
+     throw Object.assign(Error('Minigame result not confirmed'),{code:'JOB_CHALLENGE_UNCONFIRMED'});
+    }
+   if(job.serverId==='alpha')throw Object.assign(Error('minigame-locked'),{lockExpiresAt:until,lockServerId:'alpha'});
+   return {credits:1,reputation:1,renown:1};
+  }});
+ await vm.runInContext('(async()=>{'+code.slice(code.indexOf('      const internalRetries = new Set();'),code.indexOf('      var doneCount ='))+'})()',c);
+ assert.deepEqual(taken,['job0','job2']);
+ assert.deepEqual(queue.map(j=>j.status),['skipped','skipped','done']);
+ if(mode==='locked'){assert.equal(queue[1].lockBeforeTake,true);assert.equal(queue[1].lockExpiresAt,until);}
+ else {assert.equal(queue[1].error,'Minigame result not confirmed');assert.equal(queue[1].lockExpiresAt,undefined);}
+ assert.equal(queue[1].executionStartedAt,undefined);
+ }
+});
 test('late exact terminal tracker corrects an uncertain batch without replay',async()=>{
  const f=fixture();
  await f.manager.begin(f.scope());await flush();
@@ -696,13 +756,116 @@ test('game stat refusal stops on unchanged equipment, even if a swap reports suc
    masterAllowed:()=>true,location:{origin:"https://cor3.gg"},window:{addEventListener(_,fn){fn({source:this,origin:"https://cor3.gg",data:{type:'COR3_AUTOJOB_SAI_HACK_START',error:{message:'sai-hack-impossible'}}});},removeEventListener(){}},
    tryLoadoutSwapForError:async()=>{swaps++;return swap;}
   });
-  vm.runInContext(code.slice(code.indexOf('  async function stepLogin('),code.indexOf('  async function stepTakeJob(')),c);
+  c.isHackMinigameOpen=()=>false;
+  vm.runInContext(code.slice(code.indexOf('  function formatMinigameLockError('),code.indexOf('  function createWaitForHackToBeDone('))+
+   code.slice(code.indexOf('  async function stepLogin('),code.indexOf('  async function stepTakeJob(')),c);
   await assert.rejects(c.stepLogin('target'),{code:'JOB_LOADOUT_UNAVAILABLE'});
   assert.equal(starts,swap?2:1);
   assert.equal(swaps,1);
  }
 });
 
+function challengeFixture(mode) {
+ const code=src('auto-job-solver.js'),listeners=new Set(),commands=[],origin='https://example.test',serverId='node-1';
+ const lockExpiresAt=new Date(Date.now()+1200000).toISOString();
+ const window={__cor3MasterGate:{snapshot:()=>({generation:1})},addEventListener(_,fn){listeners.add(fn);},removeEventListener(_,fn){listeners.delete(fn);}};
+ const emit=(type,data,error)=>{for(const fn of [...listeners])fn({origin,source:window,data:{type:'COR3_AUTOJOB_'+type,data,error}});};
+ const lock=()=>emit('MINIGAME_LOCKED',{serverId,lockExpiresAt});
+ const c=vm.createContext({window,location:{origin},state:{},log(){},getServerNameById:x=>x,delay:async()=>{},humanDelay:()=>0,masterAllowed:()=>true,
+  ensureDecryptSolverEnabled(){},ensureIceWallSolverEnabled(){},ensureSimpleDecryptSolverEnabled(){},friendlyError:x=>x,
+  safeTimeout:()=>1,safeClearTimeout(){},isHackMinigameOpen:()=>mode==='busy',detectHackType:async()=>null,
+  getMarketNameById:()=> 'HOME',tryLoadoutSwapForError:async()=>{commands.push('swap');return true;},
+  readDecryptAnalysis:async()=>({canDecrypt:true}),stepCompleteJob:async()=>{
+   commands.push('complete');
+   if(mode==='success-after-lock')emit('MINIGAME_LOCKED',{jobId:'job',fileId:'file',lockExpiresAt});
+   if(mode.startsWith('recheck-')&&commands.filter(x=>x==='complete').length===1)throw Error('job-conditions-not-met');
+   return {credits:1};
+  },
+  waitForEvent:async(name,ms,predicate)=>{
+   if(name==='COR3_WS_MARKET'){
+    const jobsReadId=mode==='recheck-stale'?1:Date.now();
+    const row={id:'job',status:mode==='recheck-terminal'?'FAILED':'TAKEN',canComplete:mode!=='recheck-not-ready'};
+    const market={market:{id:mode==='recheck-foreign'?'dark':'home'},recentJobs:[row],relayJobsReadId:jobsReadId};
+    const reply=mode==='recheck-options'?{market}:{market,jobsReadId,hasRecentJobs:true};
+    if(!predicate(reply))throw Error('unrelated reply');
+    return reply;
+   }
+   return {data:name.endsWith('LOGIN_RESULT')?{success:true}:{serverId,activeAccesses:!['unconfirmed','start-refused'].includes(mode)&&commands.includes('hack.start')?[{id:'grant'}]:[]}};
+  },
+  sendCmd(cmd){
+   commands.push(cmd);
+   if(!['hack.start','decrypt.file'].includes(cmd))return;
+   queueMicrotask(()=>{
+    if(mode==='first')return lock();
+    if(mode==='foreign-server')emit('MINIGAME_LOCKED',{serverId:'node-2',lockExpiresAt});
+    if(mode==='start-refused'){
+     if(cmd==='hack.start')emit('SAI_HACK_START',{serverId},{message:'sai-hack-impossible'});
+     else emit('DESKTOP_FILE',{fileId:'file'},{message:'missing-software'});
+     emit('MINIGAME_START',cmd==='hack.start'?{serverId}:{fileId:'file'});
+    }
+    if(mode==='foreign')emit('MINIGAME_LOCKED',{serverId:'node-2',jobId:'foreign',fileId:'other',lockExpiresAt});
+    emit(cmd==='hack.start'?'SAI_HACK_START':'MINIGAME_START',cmd==='hack.start'?{serverId}:{fileId:'file'});
+    setImmediate(()=>{
+     if(mode==='late')cmd==='hack.start'?lock():emit('MINIGAME_LOCKED',{jobId:'job',fileId:'file',lockExpiresAt});
+     emit('SAI_UPDATE',{serverId});
+    });
+   });
+  }
+ });
+ const section=(a,b)=>code.slice(code.indexOf(a),code.indexOf(b,code.indexOf(a)));
+ vm.runInContext(src('loadout-algorithms.js'),c);window.Cor3LoadoutAlgorithms=c.Cor3LoadoutAlgorithms;
+ vm.runInContext(section('  function formatMinigameLockError(','  function ensureDecryptSolverEnabled(')+
+  section('  function waitForMinigameOrError(','  // src/auto-job-solver/steps.js')+
+  section('  async function confirmLoginReceipt(','  async function stepTakeJob(')+
+  section('  async function runDecryptFlow(','  function findFileInFolder(')+
+  'var waitForHackToBeDone=createWaitForHackToBeDone(log,()=>false);',c);
+ return {commands,listeners,lockExpiresAt,login:()=>c.stepLogin(serverId),file:()=>c.runDecryptFlow('file','sample',{jobId:'job',marketId:'home'},true)};
+}
+test('server and file equipment errors cannot restart a challenge that has actually started',async()=>{
+ for(const kind of ['login','file']){
+  const f=challengeFixture('start-refused');
+  if(kind==='login')await assert.rejects(f.login(),{code:'JOB_CHALLENGE_UNCONFIRMED'});
+  else await f.file();
+  assert.equal(f.commands.filter(cmd=>['hack.start','decrypt.file'].includes(cmd)).length,1);
+  assert.equal(f.commands.includes('swap'),false);
+  assert.equal(f.listeners.size,0);
+ }
+});
+test('rejected file delivery only retries on fresh, matching TAKEN proof and never reopens the puzzle',async()=>{
+ for(const mode of ['ready','not-ready','stale','foreign','terminal','options']){
+  const f=challengeFixture('recheck-'+mode);
+  if(mode==='ready')await f.file();
+  else await assert.rejects(f.file(),{code:'JOB_CHALLENGE_UNCONFIRMED'});
+  assert.equal(f.commands.filter(x=>x==='decrypt.file').length,1,mode);
+  assert.equal(f.commands.filter(x=>x==='complete').length,mode==='ready'?2:1,mode);
+  assert.equal(f.listeners.size,0);
+ }
+});
+test('an unrelated server-only lock or a lock followed by certain success does not erase the receipt',async()=>{
+ for(const mode of ['success-after-lock','foreign-server']){
+  const f=challengeFixture(mode);assert.equal((await f.file()).credits,1);
+  assert.deepEqual(f.commands,['decrypt.file','complete']);
+  assert.equal(f.listeners.size,0);
+ }
+});
+test('late 20-minute locks survive a start receipt and stop polling, reopening and delivery only on the affected target',async()=>{
+ for(const task of ['login','file'])for(const mode of ['success','foreign','late',...(task==='login'?['first']:[])]){
+  const f=challengeFixture(mode),locked=['first','late'].includes(mode);
+  if(locked)await assert.rejects(f[task](),e=>e.lockExpiresAt===f.lockExpiresAt&&(!e.lockServerId||task==='login'&&e.lockServerId==='node-1'));
+  else await f[task]();
+  assert.equal(f.commands.filter(x=>x==='hack.start'||x==='decrypt.file').length,1,task+mode);
+  assert.equal(f.commands.filter(x=>x==='login.with-access'||x==='complete').length,locked?0:1,task+mode);
+  assert.equal(f.listeners.size,0);
+ }
+});
+test('missing access permits status reads but no second challenge and busy games cannot be overwritten',async()=>{
+ for(const mode of ['unconfirmed','busy']){
+  const f=challengeFixture(mode);await assert.rejects(f.login());
+  assert.equal(f.commands.filter(x=>x==='hack.start').length,mode==='busy'?0:1);
+  assert.equal(f.commands.filter(x=>x==='login.with-access').length,0);
+  assert.equal(f.listeners.size,0);
+ }
+});
 test('a partial matching receipt advances only proven rows without reporting untouched offers as successes',async()=>{
  const f=fixture();
  f.data.marketData.jobs.push({id:'job2',name:'Data Download'},{id:'job3',name:'Data Upload'});

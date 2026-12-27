@@ -242,6 +242,24 @@ test('a delayed alarm cannot take over an active batch',async()=>{
  assert.equal(f.reads(),0);assert.equal(f.calls.length,0);
 });
 
+test('locked offers never consume fresh coverage, including siblings from another market and legacy ICE holds',async()=>{
+ const f=fixture(),reset=new Date(150000).toISOString();
+ const refresh=at=>{
+  f.now(at);f.pool('home',['legacy','others'],reset);f.pool('dark',['sibling','claim'],reset);
+  f.data.marketData.recentJobs=[{id:'legacy',name:'File Decryption',status:'TAKEN'}];
+  Object.assign(f.data.darkMarketData.jobs[0],{name:'Data Download',relatedServers:[{id:'alpha'}]});
+  f.data.darkMarketData.recentJobs=[{id:'claim',name:'Data Upload',serverId:'alpha',status:'TAKEN',canComplete:true}];
+  for(const proof of Object.values(f.data.marketReadProofs))proof.complete=true;
+ };
+ f.data.autoJobsLockedJobs=[{jobId:'legacy',lockExpiresAt:new Date(30000).toISOString()},
+  {jobId:'previous',lockServerId:'alpha',lockExpiresAt:new Date(30000).toISOString()}];
+ refresh(10000);await f.run();
+ assert.deepEqual(f.calls[0].fresh.jobIds,['claim','others']);
+ f.batch(null);f.now(31000);await f.run();assert.equal(f.calls.length,1,'cached pre-lock data');
+ refresh(32000);await f.run();assert.equal(f.calls.length,2);
+ assert.deepEqual(f.calls[1].fresh.jobIds,['sibling','legacy']);
+ f.batch(null);f.reload();await f.run();assert.equal(f.calls.length,2);
+});
 test('after a verified cooldown only one fresh taken row resumes, without taking a stale offer again',async()=>{
  for(const mode of ['ok','early-proof','other-reset','missing-recent','held','done','offer','disabled','quarantine','still-busy','stale-again']){
   const f=fixture(),reset=new Date(120000).toISOString();

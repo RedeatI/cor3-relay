@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "COR3 Relay",
-  "version": "2.5.6.0",
+  "version": "2.5.7.0",
   "description": "__MSG_extension_description__",
   "default_locale": "en",
   "permissions": [
@@ -168,7 +168,7 @@
       ]
     }
   ],
-  "version_name": "2.5.6",
+  "version_name": "2.5.7",
   "side_panel": {
     "default_path": "popup.html?mode=sidepanel"
   },

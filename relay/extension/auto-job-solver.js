@@ -130,9 +130,14 @@
       const deadline = Date.now() + pollMs;
       const interval = 200;
       function check() {
-        if (document.querySelector('[data-component-name="WallBoard"]') || document.querySelector('[data-component-name="IceWallBreakApplication"]') || document.querySelector('[data-sentry-component="IceWallBreakApplication"]')) return resolve("ice-wall");
-        if (document.querySelector('[data-sentry-component="ConfigHackApplication"], [data-component-name="ConfigHackApplication"]')) return resolve("decrypt");
-        if (document.querySelector('[data-component-name="SimpleDecryptApplication"]') || document.querySelector('[data-sentry-component="SimpleDecryptApplication"]')) return resolve("simple-decrypt");
+        const open = globalThis.Cor3PageLifetime.timedWindows();
+        for (const node of open) {
+          const name = node.getAttribute('data-component-name') || node.getAttribute('data-sentry-component') || '';
+          if (name === 'IceWallBreakApplication') return resolve('ice-wall');
+          if (/Simple/.test(name)) return resolve('simple-decrypt');
+          if (/Decryption|ConfigHack/.test(name)) return resolve('decrypt');
+        }
+        if (open.length) return resolve('timed-game');
         const remaining = deadline - Date.now();
         if (remaining <= 0) return resolve(null);
         safeTimeout(check, Math.min(interval, remaining));
@@ -147,7 +152,7 @@
     waitMs = waitMs || 12e4;
     return new Promise(function(resolve) {
       const deadline = Date.now() + waitMs;
-      let timer, observer;
+      let timer, observer, absentSince;
       function finish(closed) {
         observer?.disconnect();
         if (timer !== undefined) safeClearTimeout(timer);
@@ -155,7 +160,10 @@
       }
       function check() {
         if (aborted?.()) return finish(false);
-        if (!isHackMinigameOpen()) return finish(true);
+        if (!isHackMinigameOpen()) {
+          absentSince ??= Date.now();
+          if (Date.now() - absentSince >= 1000) return finish(true);
+        } else absentSince = undefined;
         const remaining = deadline - Date.now();
         if (remaining <= 0) return finish(false);
         timer = safeTimeout(check, Math.min(1000, remaining));
@@ -178,6 +186,8 @@
   function formatMinigameLockError(lockData) {
     var expiresAt = lockData && lockData.lockExpiresAt;
     if (typeof expiresAt !== "string" && typeof expiresAt !== "number") return null;
+    if (typeof expiresAt === "string" && /^\d+$/.test(expiresAt)) expiresAt = Number(expiresAt);
+    if (typeof expiresAt === "number" && expiresAt >= 1e9 && expiresAt < 1e10) expiresAt *= 1000;
     var deadline = new Date(expiresAt);
     var remaining = deadline.getTime() - Date.now();
     if (!Number.isFinite(remaining) || remaining <= 0) return null;
@@ -185,11 +195,63 @@
     var mins = Math.ceil(remaining / 6e4);
     return { message: "Minigame locked (~" + mins + "m remaining)", lockExpiresAt: expiresAt, remainingMs: remaining };
   }
+  // Keep one scoped listener across START, the visible game, and its final
+  // status reads. START by itself is not a successful result.
+  function watchGameLock({serverId, fileId, jobId}) {
+    const ticket = state.runTicket;
+    let lock = null, started = false;
+    function matches(data) {
+      for (const row of [data, data?.meta]) {
+        if (row?.jobId && jobId && row.jobId !== jobId) return false;
+        if (row?.fileId && row.fileId !== fileId) return false;
+        if (row?.serverId && serverId && row.serverId !== serverId) return false;
+      }
+      return true;
+    }
+    function observe(evt) {
+      if (evt.source !== window || evt.origin !== location.origin || state.abortFlag || state.runTicket !== ticket) return;
+      const {type,data} = evt.data || {};
+      if (type !== "COR3_AUTOJOB_MINIGAME_LOCKED" && type !== "COR3_AUTOJOB_MINIGAME_START") return;
+      if (!masterAllowed() || !matches(data)) return;
+      if (type === "COR3_AUTOJOB_MINIGAME_START") {
+        started = true;
+        return;
+      }
+      // A server-only lock does not identify a local file challenge.
+      if (fileId && (data?.serverId || data?.meta?.serverId) &&
+          ![data,data?.meta].some(row=>row?.fileId===fileId || (jobId && row?.jobId===jobId))) return;
+      const info = formatMinigameLockError(data);
+      if (info && (!lock || info.lockExpiresAt > lock.lockExpiresAt)) lock = info;
+    }
+    function check() {
+      if (state.abortFlag || !masterAllowed() || state.runTicket !== ticket) throw new Error("Aborted");
+      const info = lock || (serverId && formatMinigameLockError(state.serverLocks?.get(serverId)));
+      if (info) {
+        const error = Object.assign(new Error("minigame-locked: " + info.message),
+          {lockExpiresAt:info.lockExpiresAt, remainingMs:info.remainingMs, lockServerId:serverId || null});
+        if (serverId) state.serverLocks?.set(serverId, error);
+        throw error;
+      }
+    }
+    function beforeStart() {
+      check();
+      if (isHackMinigameOpen()) {
+        state.dialogDeferred = true;
+        state.abortFlag = true;
+        throw new Error("Aborted");
+      }
+    }
+    window.addEventListener("message", observe);
+    return {matches, check, beforeStart, locked:()=>!!lock, started:()=>started ||= isHackMinigameOpen(),
+      close:()=>window.removeEventListener("message", observe)};
+  }
   function createWaitForHackToBeDone(logFn, abortFlagFn) {
-    return async function waitForHackToBeDone2() {
+    return async function waitForHackToBeDone2(challenge) {
+      challenge?.check();
       logFn("Hack minigame started, waiting for solver to complete...");
       var hackSolverTimeout = 6e4;
       var hackType = await detectHackType(5e3);
+      challenge?.check();
       if (hackType === "ice-wall") {
         hackSolverTimeout = 12e4;
         logFn("ICE Wall hack detected \u2014 waiting up to 2 minutes");
@@ -205,19 +267,20 @@
           var done = false;
           function onEvent(evt) {
             if (evt.source !== window || evt.origin !== location.origin) return;
-            if (evt.data && evt.data.type === "COR3_AUTOJOB_SAI_UPDATE") {
+            if (challenge?.locked() || (evt.data?.type === "COR3_AUTOJOB_SAI_UPDATE" && (!challenge || challenge.matches(evt.data.data)))) {
               if (!done) {
                 done = true;
                 window.removeEventListener("message", onEvent);
                 safeClearTimeout(pollTimerId);
                 safeClearTimeout(timeoutTimerId);
-                saiUpdateReceived = true;
+                saiUpdateReceived = !challenge?.locked();
                 resolve();
               }
             }
           }
           window.addEventListener("message", onEvent);
           var pollTimerId = 0;
+          let absentSince;
           function pollClose() {
             if (done) return;
             if (abortFlagFn && abortFlagFn()) {
@@ -229,7 +292,11 @@
               }
               return;
             }
-            if (canPollClose && !isHackMinigameOpen()) {
+            if (isHackMinigameOpen()) {
+              canPollClose = true;
+              absentSince = undefined;
+            } else if (canPollClose) absentSince ??= Date.now();
+            if (challenge?.locked() || (absentSince !== undefined && Date.now() - absentSince >= 1000)) {
               if (!done) {
                 done = true;
                 window.removeEventListener("message", onEvent);
@@ -257,8 +324,9 @@
         }
         logFn("Hack solver did not complete in " + hackSolverTimeout / 1e3 + "s \u2014 checking login status directly", "warn");
       }
+      challenge?.check();
       if (saiUpdateReceived) {
-        logFn("Hack completed (SAI update)", "success");
+        logFn("Game status updated; checking the result");
       } else if (canPollClose && !isHackMinigameOpen()) {
         logFn("Minigame closed; waiting for the game status.", "info");
       }
@@ -276,6 +344,7 @@
           throw new Error("Aborted");
         }
       }
+      challenge?.check();
     };
   }
   function ensureDecryptSolverEnabled() {
@@ -1539,7 +1608,7 @@
     }
     return null;
   }
-  function waitForMinigameOrError(timeoutMs) {
+  function waitForMinigameOrError(timeoutMs, challenge) {
     return new Promise(function(resolve) {
       var done = false;
       var timer = safeTimeout(function() {
@@ -1551,7 +1620,8 @@
       }, timeoutMs);
       function onDesktopFile(evt) {
         if (evt.source !== window || evt.origin !== location.origin || !evt.data || done || state.abortFlag || !masterAllowed()) return;
-        if (evt.data.type === "COR3_AUTOJOB_DESKTOP_FILE" && evt.data.error) {
+        if (evt.data.type === "COR3_AUTOJOB_DESKTOP_FILE" && evt.data.error &&
+            challenge.matches(evt.data.data) && challenge.matches(evt.data.error)) {
           done = true;
           cleanup();
           resolve({ error: evt.data.error });
@@ -1559,7 +1629,8 @@
       }
       function onMinigame(evt) {
         if (evt.source !== window || evt.origin !== location.origin || !evt.data || done || state.abortFlag || !masterAllowed()) return;
-        if (evt.data.type === "COR3_AUTOJOB_MINIGAME_LOCKED") {
+        if (!challenge.matches(evt.data.data)) return;
+        if (evt.data.type === "COR3_AUTOJOB_MINIGAME_LOCKED" && challenge.locked()) {
           done = true;
           cleanup();
           resolve({ locked: evt.data.data });
@@ -1577,16 +1648,6 @@
       window.addEventListener("message", onDesktopFile);
       window.addEventListener("message", onMinigame);
     });
-  }
-  function throwMinigameLockError(lockData) {
-    var lockInfo = formatMinigameLockError(lockData);
-    if (lockInfo) {
-      log("\u{1F512} Minigame locked \u2014 " + lockInfo.message, "warn");
-      var lockErr = new Error("minigame-locked: " + lockInfo.message);
-      lockErr.lockExpiresAt = lockInfo.lockExpiresAt;
-      lockErr.remainingMs = lockInfo.remainingMs;
-      throw lockErr;
-    }
   }
 
   // src/auto-job-solver/steps.js
@@ -1655,10 +1716,17 @@
       var triedPathCount = 0;
       var pathsToTry = allPaths.length > 0 ? allPaths : [path];
       const unavailableNodes = new Set();
-      let loadoutError = null, otherPathFailure = false;
+      let loadoutError = null, gameError = null, otherPathFailure = false;
       for (var pathIdx = 0; pathIdx < pathsToTry.length; pathIdx++) {
         var currentPath = pathsToTry[pathIdx];
         if (currentPath.length <= 1) continue;
+        for (const node of currentPath.slice(0,-1)) {
+          const lock = state.serverLocks?.get(node.id);
+          if (lock && Date.parse(lock.lockExpiresAt)>Date.now()) {
+            unavailableNodes.add(node.id);
+            gameError = lock;
+          }
+        }
         if (currentPath.slice(0, -1).some(node => unavailableNodes.has(node.id))) continue;
         if (triedPathCount > 0) await fetchMapData(true);
         if (serverMap.isReady()) {
@@ -1694,7 +1762,21 @@
             await stepLogin(intermediate.id);
           } catch (e) {
             if (state.abortFlag || e.message === "Aborted") throw e;
-            if (e.code === "JOB_LOADOUT_UNAVAILABLE") {
+            if (e.code === "JOB_CHALLENGE_UNCONFIRMED" || Date.parse(e.lockExpiresAt)>Date.now()) {
+              unavailableNodes.add(intermediate.id);
+              gameError = e;
+              if (e.lockExpiresAt) {
+                e.lockServerId = intermediate.id;
+                state.serverLocks?.set(intermediate.id, e);
+                // A different route may succeed. Retain evidence for the
+                // intermediate server without locking that successful job.
+                const row = state._currentJobRef;
+                if (row) {
+                  const locks = row.routeLocks ??= [];
+                  if (locks.length < 8) locks.push({lockServerId:intermediate.id,lockExpiresAt:e.lockExpiresAt});
+                }
+              }
+            } else if (e.code === "JOB_LOADOUT_UNAVAILABLE") {
               unavailableNodes.add(intermediate.id);
               loadoutError = e;
             } else {
@@ -1725,6 +1807,7 @@
         log("\u26A1 Endpoint still unreachable after path " + triedPathCount + " \u2014 trying next", "warn");
       }
       if (!pathThroughSuccess && raceResult.unreachable) {
+        if (gameError) throw gameError;
         var finalCheck = await checkPathMaintenance(endpointLabel);
         if (finalCheck.blocked) {
           var fMins = Math.ceil(finalCheck.remainingMs / 6e4);
@@ -1738,8 +1821,9 @@
     state._lastEndpointServerId = serverId;
     await delay(humanDelay());
   }
-  async function confirmLoginReceipt() {
-    const receipt = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 10000).catch(() => null);
+  async function confirmLoginReceipt(serverId) {
+    const receipt = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 10000,
+      reply=>!reply.data?.serverId || reply.data.serverId===serverId).catch(() => null);
     if (receipt?.data?.success !== true || receipt.error) throw new Error("Login outcome was not confirmed.");
   }
   async function stepLogin(serverId) {
@@ -1748,7 +1832,7 @@
     sendCmd("get.login.status", { serverId });
     var loginData;
     try {
-      loginData = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4);
+      loginData = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4, reply=>!reply.data?.serverId || reply.data.serverId===serverId);
     } catch (e) {
       throw new Error("Failed to get login status: " + e.message);
     }
@@ -1762,15 +1846,7 @@
       var accessType = accessObj.accessType || accessObj.type || "unknown";
       log("Using existing access on " + serverLabel + " (" + accessType + ")");
       sendCmd("login.with-access", { serverId, accessGrantId: accessId });
-      var loginResult;
-      try {
-        loginResult = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_RESULT", 1e4);
-      } catch (e) {
-        throw new Error("Login with access timed out");
-      }
-      if (loginResult.error || !(loginResult.data && loginResult.data.success)) {
-        throw new Error("Login with access failed");
-      }
+      await confirmLoginReceipt(serverId);
       log("Logged in via existing access to " + serverLabel, "success");
     } else {
       var loginDefenceRate = data && data.serverDefenceRate ? data.serverDefenceRate : 0;
@@ -1781,171 +1857,98 @@
       } else if (loginDefenceRate > 0) {
         log("Hack info \u2014 serverDefenceRate: " + loginDefenceRate + ", no hack tools equipped", "warn");
       }
-      var MAX_HACK_ATTEMPTS = 6;
-      var hackAttempt = 0;
-      var equipmentRetried = false;
-      var loggedIn = false;
-      while (hackAttempt < MAX_HACK_ATTEMPTS && !loggedIn) {
-        hackAttempt++;
-        if (hackAttempt > 1) {
-          log("Hack attempt " + hackAttempt + "/" + MAX_HACK_ATTEMPTS + " on " + serverLabel, "warn");
-        } else {
-          log("No active access to " + serverLabel + " \u2014 starting hack");
-        }
-        ensureDecryptSolverEnabled();
-        ensureIceWallSolverEnabled();
-        ensureSimpleDecryptSolverEnabled();
-        await delay(300);
-        sendCmd("hack.start", { serverId });
-        var hackResult;
-        try {
-          hackResult = await new Promise(function(resolve, reject) {
-            var done = false;
-            var timer = safeTimeout(function() {
-              if (!done) {
-                done = true;
-                window.removeEventListener("message", onMsg);
-                reject(new Error("Timeout"));
-              }
-            }, 3e4);
-            function onMsg(evt) {
-              if (evt.source !== window || evt.origin !== location.origin || !evt.data || state.abortFlag || !masterAllowed()) return;
-              if (evt.data.data?.serverId && evt.data.data.serverId !== serverId) return;
-              if (evt.data.type === "COR3_AUTOJOB_SAI_HACK_START") {
-                if (!done) {
-                  done = true;
-                  safeClearTimeout(timer);
-                  window.removeEventListener("message", onMsg);
-                  resolve(evt.data);
-                }
-              } else if (evt.data.type === "COR3_AUTOJOB_MINIGAME_LOCKED") {
-                if (!done) {
-                  done = true;
-                  safeClearTimeout(timer);
-                  window.removeEventListener("message", onMsg);
-                  resolve({ data: { minigameLocked: true, lockData: evt.data.data }, error: null });
-                }
-              } else if (evt.data.type === "COR3_AUTOJOB_MINIGAME_START") {
-                if (!done) {
-                  done = true;
-                  safeClearTimeout(timer);
-                  window.removeEventListener("message", onMsg);
-                  resolve({ data: { minigameStarted: true }, error: null });
-                }
-              }
-            }
-            window.addEventListener("message", onMsg);
-          });
-        } catch (e) {
-          log("Hack start event timed out \u2014 checking if hack already completed...", "warn");
-          sendCmd("get.login.status", { serverId });
-          var fallbackLogin = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4).catch(() => null);
-          if (fallbackLogin?.data?.activeAccesses?.length) {
-            var fbAccess = fallbackLogin.data.activeAccesses[0];
-            var fbAccessId = fbAccess.id;
-            var fbType = fbAccess.accessType || fbAccess.type || "unknown";
-            log("Found " + fbType + " access after timeout; awaiting login confirmation");
-            sendCmd("login.with-access", { serverId, accessGrantId: fbAccessId });
-            await confirmLoginReceipt();
-            await delay(humanDelay());
-            return;
-          }
-          if (hackAttempt < MAX_HACK_ATTEMPTS) {
-            log("Hack timed out \u2014 will retry", "warn");
-            await delay(2e3);
-            continue;
-          }
-          throw new Error("Hack start timed out after " + MAX_HACK_ATTEMPTS + " attempts");
-        }
-        if (hackResult.error) {
-          log("Hack returned error: " + friendlyError(hackResult.error.message || JSON.stringify(hackResult.error)) + " \u2014 checking access...", "warn");
-          sendCmd("get.login.status", { serverId });
-          var errLogin = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 1e4).catch(() => null);
-          if (errLogin?.data?.activeAccesses?.length) {
-            var errAccess = errLogin.data.activeAccesses[0];
-            var errAccessId = errAccess.id;
-            var errType = errAccess.accessType || errAccess.type || "unknown";
-            log("Found " + errType + " access after an error; awaiting login confirmation");
-            sendCmd("login.with-access", { serverId, accessGrantId: errAccessId });
-            await confirmLoginReceipt();
-            await delay(humanDelay());
-            return;
-          }
-          var hackErrMsg = hackResult.error.message || JSON.stringify(hackResult.error);
-          if (hackErrMsg.indexOf("sai-no-hack-software") >= 0 || hackErrMsg.indexOf("sai-hack-impossible") >= 0) {
-            // A game stat refusal cannot improve without a verified equipment change.
-            if (!equipmentRetried && hackAttempt < MAX_HACK_ATTEMPTS) {
-              equipmentRetried = true;
-              const swapped = await tryLoadoutSwapForError(hackErrMsg, { serverId, type: state._currentJobRef?.type || "" });
-              if (swapped) {
-                log("Loadout: equipment changed; checking the game requirement once more");
-                await delay(1e3);
-                continue;
-              }
-            }
-            const reason = hackErrMsg.includes("sai-hack-impossible") ? "JOB_POWER_INSUFFICIENT" : "No compatible game software is available.";
-            throw Object.assign(new Error(reason), {code:"JOB_LOADOUT_UNAVAILABLE"});
-          }
-          if (hackAttempt < MAX_HACK_ATTEMPTS) {
-            log("Hack failed \u2014 will retry", "warn");
-            await delay(2e3);
-            continue;
-          }
-          throw new Error("Hack failed after " + MAX_HACK_ATTEMPTS + " attempts: " + friendlyError(hackErrMsg));
-        }
-        if (hackResult.data && hackResult.data.minigameLocked) {
-          var lockInfo = formatMinigameLockError(hackResult.data.lockData);
-          if (lockInfo) {
-            log("\u{1F512} Hack minigame locked \u2014 " + lockInfo.message, "warn");
-            var lockErr = new Error("minigame-locked: " + lockInfo.message);
-            lockErr.lockExpiresAt = lockInfo.lockExpiresAt;
-            lockErr.remainingMs = lockInfo.remainingMs;
-            throw lockErr;
-          }
-        }
-        if (hackResult.data && hackResult.data.autoHacked) {
-          log("Server auto-hacked (no minigame) \u2014 skipping solver wait", "success");
-        } else if (hackResult.data && hackResult.data.minigameStarted) {
-          log("Hack minigame detected via minigame event");
-          await waitForHackToBeDone();
-        } else {
-          await waitForHackToBeDone();
-        }
-        await delay(humanDelay());
-        var maxPolls = 5;
-        for (var attempt = 0; attempt < maxPolls; attempt++) {
-          sendCmd("get.login.status", { serverId });
-          try {
-            loginData = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS", 5e3);
-          } catch (e) {
-            log("Login status not received after hack (poll " + (attempt + 1) + "/" + maxPolls + "), retrying...", "warn");
-            continue;
-          }
-          if (loginData.data && loginData.data.activeAccesses && loginData.data.activeAccesses.length > 0) {
-            var postHackAccess = loginData.data.activeAccesses[0];
-            var aid = postHackAccess.id;
-            var postHackType = postHackAccess.accessType || postHackAccess.type || "unknown";
-            sendCmd("login.with-access", { serverId, accessGrantId: aid });
-            await confirmLoginReceipt();
-            loggedIn = true;
-            log("Logged in to " + serverLabel + " (" + postHackType + ")", "success");
-            break;
-          } else {
-            log("No active access after hack (poll " + (attempt + 1) + "/" + maxPolls + "), retrying...", "warn");
-            await delay(5e3);
-          }
-        }
-        if (!loggedIn) {
-          if (hackAttempt < MAX_HACK_ATTEMPTS) {
-            log("Hack completed but no access granted \u2014 hack likely failed, retrying (" + hackAttempt + "/" + MAX_HACK_ATTEMPTS + ")", "warn");
-            await delay(2e3);
-            continue;
-          }
-          throw new Error("Hack failed after " + MAX_HACK_ATTEMPTS + " attempts \u2014 no access granted");
-        }
+      const challenge = watchGameLock({serverId,jobId:state._currentJobRef?.jobId});
+      try {
+        await runServerChallenge(serverId, serverLabel, challenge);
+      } finally {
+        challenge.close();
       }
     }
     await delay(humanDelay());
+  }
+  function startServerChallenge(serverId, challenge) {
+    return new Promise((resolve,reject) => {
+      const finish = result => {
+        safeClearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(result);
+      };
+      function onMsg(evt) {
+        if (evt.source !== window || evt.origin !== location.origin || !evt.data ||
+            !challenge.matches(evt.data.data) || !challenge.matches(evt.data.error)) return;
+        if (challenge.locked() || evt.data.type === "COR3_AUTOJOB_SAI_HACK_START" ||
+            evt.data.type === "COR3_AUTOJOB_MINIGAME_START") finish(evt.data);
+      }
+      const timer = safeTimeout(()=>finish(null), 30000);
+      window.addEventListener("message", onMsg);
+      try { sendCmd("hack.start", {serverId}); }
+      catch (error) {
+        safeClearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        reject(error);
+      }
+    });
+  }
+  async function runServerChallenge(serverId, serverLabel, challenge) {
+    const unknown = () => {
+      state.unconfirmedNodes?.add(serverId);
+      return Object.assign(new Error("Minigame result not confirmed"), {code:"JOB_CHALLENGE_UNCONFIRMED",serverId});
+    };
+    if (state.unconfirmedNodes?.has(serverId)) throw unknown();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      challenge.check();
+      ensureDecryptSolverEnabled();
+      ensureIceWallSolverEnabled();
+      ensureSimpleDecryptSolverEnabled();
+      await delay(300);
+      challenge.beforeStart();
+      if (attempt && challenge.started()) throw unknown();
+      const result = await startServerChallenge(serverId,challenge);
+      challenge.check();
+      const refusal = result?.error?.message || result?.error?.kind || "";
+      // A missing START can still leave a fully playable window on screen.
+      if (challenge.started() || (result && !result.error && !result.data?.autoHacked))
+        await waitForHackToBeDone(challenge);
+      challenge.check();
+      await delay(humanDelay());
+      // Re-read status only. Lost or late results never authorize another start.
+      const polls = result?.error ? 1 : 5;
+      for (let poll = 0; poll < polls; poll++) {
+        challenge.check();
+        if (isHackMinigameOpen()) {
+          challenge.started();
+          await waitForHackToBeDone(challenge);
+        }
+        challenge.beforeStart();
+        sendCmd("get.login.status", {serverId});
+        const status = await waitForEvent("COR3_AUTOJOB_SAI_LOGIN_STATUS",5000,
+          reply=>!reply.data?.serverId || reply.data.serverId===serverId).catch(()=>null);
+        challenge.check();
+        const access = !status?.error && status?.data?.activeAccesses?.[0];
+        if (access?.id) {
+          challenge.beforeStart();
+          sendCmd("login.with-access",{serverId,accessGrantId:access.id});
+          await confirmLoginReceipt(serverId);
+          log("Logged in to " + serverLabel, "success");
+          return;
+        }
+        if (poll + 1 < polls && status) await delay(5000);
+      }
+      challenge.check();
+      if (/sai-no-hack-software|sai-hack-impossible/.test(refusal)) {
+        if (challenge.started()) throw unknown();
+        // Only an explicit pre-game equipment refusal plus a verified swap
+        // permits a new request. There was no game to replay in this case.
+        if (!attempt && await tryLoadoutSwapForError(refusal,{serverId,type:state._currentJobRef?.type||""})) {
+          await delay(1000);
+          continue;
+        }
+        const reason = refusal.includes("sai-hack-impossible") ? "JOB_POWER_INSUFFICIENT" : "No compatible game software is available.";
+        throw Object.assign(new Error(reason), {code:"JOB_LOADOUT_UNAVAILABLE"});
+      }
+      if (result?.error && /token-expired|invalid-access-token/.test(refusal)) throw new Error(refusal);
+      throw unknown();
+    }
   }
   async function stepTakeJob(job) {
     if (job.alreadyTaken || job.takeConfirmed) {
@@ -1978,6 +1981,7 @@
     window.addEventListener("message", fileHandler);
     try {
       try {
+        job.takeRequested = true;
         var result = await requestJobReceipt(job, "job.take", "COR3_AUTOJOB_JOB_TAKEN", 10000);
         if (result.error) throw new Error("Job take error: " + friendlyError(result.error.message || JSON.stringify(result.error)));
         // A downstream failure can retry this job object. Keep the acknowledged admission.
@@ -2224,18 +2228,26 @@
     var zeroPower = analysis && analysis.canDecrypt === false && (analysis.decryptPower === 0 || analysis.decryptPower === null);
     if (!analysis || analysis.canDecrypt !== true && !zeroPower) throw new Error(analysis ? "DECRYPT_POWER_INSUFFICIENT" : "DECRYPT_ANALYSIS_UNAVAILABLE");
     if (zeroPower) log("Zero decrypt power may be stale; opening this verified file once for the game's authoritative result", "warn");
+    const challenge = watchGameLock({fileId, jobId:job.jobId});
+    try {
+      return await solveFileChallenge(job,fileId,fileName,challenge,check);
+    } finally {
+      challenge.close();
+    }
+  }
+  async function solveFileChallenge(job,fileId,fileName,challenge,check) {
     ensureDecryptSolverEnabled();
     ensureIceWallSolverEnabled();
     ensureSimpleDecryptSolverEnabled();
     log("Opening file for decryption: " + fileName);
-    var opening = waitForMinigameOrError(12e3);
+    challenge.beforeStart();
+    var opening = waitForMinigameOrError(12e3,challenge);
     sendCmd("decrypt.file", { fileId });
     var openResult = await opening;
-    if (openResult.locked) {
-      throwMinigameLockError(openResult.locked);
-    }
+    check();
+    challenge.check();
     var isAlreadyDecrypted = false;
-    if (openResult.error) {
+    if (openResult.error && !challenge.started()) {
       var errMsg = openResult.error.message || openResult.error.kind || JSON.stringify(openResult.error);
       var isLoadoutError = errMsg.indexOf("missing-software") >= 0 || errMsg.indexOf("insufficient_power") >= 0 || errMsg.indexOf("insufficient-power") >= 0 || errMsg.indexOf("File is encrypted") >= 0;
       isAlreadyDecrypted = errMsg.indexOf("cannot-read-sai-file") >= 0 || errMsg.indexOf("Cannot read SAI file") >= 0 || errMsg.indexOf("file-already-decrypted") >= 0;
@@ -2244,23 +2256,28 @@
       } else if (isLoadoutError) {
         log("Loadout: file open failed (" + errMsg + ") \u2014 attempting software swap");
         var swapOk2 = await tryLoadoutSwapForError(errMsg, job, openResult.error);
-        if (swapOk2) {
+        if (swapOk2 && !challenge.started()) {
           log("Loadout: swap successful \u2014 retrying file open");
           await delay(1e3);
+          check();
+          challenge.check();
+          if (challenge.started()) return finishFileChallenge(job,fileId,check,false,challenge);
           ensureDecryptSolverEnabled();
           ensureIceWallSolverEnabled();
           ensureSimpleDecryptSolverEnabled();
-          var reopening = waitForMinigameOrError(12e3);
+          challenge.beforeStart();
+          var reopening = waitForMinigameOrError(12e3,challenge);
           sendCmd("decrypt.file", { fileId });
           var retryResult = await reopening;
-          if (retryResult.locked) throwMinigameLockError(retryResult.locked);
-          if (retryResult.error) {
+          check();
+          challenge.check();
+          if (retryResult.error && !challenge.started()) {
             var retryErrMsg = retryResult.error.message || retryResult.error.kind || JSON.stringify(retryResult.error);
             throw new Error(friendlyError(retryErrMsg));
           } else if (retryResult.timeout) {
             log("Minigame start not detected on retry", "warn");
           }
-        } else {
+        } else if (!challenge.started()) {
           throw new Error(friendlyError(errMsg));
         }
       } else {
@@ -2269,44 +2286,61 @@
     } else if (openResult.timeout) {
       log("Minigame start not detected (solver may handle it directly)", "warn");
     }
+    return finishFileChallenge(job,fileId,check,isAlreadyDecrypted,challenge);
+  }
+  async function finishFileChallenge(job,fileId,check,isAlreadyDecrypted,challenge) {
     if (!isAlreadyDecrypted) {
-      await waitForHackToBeDone();
+      await waitForHackToBeDone(challenge);
     }
     await delay(1500);
-    return await completeDecryptJob(job, fileId, check, isAlreadyDecrypted);
+    check();
+    challenge.check();
+    return await completeDecryptJob(job, fileId, check, isAlreadyDecrypted, challenge);
   }
-  async function refreshDecryptJob(job, check) {
+  async function refreshDecryptJob(job, check, requireFresh = false) {
     check();
     var marketName = getMarketNameById(job.marketId);
     var type = {HOME:"COR3_WS_MARKET",D4RK:"COR3_WS_DARK_MARKET",SOYUZ:"COR3_WS_SOYUZ_MARKET",USOL:"COR3_WS_USOL_MARKET"}[marketName];
     if (!type) return;
-    var waiting = waitForEvent(type, 5000, function(reply) {
-      return reply.market && (reply.market.recentJobs || []).some(function(row) { return row.id === job.jobId; });
-    });
+    const started = Date.now();
+    function matchingRow(reply) {
+      const market = reply?.market;
+      if (requireFresh && (!Number.isSafeInteger(reply?.jobsReadId) || reply.jobsReadId < started ||
+          reply.jobsReadId !== market?.relayJobsReadId || reply.hasRecentJobs !== true)) return null;
+      if (!Array.isArray(market?.recentJobs) || [reply.marketId,market.marketId,market.market?.id].some(id=>id && id!==job.marketId) ||
+          (Array.isArray(market.jobs) && market.jobs.some(row=>row?.id===job.jobId))) return null;
+      const rows = market.recentJobs.filter(row=>row?.id===job.jobId);
+      const row = rows[0];
+      return rows.length===1 && (row.status==="TAKEN" || (!requireFresh && row.status==null)) && !row.isCompleted && !row.isExpired &&
+        (!row.marketId || row.marketId===job.marketId) ? row : null;
+    }
+    const waiting = waitForEvent(type, 5000, reply=>!!matchingRow(reply));
     sendCmd("get.jobs", {marketId:job.marketId});
     try {
       var reply = await waiting;check();
-      var row = reply.market.recentJobs.find(function(x) { return x.id === job.jobId; });
+      const row = matchingRow(reply);
+      if (!row) return false;
       if (Array.isArray(row.conditions) || Array.isArray(row.conditions?.items)) job.conditions = window.Cor3LoadoutAlgorithms.conditionItems(row);
       if (typeof row.canComplete === "boolean") job.canComplete = row.canComplete;
+      return row.canComplete === true;
     } catch (e) { check();log("Decrypt completion: current job row was not refreshed", "warn"); }
   }
-  async function completeDecryptJob(job, fileId, check, knownDecoded) {
-    return await window.Cor3LoadoutAlgorithms.completeDecrypted({check:check,knownDecoded:knownDecoded,
-      complete:function() { return stepCompleteJob(job); },refresh:function() { return refreshDecryptJob(job,check); },sleep:delay,
-      reopen:async function() {
-        check();ensureDecryptSolverEnabled();ensureIceWallSolverEnabled();ensureSimpleDecryptSolverEnabled();
-        var waiting = waitForMinigameOrError(12000);
-        sendCmd("decrypt.file", {fileId:fileId});
-        var result = await waiting;check();
-        if (result.locked) throwMinigameLockError(result.locked);
-        if (result.error) {
-          var message = result.error.message || result.error.kind || "";
-          if (/file-already-decrypted|cannot-read-sai-file/i.test(message)) return;
-          throw new Error(message || "DECRYPT_REOPEN_FAILED");
-        }
-        await waitForHackToBeDone();check();
-      }
+  async function completeDecryptJob(job, fileId, check, knownDecoded, challenge) {
+    return await window.Cor3LoadoutAlgorithms.completeDecrypted({check,knownDecoded,
+      complete:async function() {
+        challenge?.beforeStart();
+        // A confirmed reward wins over a concurrent game lock. A rejection
+        // still needs the lock check before any recovery or additional send.
+        try { return await stepCompleteJob(job); }
+        catch (error) { challenge?.check();throw error; }
+      },
+      refresh:()=>refreshDecryptJob(job,check),sleep:delay,
+      confirmReady:!knownDecoded && (async function() {
+        challenge.check();
+        const ready = await refreshDecryptJob(job,check,true);
+        challenge.check();
+        return ready;
+      })
     });
   }
   function findFileInFolder(folderData, job, latestFileId, latestFileName, serverFileName) {
@@ -2998,15 +3032,26 @@
       state.batchStartedAt = Date.now();
       updateTracker();
       var lockedJobs = state.solverSettings && state.solverSettings.lockedJobs;
+      state.serverLocks = new Map();
+      state.unconfirmedNodes = new Set();
       if (lockedJobs && lockedJobs.length > 0) {
         var now = Date.now();
         var appliedCount = 0;
         for (var lk = 0; lk < lockedJobs.length; lk++) {
           var locked = lockedJobs[lk];
+          if (locked.lockServerId && Date.parse(locked.lockExpiresAt)>Date.now()) {
+            const previous = state.serverLocks.get(locked.lockServerId);
+            if (!previous || Date.parse(previous.lockExpiresAt)<Date.parse(locked.lockExpiresAt)) {
+              const info = formatMinigameLockError(locked);
+              state.serverLocks.set(locked.lockServerId, Object.assign(new Error("minigame-locked: " + info.message),
+                {lockServerId:locked.lockServerId,lockExpiresAt:info.lockExpiresAt}));
+            }
+          }
+          if (!locked.jobId) continue;
           var matchingJob = state.jobQueue.find(function(j) {
             return j.jobId === locked.jobId;
           });
-          if (!matchingJob) {
+          if (!matchingJob || matchingJob.canComplete) {
             log("Locked job " + locked.jobId + " no longer in queue \u2014 ignoring", "warn");
             continue;
           }
@@ -3015,6 +3060,7 @@
             matchingJob.status = "skipped";
             matchingJob.error = "Minigame locked (~" + lockMins + "m remaining)";
             matchingJob.lockExpiresAt = locked.lockExpiresAt;
+            matchingJob.lockServerId = locked.lockServerId || null;
             log("\u26A0\uFE0F Marked job as skipped (minigame locked): " + matchingJob.name + " \u2014 lock expires in ~" + lockMins + "m", "warn");
             appliedCount++;
           } else {
@@ -3098,6 +3144,7 @@
         }
       }
       const internalRetries = new Set();
+      const serverLocks = state.serverLocks ??= new Map();
       for (var i = 0; i < state.jobQueue.length; i++) {
         if (state.abortFlag) {
           log("Auto Jobs aborted by user", "warn");
@@ -3106,6 +3153,25 @@
         state.currentJobIndex = i;
         var job = state.jobQueue[i];
         if (job.status === "done" || job.status === "failed" || job.status === "skipped" || job.status === "bugged") {
+          continue;
+        }
+        const lock = job.type !== "File Decryption" && job.serverId && serverLocks.get(job.serverId);
+        if (!job.canComplete && job.type !== "File Decryption" && job.serverId &&
+            state.unconfirmedNodes?.has(job.serverId) && !(Date.parse(lock?.lockExpiresAt)>Date.now())) {
+          job.status = "skipped";
+          job.error = "Minigame result not confirmed";
+          updateTracker();
+          saveCompletedResultsIncremental();
+          continue;
+        }
+        if (!job.canComplete && lock && Date.parse(lock.lockExpiresAt)>Date.now()) {
+          job.status = "skipped";
+          job.lockServerId = job.serverId;
+          job.lockExpiresAt = lock.lockExpiresAt;
+          job.lockBeforeTake = !job.alreadyTaken && !job.takeConfirmed && !job.takeRequested;
+          job.error = "Minigame locked";
+          updateTracker();
+          saveCompletedResultsIncremental();
           continue;
         }
         if (isJobBugged(job)) {
@@ -3200,7 +3266,11 @@
             updateTracker();
             break;
           }
-          if (e.code === "JOB_LOADOUT_UNAVAILABLE" || e.code === "JOB_DETAILS_UNCONFIRMED") {
+          if (e.code === "JOB_CHALLENGE_UNCONFIRMED") {
+            job.status = "skipped";
+            job.error = "Minigame result not confirmed";
+            log("Game result not confirmed; no new challenge started", "warn");
+          } else if (e.code === "JOB_LOADOUT_UNAVAILABLE" || e.code === "JOB_DETAILS_UNCONFIRMED") {
             job.status = "skipped";
             job.error = errText;
             log("Job skipped: " + job.name + " \u2014 " + errText, "warn");
@@ -3212,6 +3282,12 @@
             log("\u26A0\uFE0F Job skipped (token expired): " + job.name + " \u2014 " + errText, "warn");
           } else if (e.message && e.message.includes("minigame-locked")) {
             job.lockExpiresAt = e.lockExpiresAt || null;
+            job.lockServerId = e.lockServerId || null;
+            if (job.lockServerId) serverLocks.set(job.lockServerId, e);
+            job.lockBeforeTake = !job.alreadyTaken && !job.takeConfirmed && !job.takeRequested;
+            job.status = "skipped";
+            job.error = errText;
+            updateTracker();
             log("\u{1F512} Minigame locked \u2014 waiting up to 5s for minigame window to appear...", "warn");
             var minigameType = await waitForMinigameWindow(5e3);
             if (minigameType === "icewall") {
@@ -3226,7 +3302,7 @@
                 log("Waiting for the page health check \u2014 locked job: " + job.name, "warn");
                 window.postMessage({
                   type: "COR3_AUTOJOB_ICE_WALL_RELOAD",runTicket:state.runTicket,
-                  lockedJob: { jobId: job.jobId, lockExpiresAt: job.lockExpiresAt || null }
+                  lockedJob: { jobId: job.jobId, lockExpiresAt: job.lockExpiresAt || null, lockServerId:job.lockServerId }
                 }, location.origin);
                 state.running = false;
                 return;

@@ -72,7 +72,14 @@
  }
  function summarize(value){
   if(!value||typeof value!=='object'||Array.isArray(value))return;
+  const jobServerIds=new Set();
+  for(const rows of [value.jobs,value.recentJobs])if(Array.isArray(rows))for(const row of rows){
+   if(!row||row.isExpired||row.isCompleted||row.canComplete||row.name==='File Decryption')continue;
+   const id=row.relatedServers?.[0]?.id||row.serverId||row.conditions?.serverConfigId;
+   if(typeof id==='string'&&id.length<=128&&jobServerIds.size<1000)jobServerIds.add(id);
+  }
   return {
+   jobServerIds:[...jobServerIds],
    activeJobsCount:root.Cor3CenterBindingFactory?.countActiveJobs(value),
    nextJobsResetAt:typeof value.nextJobsResetAt==='string'?value.nextJobsResetAt:null,
    jobsCount:Array.isArray(value.jobs)?value.jobs.length:0,
@@ -104,7 +111,9 @@
   await Promise.all([...fallbacks].map(async ([key,pending])=>{
    const fallback=await pending;
    const name=prefix+key,existing=data[name];
-   if(existing)data[name]={...existing,reputation:fallback?.reputation??null};
+   if(existing)data[name]={...existing,
+    ...(!Object.hasOwn(existing,'reputation')?{reputation:fallback?.reputation??null}:{}),
+    jobServerIds:existing.jobServerIds??fallback?.jobServerIds??[]};
    else if(fallback)data[name]=fallback;
   }));
  }
@@ -174,15 +183,30 @@
     const keys=value===null||value===undefined?null:typeof value==='string'?[value]:Array.isArray(value)?value:Object.keys(value);
     if(keys&&(!keys.every(validKey)||keys.length>1000))throw Error('CENTER_STORE_KEYS');
     const data=await raw.get(keys===null?null:keys.map(k=>k===helper?helper:prefix+k));const result={};
-    // Old summaries may be absent or lack the reputation field. This read does not migrate stored data.
+    // The clock only needs the intersection with retained locks. Keep server
+    // lists inside the store, off the normal popup and game panel read path.
+    const lockRows=keys?.includes('marketRefreshClockV1')&&data[prefix+'autoJobsLockedJobs'];
+    const servers=new Set(Array.isArray(lockRows)?lockRows.map(row=>row?.lockServerId).filter(Boolean):[]);
+    // Old summaries may lack a newer field. This read does not migrate stored data.
     const needsSummary=(keys||[]).filter(k=>{
      if(!Object.hasOwn(summarySources,k))return false;
      const name=prefix+k,summary=data[name];
-     return !Object.hasOwn(data,name)||(summary&&typeof summary==='object'&&!Object.hasOwn(summary,'reputation'));
+     return !Object.hasOwn(data,name)||(summary&&typeof summary==='object'&&
+      (!Object.hasOwn(summary,'reputation')||servers.size&&!Array.isArray(summary.jobServerIds)));
     });
     if(needsSummary.length){
      if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
      await hydrateLegacySummaries(data,keys,[...new Set(needsSummary)],prefix,b);
+    }
+    for(const key of Object.keys(summarySources)){
+     const name=prefix+key;
+     if(!data[name]?.jobServerIds)continue;
+     const {jobServerIds,...compact}=data[name];
+     if(servers.size&&Array.isArray(jobServerIds)){
+      const matched=jobServerIds.filter(id=>servers.has(id));
+      if(matched.length)compact.jobServerIds=matched;
+     }
+     data[name]=compact;
     }
     if(keys===null){for(const [k,v]of Object.entries(data))if(k.startsWith(prefix))result[k.slice(prefix.length)]=scrubStored(k.slice(prefix.length),v);for(const k of enabledDefaults)if(!Object.hasOwn(result,k))result[k]=true;}
     else for(const k of keys){const pk=k===helper?helper:prefix+k;if(Object.hasOwn(data,pk))result[k]=scrubStored(k,data[pk]);else if(enabledDefaults.includes(k))result[k]=true;else if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,k))result[k]=value[k];}return result;
@@ -419,10 +443,10 @@
     const runningKey=prefix+'autoJobsRunning', documentKey=prefix+'autoJobsRunDocumentId';
     const dispatchKey=prefix+'autoJobsDispatch', trackerKey=prefix+'autoJobsTracker';
     const historyKey=prefix+'autoJobsCompletedResults', heldKey=prefix+'autoJobsUnconfirmedIds';
-    const cooldownKey=prefix+'autoJobsCooldownsV1';
+    const cooldownKey=prefix+'autoJobsCooldownsV1',locksKey=prefix+'autoJobsLockedJobs';
     const keys=action==='reconcile'?[runningKey,documentKey,dispatchKey,heldKey,prefix+'autoJobsUnconfirmedAt',evidenceKey]:
       action==='prune'?[dispatchKey,historyKey,trackerKey]:
-      action==='results'?[dispatchKey,historyKey,heldKey,evidenceKey]:action==='finish'?[dispatchKey,heldKey,trackerKey,evidenceKey,cooldownKey,...marketKeys.map(k=>prefix+k+'SummaryV1')]:[dispatchKey,heldKey,evidenceKey,cooldownKey];
+      action==='results'?[dispatchKey,historyKey,heldKey,evidenceKey]:action==='finish'?[dispatchKey,heldKey,trackerKey,evidenceKey,cooldownKey,locksKey,...marketKeys.map(k=>prefix+k+'SummaryV1')]:[dispatchKey,heldKey,evidenceKey,cooldownKey,locksKey];
     const state=await raw.get(keys);
     if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
     const dispatch=state[dispatchKey];
@@ -431,23 +455,49 @@
     function rememberDeferrals(patch,admitted,protect){
      const now=Date.now(),previous=Array.isArray(state[cooldownKey])?state[cooldownKey]:[];
      const deadlines=new Map(previous.filter(row=>row?.id&&Date.parse(row.reset)>now).map(row=>[row.id,row]));
+     // A game lock is independent of a market cycle or its one allowed
+     // resumption. Retain recent expiries to reject pre-expiry snapshots.
+     const locks=new Map(),routes=new Map();
+     const keepRoute=lock=>{
+      const server=lock?.lockServerId,until=Date.parse(lock?.lockExpiresAt);
+      if(typeof server!=='string'||!server||server.length>128||!(until>now-86400000))return;
+      if(!(Date.parse(routes.get(server)?.lockExpiresAt)>=until))
+       routes.set(server,{serverOnly:true,lockServerId:server,lockExpiresAt:new Date(until).toISOString()});
+     };
+     for(const item of Array.isArray(state[locksKey])?state[locksKey]:[]){
+      if(item?.serverOnly===true)keepRoute(item);
+      else if(item?.jobId&&Date.parse(item.lockExpiresAt)>now-86400000)locks.set(item.jobId,item);
+     }
      const prior=new Set(deadlines.keys()),completed=new Set(dispatch.completedIds||[]);
      const held=new Set(Array.isArray(state[heldKey])?state[heldKey]:[]);
      for(const id of admitted)deadlines.delete(id);
      for(const row of Array.isArray(state[trackerKey])?state[trackerKey]:[]){
-      if(row?.status!=='skipped'||!admitted.has(row.jobId)||prior.has(row.jobId)||row.canComplete||
+      if(!admitted.has(row?.jobId))continue;
+      const taken=row.alreadyTaken===true||row.takeConfirmed===true;
+      const existing=locks.get(row.jobId);
+      if(taken&&existing&&existing.taken!==true)locks.set(row.jobId,{...existing,taken:true});
+      if(row.canComplete)continue;
+      if(Array.isArray(row.routeLocks))row.routeLocks.slice(0,8).forEach(keepRoute);
+      if(row.status!=='skipped'||
          completed.has(row.jobId)||held.has(row.jobId)||protect.has(row.jobId))continue;
       const index=['home','dark','soyuz','usol'].indexOf(row.marketKey);
       if(index<0)continue;
       const reset=state[prefix+marketKeys[index]+'SummaryV1']?.nextJobsResetAt;
-      const taken=row.alreadyTaken===true||row.takeConfirmed===true;
       const end=row.lockExpiresAt||row.maintenanceEndsAt,until=typeof end==='string'?Date.parse(end):NaN;
-      // Locked challenges follow acceptance. Only pre-acceptance maintenance
-      // may make an open offer eligible, and only in its original market cycle.
-      if((row.lockExpiresAt&&!taken)||!(until>0&&until<Date.parse(reset)&&Date.parse(reset)>now))continue;
+      if(row.lockExpiresAt){
+       if(!taken&&!(row.lockBeforeTake===true&&!row.takeRequested&&row.lockServerId))continue;
+       const server=row.lockServerId;
+       if(until>now-86400000&&!(Date.parse(locks.get(row.jobId)?.lockExpiresAt)>until))
+        locks.set(row.jobId,{jobId:row.jobId,market:row.marketKey,taken:taken||existing?.taken===true,lockExpiresAt:new Date(until).toISOString(),
+         ...(typeof server==='string'&&server&&server.length<=128?{lockServerId:server}:{})});
+      }
+      // Never authorize a second automatic attempt or cross a reset.
+      if(prior.has(row.jobId)||!(until>0&&until<Date.parse(reset)&&Date.parse(reset)>now))continue;
       deadlines.set(row.jobId,{id:row.jobId,market:row.marketKey,reset,taken,until});
      }
      if(previous.length||deadlines.size)patch[cooldownKey]=[...deadlines.values()].slice(-1000);
+     if(locks.size||routes.size||state[locksKey]?.length)patch[locksKey]=[...routes.values(),...locks.values()]
+      .sort((a,b)=>Date.parse(a.lockExpiresAt)-Date.parse(b.lockExpiresAt)).slice(-1000);
     }
     if(action==='reconcile'){
      // A reload can discard the delayed read while the recovery hold is in effect.
@@ -475,7 +525,7 @@
      if(Array.isArray(dispatch?.jobIds)){
       const succeeded=new Set(Array.isArray(dispatch.completedIds)?dispatch.completedIds:[]);
       const held=Array.isArray(state[heldKey])?state[heldKey]:[];
-      Object.assign(state,await raw.get([trackerKey,cooldownKey,...marketKeys.map(k=>prefix+k+'SummaryV1')]));
+      Object.assign(state,await raw.get([trackerKey,cooldownKey,locksKey,...marketKeys.map(k=>prefix+k+'SummaryV1')]));
       const tracker=state[trackerKey];
       if(!binding.isCurrent(b))throw Error('CENTER_STORE_UNBOUND');
       if(Array.isArray(tracker))for(const row of tracker)
@@ -544,8 +594,19 @@
      const now=Date.now(),delays=new Map((Array.isArray(state[cooldownKey])?state[cooldownKey]:[])
       .filter(row=>row?.id&&Date.parse(row.reset)>now).map(row=>[row.id,row]));
      const inDoubt=new Set((Array.isArray(state[evidenceKey])?state[evidenceKey]:[]).filter(x=>x?.claimPending).map(x=>x.id));
+     const locked=new Set(),servers=new Set();
+     for(const row of Array.isArray(state[locksKey])?state[locksKey]:[]){
+      const until=Date.parse(row?.lockExpiresAt);
+      if(row?.jobId&&row.taken===true&&!taken.has(row.jobId)&&until>now-86400000)locked.add(row.jobId);
+      if(!(until>now))continue;
+      if(row.jobId)locked.add(row.jobId);
+      if(row.lockServerId)servers.add(row.lockServerId);
+     }
+     for(const row of Array.isArray(value.serverJobs)?value.serverJobs.slice(0,1000):[])
+      if(servers.has(row?.serverId))locked.add(row.jobId);
      const admitted=[...new Set(jobIds)].filter(id=>{
       if(held.has(id)&&(!claimOnly.has(id)||inDoubt.has(id)))return false;
+      if(!claimOnly.has(id)&&locked.has(id))return false;
       const delay=delays.get(id);
       if(!delay||claimOnly.has(id))return true;
       // A stale toolbar selection cannot spend another deposit on a taken job.

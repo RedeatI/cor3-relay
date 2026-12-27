@@ -3816,6 +3816,8 @@
                 // Only the C3 collector verifies a fresh, scoped claim-only market row.
                 const registered=await Promise.race([Cor3CenterStore.marketJobRun({action:'reserve',ticket:task.id,
                   jobIds:dispatchJobs.map(job=>job.jobId),
+                  serverJobs:dispatchJobs.filter(job=>job.serverId&&job.type!=='File Decryption')
+                    .map(({jobId,serverId})=>({jobId,serverId})),
                   takenIds:dispatchJobs.filter(job=>job.alreadyTaken===true).map(job=>job.jobId),
                   claimOnlyIds:receipt?dispatchJobs.filter(job=>job.canComplete===true).map(job=>job.jobId):[]}),deadline]);
                 if(registered?.reserved!==true)throw Error('PAGE_JOB_START_UNCONFIRMED');
@@ -3834,7 +3836,8 @@
               task.finish();
               return;
             }
-            settings.lockedJobs=(lockData.autoJobsLockedJobs||[]).filter(j=>j.lockExpiresAt&&new Date(j.lockExpiresAt).getTime()>Date.now());
+            settings.lockedJobs=(Array.isArray(lockData.autoJobsLockedJobs)?lockData.autoJobsLockedJobs:[])
+              .filter(j=>Date.parse(j?.lockExpiresAt)>Date.now());
             settings.autoJobServerRecoveryEnabled=lockData.autoJobServerRecoveryEnabled===true;
             if(settings.autoJobServerRecoveryEnabled)run.targets=new Map(dispatchJobs.map(job=>[job.jobId,{serverId:job.serverId,marketKey:job.marketKey}]));
             autoJobTaskStarted=true;
@@ -4442,6 +4445,7 @@
       if (event.origin===location.origin && event.data?.type === "COR3_WS_MAP_DATA") {
         const {servers,connections}=event.data;
         if(!Array.isArray(servers)||!Array.isArray(connections))return;
+        const now=Date.now();
         Cor3CenterStore.set({
           networkMapSummaryV1:event.data.linksKnown===true?{servers:servers.length,links:connections.length,
             hidden:connections.reduce((n,row)=>n+Number(row?.isHidden===true),0),at:now}:null,
@@ -4449,7 +4453,7 @@
             servers: event.data.servers || [],
             connections: event.data.connections || []
           },
-          networkMapUpdatedAt: Date.now()
+          networkMapUpdatedAt: now
         });
       }
       if (event.data && event.data.type === "COR3_DEV_TC_REACH_PROGRESS") {
@@ -4505,6 +4509,14 @@
           const validStart=at=>Number.isSafeInteger(at)&&at>0&&at>=(execution.dispatchedAt??0)&&at<=observedAt;
           if(execution.batchStartedAt==null&&validStart(event.data.batchStartedAt))execution.batchStartedAt=event.data.batchStartedAt;
           execution.lastTrackerAt=observedAt;
+          // Record a game's deadline once, not a failure per sibling skipped
+          // because of that same lock. Do not log the job, file or server ID.
+          tracker.forEach((row,index)=>{
+            if(row?.status!=="skipped" || row.lockBeforeTake || !row.lockExpiresAt ||
+              execution.tracker?.[index]?.lockExpiresAt===row.lockExpiresAt)return;
+            const until=Date.parse(row.lockExpiresAt);
+            if(until>observedAt)globalThis.Cor3ExpeditionDiagnostics?.log?.("game-lock",until);
+          });
           execution.tracker=tracker.map(j=>({untouched:j?.status==='pending'&&j.executionStartedAt==null&&!j.alreadyTaken&&!j.takeConfirmed&&!j.canComplete,jobId:j?.jobId,name:j?.name,type:j?.type,serverName:j?.serverName,status:j?.status,error:globalThis.Cor3RunLog?.text(j?.error||'').slice(0,320)||'',
             ...(j?.status==='skipped'&&typeof j.lockExpiresAt==='string'&&Number.isFinite(Date.parse(j.lockExpiresAt))?{lockExpiresAt:j.lockExpiresAt}:{}),
             ...(j?.status==='skipped'&&typeof j.maintenanceEndsAt==='string'&&Number.isFinite(Date.parse(j.maintenanceEndsAt))?{maintenanceEndsAt:j.maintenanceEndsAt}:{}),

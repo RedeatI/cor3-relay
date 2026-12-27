@@ -17,6 +17,7 @@
   (a.readyIds?.length||0)===(b.readyIds?.length||0)&&(!a.readyIds?.length||a.readyIds.every((id,i)=>id===b.readyIds[i]));
  function freshPools(data,scope,now){
   const pools={};
+  const gameLocked=root.Cor3JobBatchFactory.gameLockFilter(data,now);
   const held=new Set(Array.isArray(data.autoJobsUnconfirmedIds)?data.autoJobsUnconfirmedIds:[]);
   for(const [key,m]of Object.entries(root.Cor3JobBatchFactory.markets)){
    const md=data[m.key],proof=data.marketReadProofs?.[key];
@@ -34,6 +35,7 @@
    }
    for(const {job,status} of root.Cor3JobBatchFactory.marketJobRows(md,now,m.id).current){
     if(held.has(job.id)&&status!=='ready')continue;
+    if(gameLocked(job,status,after,proof.complete))continue;
     const delay=deferred.get(job.id);
     if(status==='ready')readyIds.push(job.id);
     else if(delay){

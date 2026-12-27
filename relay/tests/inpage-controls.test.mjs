@@ -156,6 +156,10 @@ test('the screenshot sequence renders as history without suggesting a running jo
  f.c.renderJobs(view.jobs);
  assert.equal(el('jobCard').dataset.phase,'idle');
  assert.equal(el('jobProgress').textContent,'等待上轮委托结果');
+ const until=Date.now()+1200000;
+ assert.equal(f.c.jobProgress({phase:'complete',total:0,lockedCount:2,unlockAt:until}),
+  '小游戏冷却影响 2 单 · 最早 '+f.c.jobClockTime(until)+' 解锁');
+ assert.doesNotMatch(f.c.jobProgress({phase:'complete',total:0,lockedCount:2,unlockAt:1}),/解锁/);
  assert.deepEqual(el('jobResults').children.map(x=>x.dataset.result),['done','done','unconfirmed','start-unconfirmed']);
  assert.deepEqual(el('jobResults').children.map(x=>x.textContent),[
   '成功 · File Decryption','成功 · File Decryption','结果未确认 · File Decryption','未确认启动 · File Decryption'

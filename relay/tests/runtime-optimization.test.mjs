@@ -17,6 +17,18 @@ test('a submitted write is a read-coalescing barrier',async()=>{const f=bridge()
 test('a failed shared read is evicted so a recovered binding can read again',async()=>{const f=bridge();const release=f.holdNextRead(),a=f.store.get('count');await flush();f.change();release();await assert.rejects(a);f.seed({count:7});assert.equal((await f.store.get('count')).count,7);});
 test('market cache and compact summary are saved atomically in the same account write',async()=>{const f=bridge();await f.store.set({marketData:{jobs:[{id:'a'}],recentJobs:[],nextJobsResetAt:'future'}});assert.equal(f.stats.rawSets,1);assert.equal(f.data[f.key('marketDataSummaryV1')].jobsCount,1);assert.equal((await f.store.get('marketDataSummaryV1')).marketDataSummaryV1.nextJobsResetAt,'future');});
 test('older profile caches derive compact summaries without a migration write or transferring job rows',async()=>{const f=bridge();seedLarge(f);const before=f.stats.rawSets,r=await f.store.get('marketDataSummaryV1');assert.equal(r.marketDataSummaryV1.jobsCount,200);assert.ok(!JSON.stringify(r).includes('description'));assert.equal(f.stats.rawSets,before);assert.ok(f.stats.replyBytes<300);});
+test('only the market clock receives matching locked server IDs, with no extra job data or writes',async()=>{
+ const f=bridge();seedLarge(f);
+ f.seed({autoJobsLockedJobs:[{jobId:'a',lockServerId:'server-193'},{jobId:'b',lockServerId:'not-here'}]});
+ const before=f.stats.rawSets;
+ const keys=['marketDataSummaryV1','autoJobsLockedJobs'];
+ const view=await f.store.get(keys);
+ assert.equal(view.marketDataSummaryV1.jobServerIds,undefined);
+ const clock=await f.store.get([...keys,'marketRefreshClockV1']);
+ assert.deepEqual(Array.from(clock.marketDataSummaryV1.jobServerIds),['server-193']);
+ assert.equal(f.stats.rawSets,before);
+ assert.equal((await f.store.get(keys)).marketDataSummaryV1.jobServerIds,undefined);
+});
 test('compact reputation safely projects all four markets and preserves known zero and false',async()=>{
  const f=bridge(),keys=['marketData','darkMarketData','soyuzMarketData','usolMarketData'];
  const data=Object.fromEntries(keys.map((key,level)=>[key,{jobs:[{id:'a',description:'heavy'}],reputation:{

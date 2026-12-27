@@ -84,15 +84,34 @@
   }
   return {current,history};
  }
+ function gameLockFilter(data,now,onCooldown){
+  const byJob=new Map(),byServer=new Map();
+  for(const lock of Array.isArray(data.autoJobsLockedJobs)?data.autoJobsLockedJobs:[]){
+   const until=Date.parse(lock?.lockExpiresAt);
+   if(!(until>now-86400000)||!(until>0)||(!lock.jobId&&!lock.serverOnly))continue;
+   if(lock.jobId&&!(byJob.get(lock.jobId)?.until>until))byJob.set(lock.jobId,{until,taken:lock.taken});
+   if(lock.lockServerId)byServer.set(lock.lockServerId,Math.max(until,byServer.get(lock.lockServerId)||0));
+  }
+  return (row,status,at,complete)=>{
+   if(status==='ready')return false;
+   const lock=byJob.get(row.id);
+   const server=(row.name||row.type)==='File Decryption'?null:row.relatedServers?.[0]?.id||row.serverId||row.conditions?.serverConfigId;
+   const until=Math.max(lock?.until||0,byServer.get(server)||0);
+   if(!until)return false;
+   if(now<until){onCooldown?.(row.id,until);return true;}
+   if(at<until||complete!==true)return true;
+   return typeof lock?.taken==='boolean'&&lock.taken!==(status==='taken');
+  };
+ }
  function collect(data,selected,after,now,documentId){
   const allowed=new Set(resolveTypes(selected)),history=data.autoJobsCompletedResults||[],done=new Set(history.filter(x=>x.status==='done').map(x=>x.jobId));
-  const locks=new Map((data.autoJobsLockedJobs||[]).map(x=>[x.jobId,new Date(x.lockExpiresAt).getTime()]));
+  const cooling=new Map();
+  const gameLocked=gameLockFilter(data,now,(id,until)=>cooling.set(id,until));
   const deferred=new Map();
   for(const row of Array.isArray(data.autoJobsCooldownsV1)?data.autoJobsCooldownsV1:[]){
    const m=Object.hasOwn(markets,row?.market)?markets[row.market]:null;
    if(m&&data[m.key]?.nextJobsResetAt===row.reset&&Number.isFinite(row.until)){
     deferred.set(row.id,row);
-    if(row.until>now)locks.set(row.id,Math.max(locks.get(row.id)||0,row.until));
    }
   }
   const unconfirmed=new Set(Array.isArray(data.autoJobsUnconfirmedIds)?data.autoJobsUnconfirmedIds:[]);
@@ -108,14 +127,16 @@
     const taken=status!=='available';
     const name=row.name||row.type,id=row.id;
     const claimOnly=taken&&row.status==='TAKEN'&&row.canComplete===true;
-    if(!id||seen.has(id)||(!claimOnly&&done.has(id))||!allowed.has(name)||row.isCompleted||row.isExpired||(taken&&row.status!=='TAKEN')||(!claimOnly&&locks.get(id)>now))continue;
+    if(!id||seen.has(id)||(!claimOnly&&done.has(id))||!allowed.has(name)||row.isCompleted||row.isExpired||(taken&&row.status!=='TAKEN'))continue;
+    if(gameLocked(row,status,verifiedAt,data.marketReadProofs?.[marketKey]?.complete))continue;
     const retry=deferred.get(id);
-    if(!claimOnly&&retry&&(retry.market!==marketKey||retry.taken!==taken||verifiedAt<retry.until||
+    if(!claimOnly&&retry&&(retry.market!==marketKey||retry.taken!==taken||now<retry.until||verifiedAt<retry.until||
        data.marketReadProofs?.[marketKey]?.complete!==true))continue;
     const serverless=name==='File Decryption',server=serverless?null:row.relatedServers?.[0];
     if(!claimOnly&&server?.serverName==='D4RK RM7CE'&&['Log Deletion','Log Download'].includes(name))continue;
     if((!claimOnly||claimsInDoubt.has(id))&&unconfirmed.has(id)){heldJobs.add(id);continue;}
     heldJobs.delete(id);
+    cooling.delete(id);
     seen.add(id);jobs.push({jobId:id,name,type:name,marketId:m.id,marketKey,serverId:serverless?null:server?.id||row.serverId||row.conditions?.serverConfigId||null,serverName:serverless?'None':server?.serverName||row.serverName||'None',
      rewardCredits:Number(row.rewardCredits)||0,rewardReputation:Number(row.rewardReputation)||0,deposit:Number(row.deposit)||0,
      conditions:Array.isArray(row.conditions)?row.conditions:row.conditions?.items||[],...(row.fileInfo?{fileInfo:row.fileInfo}:{}),alreadyTaken:taken,canComplete:taken&&row.canComplete===true,status:'pending'});
@@ -123,7 +144,8 @@
   }
   // v2 job ordering: local files first, then deterministic task types.
   jobs.sort((a,b)=>(a.serverName==='None'?0:1)-(b.serverName==='None'?0:1)||types.indexOf(a.type)-types.indexOf(b.type));
-  return {jobs,freshMarkets,heldCount:heldJobs.size};
+  return {jobs,freshMarkets,heldCount:heldJobs.size,
+   ...(cooling.size?{lockedCount:cooling.size,unlockAt:Math.min(...cooling.values())}:{})};
  }
  function create({check,read,send,queue,receipt=()=>root.Cor3NetworkRuntime?.batchReceipt(),canObserve=()=>false,busy=()=>false,now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),refreshMs=90000,startMs=30000}={}){
   let active=null,serial=0,state=null,admitting=false;const listeners=new Set();
@@ -247,7 +269,12 @@
    }
    if(!selected.freshMarkets.length)throw error('PAGE_JOB_REFRESH_UNCONFIRMED');
    update(ctx,{total:selected.jobs.length,markets:selected.freshMarkets,unreadMarkets:(ctx.fresh?ctx.fresh.markets:Object.keys(markets)).filter(x=>!selected.freshMarkets.includes(x))});
-   if(!selected.jobs.length){finish(ctx,'complete',{done:0,heldCount:ctx.fresh?0:selected.heldCount,summary:{done:0,failed:0,skipped:0}});return;}
+   if(!selected.jobs.length){
+    finish(ctx,'complete',{done:0,heldCount:ctx.fresh?0:selected.heldCount,
+     ...(!ctx.fresh&&selected.lockedCount?{lockedCount:selected.lockedCount,unlockAt:selected.unlockAt}:{}),
+     summary:{done:0,failed:0,skipped:0}});
+    return;
+   }
    ctx.dispatchedIds=selected.jobs.map(job=>job.jobId);
    ctx.claimOnlyIds=selected.jobs.filter(job=>job.canComplete).map(job=>job.jobId);
    ctx.startRequested=true;
@@ -300,6 +327,6 @@
   return {known,restricted,locked:restricted&&known&&progress>=required,max,
    percent:known?Math.min(100,Math.floor(progress/required*100)):0};
  }
- root.Cor3JobBatchFactory=Object.freeze({create,collect,reputationState,marketJobRows,verifiedJobsAt,resolveTypes,types,markets,keys,
+ root.Cor3JobBatchFactory=Object.freeze({create,collect,gameLockFilter,reputationState,marketJobRows,verifiedJobsAt,resolveTypes,types,markets,keys,
   isActivePhase:phase=>activePhases.has(phase),resultStatus,resultDelay,executorStatus});
 })(globalThis);
